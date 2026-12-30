@@ -9,6 +9,7 @@
 
 #include "core/import.hpp"
 #include "editor.hpp"
+#include "game_window.hpp"
 #include "render/renderer.hpp"
 #include "live_render.hpp"
 #include "offline_render.hpp"
@@ -34,6 +35,7 @@ public:
     int render_samples() const { return exporting_ ? exporting_->picture.samples() : live_.samples(); }
     const std::string& error() const { return error_; }
     bool exporting() const { return exporting_.has_value(); }
+    bool preparing_game() const { return games_.busy(); }
     ImVec2 view_origin() const { return view_origin_; }
     ImVec2 view_size() const { return view_size_; }
 
@@ -161,6 +163,7 @@ private:
     void export_ply();
     void export_gltf();
     void export_layers();
+    void export_game(GameWindow::Save format);
     void use_script(const std::string& name, const std::string& source);
     void compile_current_script();
     void save_script();
@@ -244,6 +247,7 @@ private:
     std::optional<OfflineRender> offline_;  // the shot being exported
     std::optional<Picture> made_;           // by another program, shown until the scene or view change
     std::filesystem::path sky_path_;
+    GameWindow games_{device_};
     int turntable_frames_ = 60;
     int sprite_size_ = 64, sprite_directions_ = 4;
 

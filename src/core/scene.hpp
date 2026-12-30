@@ -58,6 +58,8 @@ Document turned_node(const Document& doc, int node, int frame, const Rotation& t
 
 const TransformNode& transform_node(const Document& doc, int id);
 std::string node_name(const Document& doc, int id);
+// Names of all nodes. Those without one are numbered.
+std::map<int, std::string> node_labels(const Document& doc);
 
 Document with_model(const Document& doc, int model, ModelPtr voxels);
 Document with_model(const Document& doc, int model, VoxelModel voxels);

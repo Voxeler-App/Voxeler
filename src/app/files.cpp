@@ -225,6 +225,29 @@ void App::export_gltf() {
     if (const auto path = choose_target({"glTF model", "glb"}, "untitled")) write_file(*path, glb_bytes(visible_faces(editor_), editor_.document().palette, *editor_.document().materials));
 }
 
+void App::export_game(GameWindow::Save format) {
+    if (format == GameWindow::Save::None) return;
+    const auto path = format == GameWindow::Save::Glb ? choose_target({"glTF model", "glb"}, "untitled") : choose_target({"Wavefront model", "obj"}, "untitled");
+    if (!path) return;
+    const GameTextures& t = games_.textures();
+    const bool glows = !t.glow.pixels.empty();
+    if (format == GameWindow::Save::Glb) {
+        const auto png = [](const Image& image) { return png_bytes(image.width, image.height, std::as_bytes(std::span(image.pixels))); };
+        return write_file(*path, game_glb(games_.model(), {png(t.color), png(t.surface), glows ? png(t.glow) : std::vector<std::byte>{}}, t.glow_strength, games_.voxel_size()));
+    }
+    const auto beside = [&](const char* ending) {
+        std::filesystem::path other = *path;
+        other.replace_filename(from_utf8(to_utf8(path->stem()) + ending));
+        return other;
+    };
+    const std::filesystem::path material = beside(".mtl"), color = beside("_color.png"), glow = beside("_glow.png");
+    const ObjFiles files = game_obj(games_.model(), to_utf8(material.filename()), to_utf8(color.filename()), glows ? to_utf8(glow.filename()) : "", games_.voxel_size());
+    write_text(*path, files.model);
+    write_text(material, files.material);
+    write_image(color, t.color);
+    if (glows) write_image(glow, t.glow);
+}
+
 void App::export_layers() {
     if (editor_.active_node() < 0) throw InvalidArgument("there is no model to export");
     if (const auto path = choose_target({"PNG image", "png"}, "layers")) write_image(*path, layer_strip(editor_.model(), editor_.document().palette));

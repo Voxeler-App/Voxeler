@@ -1,0 +1,49 @@
+# A model for a game engine: shown, reduced, saved.
+size 1280 800
+key B
+drag 0 45% 50% 62% 50%
+press File
+press Export
+press For games...
+finish_export
+frames 3
+expect error no
+shot exact.png
+dialog model.glb
+press Save GLB...
+expect error no
+exists model.glb
+
+set ##levels = 3
+set ##detail = 40
+finish_export
+press Separate
+press Center##pivot
+press 4##texels
+press Show triangles
+press LOD 2
+finish_export
+frames 3
+shot reduced.png
+different exact.png reduced.png
+dialog model.obj
+press Save OBJ...
+expect error no
+exists model.obj
+exists model.mtl
+exists model_color.png
+press Close
+frames 2
+
+# A scene without voxels says so and has nothing to save.
+chord Command+A
+key Delete
+press File
+press Export
+press For games...
+finish_export
+frames 2
+expect error no
+press Close
+frames 20
+expect resting yes

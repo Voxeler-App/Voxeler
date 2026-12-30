@@ -256,6 +256,21 @@ std::string node_name(const Document& doc, int id) {
     return it == a.end() ? std::string{} : it->second;
 }
 
+std::map<int, std::string> node_labels(const Document& doc) {
+    std::map<int, std::string> out;
+    int objects = 0, groups = 0;
+    const auto visit = [&](const auto& self, const GroupNode& parent) -> void {
+        for (const int node : parent.children) {
+            const auto* group = std::get_if<GroupNode>(&doc.nodes.at(transform_node(doc, node).child));
+            const std::string name = node_name(doc, node), standard = group ? "Group " + std::to_string(++groups) : "Object " + std::to_string(++objects);
+            out[node] = name.empty() ? standard : name;
+            if (group) self(self, *group);
+        }
+    };
+    visit(visit, root_group(doc));
+    return out;
+}
+
 Document with_model(const Document& doc, int model, ModelPtr voxels) {
     Document d = doc;
     d.models.at(static_cast<size_t>(model)) = std::move(voxels);

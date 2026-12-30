@@ -76,6 +76,17 @@ Six ready materials next to the palette: matte, plastic, metal, glass, wax, ligh
 The live view is Voxeler's own path tracer. Final images can also come from Cycles, LuxCore or Mitsuba, chosen in the
 Render page. Voxeler runs them as separate programs. Each renderer is driven by one script in `src/render/scripts`.
 
+## Export for games
+
+File > Export > For games. Shows the result before saving.
+
+- Merges flat areas into as few triangles as it finds, then reduces to the chosen detail. The mesh stays closed.
+- Up to 5 levels of detail, UVs, and one texture for all: color, roughness and metal, glow.
+- `.glb` has everything in one file. OBJ comes with `.mtl` and `.png` files, without roughness and metal.
+- One mesh or separate objects, where copies share a mesh. Pivot at the feet, center or scene origin. Meters, Y up.
+
+Levels are nodes named `_LOD0`, `_LOD1` and so on. How they are grouped depends on the engine's importer.
+
 ## Tests
 
     ctest --test-dir build -j6

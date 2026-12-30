@@ -1,0 +1,230 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest.h>
+
+#include <map>
+#include <random>
+#include <set>
+
+#include "core/errors.hpp"
+#include "core/game_export.hpp"
+#include "core/gltf.hpp"
+#include "core/material.hpp"
+#include "core/preview.hpp"
+#include "fixtures.hpp"
+
+using namespace vxl;
+
+namespace {
+
+std::array<bool, 256> every_color() {
+    std::array<bool, 256> out{};
+    std::fill(out.begin() + 1, out.end(), true);
+    return out;
+}
+
+TriangleMesh around(const VoxelModel& m) { return surface_of(brickmap_of_model(m), every_color()); }
+
+// Every edge must run as often one way as the other.
+bool is_closed(const TriangleMesh& mesh) {
+    std::map<std::pair<uint32_t, uint32_t>, int> edges;
+    for (const auto& t : mesh.triangles)
+        for (size_t i = 0; i < 3; ++i) {
+            const uint32_t a = t[i], b = t[(i + 1) % 3];
+            edges[{std::min(a, b), std::max(a, b)}] += a < b ? 1 : -1;
+        }
+    return std::all_of(edges.begin(), edges.end(), [](const auto& e) { return e.second == 0; });
+}
+
+double volume_of(const TriangleMesh& mesh) {
+    double sum = 0.0;
+    for (const auto& [a, b, c] : mesh.triangles) sum += static_cast<double>(dot(mesh.points[a], cross(mesh.points[b], mesh.points[c]))) / 6.0;
+    return sum;
+}
+
+VoxelModel ball(int size) {
+    VoxelModel m({size, size, size});
+    const float r = static_cast<float>(size) * 0.5f;
+    for_each_cell(m.size(), [&](Vec3i p) {
+        const Vec3f d = to_float(p) + Vec3f{0.5f, 0.5f, 0.5f} - Vec3f{r, r, r};
+        if (length(d) < r) m.set(p, static_cast<uint8_t>(1 + (p.x / 3 + p.z / 2) % 7));
+    });
+    return m;
+}
+
+VoxelModel noise(int size, double filled, unsigned seed) {
+    VoxelModel m({size, size, size});
+    std::minstd_rand random(seed);
+    std::uniform_real_distribution<double> any(0.0, 1.0);
+    for_each_cell(m.size(), [&](Vec3i p) {
+        if (any(random) < filled) m.set(p, static_cast<uint8_t>(1 + random() % 255));
+    });
+    return m;
+}
+
+int voxels(const VoxelModel& m) {
+    int n = 0;
+    for_each_voxel(m, [&](Vec3i, uint8_t) { ++n; });
+    return n;
+}
+
+Document showing(VoxelModel m) { return with_model(new_document(m.size()), 0, std::move(m)); }
+
+}  // namespace
+
+TEST_CASE("the exact shape needs no more triangles than its corners") {
+    const VoxelModel cube = with_box(VoxelModel{{20, 20, 20}}, {2, 2, 2}, {17, 15, 9}, 3);
+    Reducer reducer(around(cube));
+    CHECK(reducer.triangles() > 12);
+    reducer.flatten();
+    CHECK(reducer.triangles() == 12);
+    CHECK(reducer.mesh().points.size() == 8);
+
+    for (const double filled : {0.05, 0.3, 0.6}) {
+        const VoxelModel m = noise(12, filled, 5);
+        CAPTURE(filled);
+        const TriangleMesh rough = around(m);
+        CHECK(is_closed(rough));
+        CHECK(volume_of(rough) == doctest::Approx(voxels(m)));
+        Reducer exact(rough);
+        exact.flatten();
+        const TriangleMesh mesh = exact.mesh();
+        CHECK(mesh.triangles.size() < rough.triangles.size());
+        CHECK(is_closed(mesh));
+        CHECK(volume_of(mesh) == doctest::Approx(voxels(m)));
+        for (const Vec3f p : mesh.points) CHECK(p == to_float(floor_to_int(p)));
+    }
+}
+
+TEST_CASE("reducing keeps the body closed and close to its shape") {
+    const VoxelModel m = ball(40);
+    Reducer reducer(around(m));
+    reducer.flatten();
+    const size_t exact = reducer.triangles();
+    for (const size_t share : {2u, 8u, 32u}) {
+        CAPTURE(share);
+        reducer.reduce_to(exact / share);
+        const TriangleMesh mesh = reducer.mesh();
+        CHECK(mesh.triangles.size() <= exact / share);
+        CHECK(mesh.triangles.size() + 8 > exact / share);
+        CHECK(is_closed(mesh));
+        CHECK(volume_of(mesh) == doctest::Approx(voxels(m)).epsilon(0.03));
+        for (const Vec3f p : mesh.points) CHECK(length(p - Vec3f{20.0f, 20.0f, 20.0f}) == doctest::Approx(20.0).epsilon(0.08));
+    }
+    // Never to nothing.
+    reducer.reduce_to(0);
+    CHECK(reducer.triangles() >= 4);
+    CHECK(is_closed(reducer.mesh()));
+}
+
+TEST_CASE("every voxel side finds its color in the texture") {
+    for (const int texels : {1, 2, 4}) {
+        CAPTURE(texels);
+        const VoxelModel m = noise(10, 0.4, 9);
+        const BrickMap map = brickmap_of_model(m);
+        Reducer reducer(surface_of(map, every_color()));
+        reducer.flatten();
+        const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
+        const Unwrapped flat = unwrap(sources, texels);
+        const TexturedMesh& mesh = flat.meshes[0];
+        std::map<std::pair<int, int>, size_t> owner;
+        int checked = 0;
+        for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+            const auto [a, b, c] = std::array{mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]};
+            for (const auto& [u, v] : {std::pair{0.31f, 0.33f}, {0.6f, 0.21f}, {0.17f, 0.64f}, {0.05f, 0.05f}, {0.9f, 0.04f}}) {
+                const float w = 1.0f - u - v;
+                const Vec3f p = mesh.points[a] * u + mesh.points[b] * v + mesh.points[c] * w;
+                const Vec3f inside = p - mesh.normals[a] * 0.5f;
+                // Skips what lies between two voxels.
+                const Vec3f off = inside - to_float(floor_to_int(inside));
+                if (std::min({off.x, off.y, off.z}) < 0.02f || std::max({off.x, off.y, off.z}) > 0.98f) continue;
+                const int x = static_cast<int>((mesh.uvs[a].x * u + mesh.uvs[b].x * v + mesh.uvs[c].x * w) * static_cast<float>(flat.width));
+                const int y = static_cast<int>((mesh.uvs[a].y * u + mesh.uvs[b].y * v + mesh.uvs[c].y * w) * static_cast<float>(flat.height));
+                CHECK(flat.colors[static_cast<size_t>(y) * static_cast<size_t>(flat.width) + static_cast<size_t>(x)] == m.at(floor_to_int(inside)));
+                ++checked;
+            }
+        }
+        CHECK(checked > 1000);
+    }
+}
+
+TEST_CASE("pieces of the texture do not overlap") {
+    const VoxelModel m = ball(24);
+    const BrickMap map = brickmap_of_model(m);
+    Reducer reducer(surface_of(map, every_color()));
+    reducer.flatten();
+    reducer.reduce_to(reducer.triangles() / 3);
+    const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
+    const Unwrapped flat = unwrap(sources, 3);
+    const TexturedMesh& mesh = flat.meshes[0];
+    std::set<std::pair<int, int>> taken;
+    for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+        std::array<std::array<double, 2>, 3> t;
+        for (size_t k = 0; k < 3; ++k) t[k] = {static_cast<double>(mesh.uvs[mesh.indices[i + k]].x) * flat.width, static_cast<double>(mesh.uvs[mesh.indices[i + k]].y) * flat.height};
+        const auto side = [](const auto& a, const auto& b, double x, double y) { return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); };
+        // Rows go down in the image, so corners turn the other way. Mirrored pieces would fail here.
+        const double whole = side(t[0], t[1], t[2][0], t[2][1]);
+        CHECK(whole < 0.0);
+        for (int y = static_cast<int>(std::min({t[0][1], t[1][1], t[2][1]})); y <= static_cast<int>(std::max({t[0][1], t[1][1], t[2][1]})); ++y)
+            for (int x = static_cast<int>(std::min({t[0][0], t[1][0], t[2][0]})); x <= static_cast<int>(std::max({t[0][0], t[1][0], t[2][0]})); ++x) {
+                const double px = x + 0.5, py = y + 0.5, edge = -1e-3;
+                if (side(t[0], t[1], px, py) < edge && side(t[1], t[2], px, py) < edge && side(t[2], t[0], px, py) < edge) CHECK(taken.insert({x, y}).second);
+            }
+    }
+    CHECK(taken.size() > 500);
+}
+
+TEST_CASE("game models: objects, copies, pivots, glass and glow") {
+    VoxelModel m = with_box(VoxelModel{{8, 8, 8}}, {0, 0, 0}, {7, 7, 1}, 1);
+    m = with_box(m, {2, 2, 2}, {5, 5, 5}, 2);
+    m = with_box(m, {0, 0, 2}, {0, 0, 4}, 3);
+    Document doc = showing(m);
+    auto materials = std::make_shared<Materials>(*doc.materials);
+    (*materials)[2] = with_material({}, {.kind = MaterialKind::Glass, .transparency = 1.0f});
+    (*materials)[3] = with_material({}, {.kind = MaterialKind::Emissive, .emission = 0.5f});
+    doc.materials = materials;
+    doc = duplicate_linked(doc, flatten(doc, 0)[0].node, 0, {30, 0, 0}).doc;
+
+    const GameModel whole = game_model(doc, 0, {});
+    REQUIRE(whole.objects.size() == 1);
+    CHECK(whole.objects[0].places.size() == 1);
+    CHECK_FALSE(whole.objects[0].levels[0].clear.indices.empty());
+
+    const GameModel apart = game_model(doc, 0, {.levels = 3, .separate = true});
+    REQUIRE(apart.objects.size() == 1);
+    REQUIRE(apart.objects[0].places.size() == 2);
+    CHECK(apart.objects[0].places[0].name == "Object 1");
+    CHECK(apart.objects[0].places[1].at - apart.objects[0].places[0].at == Vec3f{30.0f, 0.0f, 0.0f});
+    CHECK(triangles_of(apart, 0) == triangles_of(whole, 0));
+    CHECK(triangles_of(apart, 2) < triangles_of(apart, 0));
+    CHECK(apart.plain_triangles == whole.plain_triangles);
+    float low = 1e9f;
+    for (const Vec3f p : apart.objects[0].levels[0].solid.points) low = std::min(low, p.z);
+    CHECK(low == 0.0f);
+
+    const GameTextures t = textures_of(whole, doc.palette, *doc.materials);
+    CHECK(std::any_of(t.color.pixels.begin(), t.color.pixels.end(), [](Rgba c) { return c.a < 100; }));
+    CHECK(t.glow.pixels.size() == t.color.pixels.size());
+    CHECK(t.glow_strength == doctest::Approx(radiance_of(material_from((*materials)[3]))));
+
+    const std::vector<std::byte> png(5, std::byte{7});
+    const std::vector<std::byte> glb = game_glb(apart, {png, png, png}, 1.0f, 0.1f);
+    uint32_t total = 0, json = 0;
+    std::memcpy(&total, glb.data() + 8, 4);
+    std::memcpy(&json, glb.data() + 12, 4);
+    CHECK(total == glb.size());
+    const std::string text(reinterpret_cast<const char*>(glb.data()) + 20, json);
+    for (const char* wanted : {"\"Object 1_LOD2\"", "\"alphaMode\":\"BLEND\"", "\"TEXCOORD_0\"", "\"image/png\"", "KHR_materials_emissive_strength"}) CHECK(text.find(wanted) != std::string::npos);
+
+    const ObjFiles obj = game_obj(whole, "a.mtl", "a.png", "g.png", 0.1f);
+    CHECK(obj.model.find("usemtl glass") != std::string::npos);
+    CHECK(obj.material.find("map_Ke g.png") != std::string::npos);
+
+    const Image shown = preview_of(apart, t.color, {.level = 2, .wires = true}, 64, 48);
+    CHECK(std::any_of(shown.pixels.begin(), shown.pixels.end(), [](Rgba c) { return c.a == 255; }));
+    CHECK(shown.at(0, 0).a == 0);
+
+    CHECK_THROWS_AS(game_model(new_document({4, 4, 4}), 0, {}), InvalidArgument);
+    CHECK_THROWS_AS(game_model(doc, 0, {.levels = 0}), InvalidArgument);
+}
+
+TEST_CASE("quotes in names do not break the file") { CHECK(json_text("a \"b\" \\ \n") == "\"a \\\"b\\\" \\\\ \\u000a\""); }

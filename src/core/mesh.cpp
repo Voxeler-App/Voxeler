@@ -158,6 +158,10 @@ SceneFaces faces_of(const BrickMap& map, const std::array<Body, 256>& bodies) {
             faces_where(map, [&](uint8_t color, uint8_t next) { return !open(color, next) && touching(color, next) ? color : uint8_t{0}; })};
 }
 
+std::vector<Quad> outline(const BrickMap& map, const std::array<bool, 256>& inside) {
+    return faces_where(map, [&](uint8_t color, uint8_t next) { return static_cast<uint8_t>(inside[color] && !inside[next] ? 1 : 0); });
+}
+
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file) {
     VertexTable vertices;
     VertexTable normals;

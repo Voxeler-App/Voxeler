@@ -80,7 +80,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 # Lets scripted runs find widgets by label. See src/app/ui_names.cpp.
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
-add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/live_render.cpp src/app/offline_render.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
+add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/offline_render.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
   src/app/objects_panel.cpp src/app/render_panel.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
@@ -128,6 +128,11 @@ add_executable(core_tests tests/core_tests.cpp)
 target_include_directories(core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 target_link_libraries(core_tests PRIVATE voxeler_core voxeler_options)
 add_test(NAME core COMMAND core_tests)
+
+add_executable(game_tests tests/game_tests.cpp)
+target_link_libraries(game_tests PRIVATE voxeler_core voxeler_options)
+target_include_directories(game_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+add_test(NAME game COMMAND game_tests)
 
 add_executable(import_tests tests/import_tests.cpp)
 target_link_libraries(import_tests PRIVATE voxeler_core voxeler_options)

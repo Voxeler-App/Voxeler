@@ -143,7 +143,7 @@ public:
             return;
         } else if (command == "finish_export") {
             const auto start = std::chrono::steady_clock::now();
-            while (app_->exporting()) {
+            while (app_->exporting() || app_->preparing_game()) {
                 if (std::chrono::steady_clock::now() - start > std::chrono::minutes(5)) throw std::runtime_error("the export takes too long");
                 draw();
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));

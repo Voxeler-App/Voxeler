@@ -12,25 +12,11 @@ std::string layer_label(const Layer& l) {
     return it == l.attributes.end() || it->second.empty() ? "Layer " + std::to_string(l.id) : it->second;
 }
 
-struct Counters {
-    int objects = 0, groups = 0;
-};
-
-void label_nodes(const Document& doc, int node, Counters& count, std::map<int, std::string>& out) {
-    const auto* group = std::get_if<GroupNode>(&doc.nodes.at(transform_node(doc, node).child));
-    const std::string name = node_name(doc, node), standard = group ? "Group " + std::to_string(++count.groups) : "Object " + std::to_string(++count.objects);
-    out[node] = name.empty() ? standard : name;
-    if (group)
-        for (const int c : group->children) label_nodes(doc, c, count, out);
-}
-
 }  // namespace
 
 const std::string& App::label_of(int node) {
     if (labels_revision_ != editor_.revision()) {
-        labels_.clear();
-        Counters count;
-        for (const int c : root_group(editor_.document()).children) label_nodes(editor_.document(), c, count, labels_);
+        labels_ = node_labels(editor_.document());
         labels_revision_ = editor_.revision();
     }
     return labels_[node];

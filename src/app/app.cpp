@@ -211,6 +211,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
     guarded_ui([&] { script_window(); });
     dialogs();
     import_dialog();
+    guarded_ui([&] { export_game(games_.draw(ui_)); });
     update_title();
     guarded([&] { draw_view(); });
     ui_.end_frame(backbuffer);
@@ -222,7 +223,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
 
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
-    return playing_ || refining_ || tooltip_due || !g.InputEventsQueue.empty();
+    return playing_ || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
 }
 
 void App::keep_layout() {

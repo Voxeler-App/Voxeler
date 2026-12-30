@@ -66,6 +66,8 @@ void App::menu_bar() {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Export")) {
+            if (ImGui::MenuItem("For games...")) games_.open(editor_.document(), editor_.frame());
+            ImGui::Separator();
             if (ImGui::MenuItem("OBJ...")) export_obj();
             if (ImGui::MenuItem("PLY...")) export_ply();
             if (ImGui::MenuItem("glTF...")) export_gltf();
