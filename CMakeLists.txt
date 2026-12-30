@@ -59,8 +59,14 @@ else()
   target_link_libraries(voxeler_gpu PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-add_library(voxeler_render STATIC src/render/atmosphere.cpp src/render/camera.cpp src/render/renderer.cpp src/render/image_io.cpp src/render/stb.cpp)
-target_include_directories(voxeler_render PRIVATE shaders)
+foreach(script cycles luxcore mitsuba voxeler_scene)
+  set(header ${CMAKE_BINARY_DIR}/embedded/generated/${script}.hpp)
+  add_custom_command(OUTPUT ${header} COMMAND ${CMAKE_COMMAND} -DFROM=${CMAKE_SOURCE_DIR}/src/render/scripts/${script}.py -DTO=${header} -DNAME=${script}_py
+    -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake DEPENDS src/render/scripts/${script}.py cmake/embed.cmake VERBATIM)
+  list(APPEND script_headers ${header})
+endforeach()
+add_library(voxeler_render STATIC ${script_headers} src/render/atmosphere.cpp src/render/camera.cpp src/render/lighting.cpp src/render/offline.cpp src/render/renderer.cpp src/render/image_io.cpp src/render/stb.cpp)
+target_include_directories(voxeler_render PRIVATE shaders ${CMAKE_BINARY_DIR}/embedded)
 target_include_directories(voxeler_render SYSTEM PRIVATE ${stb_SOURCE_DIR})
 set_source_files_properties(src/render/stb.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
 target_link_libraries(voxeler_render PUBLIC voxeler_gpu PRIVATE voxeler_options)
@@ -74,7 +80,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 # Lets scripted runs find widgets by label. See src/app/ui_names.cpp.
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
-add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/live_render.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
+add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/live_render.cpp src/app/offline_render.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
   src/app/objects_panel.cpp src/app/render_panel.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
@@ -169,6 +175,10 @@ target_link_libraries(editor_tests PRIVATE voxeler_editor voxeler_options)
 add_test(NAME editor COMMAND editor_tests)
 
 file(GLOB ui_scripts CONFIGURE_DEPENDS tests/ui/*.txt)
+if(WIN32)
+  # Shell scripts stand in for the other program.
+  list(FILTER ui_scripts EXCLUDE REGEX "other_renderers")
+endif()
 foreach(script ${ui_scripts})
   get_filename_component(name ${script} NAME_WE)
   add_test(NAME ui_${name} COMMAND ${CMAKE_COMMAND} -DREPLAY=$<TARGET_FILE:voxeler_replay> -DSCRIPT=${script}

@@ -2,12 +2,16 @@
 #include <doctest.h>
 
 #include <numbers>
+#include <random>
 
 #include "core/edit_ops.hpp"
+#include "core/errors.hpp"
 #include "core/material.hpp"
+#include "core/paths.hpp"
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
 #include "render/image_io.hpp"
+#include "render/offline.hpp"
 #include "render/renderer.hpp"
 #include "fixtures.hpp"
 
@@ -135,12 +139,34 @@ TEST_CASE("furnace: white surfaces in uniform light are invisible") {
     SUBCASE("diffuse") { check_white({}, 0.002f); }
     SUBCASE("mirror") { check_white({MaterialKind::Metal, 0.0f, 1.0f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f}, 0.002f); }
     SUBCASE("glass") { check_white({MaterialKind::Glass, 0.0f, 0.0f, 1.0f, 1.5f, 0.0f, 0.0f, 0.0f}, 0.02f); }
+    SUBCASE("smooth plastic") { check_white({.kind = MaterialKind::Plastic, .roughness = 0.0f, .refraction = 1.5f}, 0.005f); }
+    SUBCASE("rough plastic") { check_white({.kind = MaterialKind::Plastic, .roughness = 0.4f, .refraction = 1.5f}, 0.02f); }
+    SUBCASE("clear wax") { check_white({.kind = MaterialKind::Wax, .roughness = 0.0f, .refraction = 1.5f, .density = 0.01f}, 0.02f); }
+    SUBCASE("thick wax") { check_white({.kind = MaterialKind::Wax, .roughness = 0.0f, .refraction = 1.5f, .density = 0.2f}, 0.03f); }
     SUBCASE("image sky") {
         Scene s = white_cube({});
         s.settings.sky = SkyKind::Image;
         s.sky = {32, 16, std::vector<float>(32 * 16 * 3, 1.0f)};
         CHECK(center_light(s, 64, 24, 256).y == doctest::Approx(1.0f).epsilon(0.01f));
     }
+}
+
+TEST_CASE("light passes through wax, less so where it is thick") {
+    // Lit from behind only.
+    const auto glow = [](MaterialKind kind, float density) {
+        Scene s = white_cube({.kind = kind, .roughness = 0.0f, .refraction = 1.5f, .density = density});
+        s.settings.sky_intensity = 0.0f;
+        s.settings.sun_intensity = 1.0f;
+        s.settings.sun_elevation = 0.0f;
+        s.settings.sun_azimuth = 180.0f;
+        s.camera = {{4.0f, 4.0f, 4.0f}, 0.0f, 0.0f, 40.0f, 3.0f};
+        return center_light(s, 32, 12, 256).y;
+    };
+    const float thin = glow(MaterialKind::Wax, 0.01f), thick = glow(MaterialKind::Wax, 0.2f);
+    CHECK(glow(MaterialKind::Plastic, 0.05f) < 0.001f);
+    CHECK(thin > 0.1f);
+    CHECK(thick > 0.01f);
+    CHECK(thick < 0.7f * thin);
 }
 
 TEST_CASE("rough metal reflects what direct integration of its lobe predicts") {
@@ -543,4 +569,86 @@ int main(int argc, char** argv) {
         return 0;
     }
     return doctest::Context(argc, argv).run();
+}
+
+TEST_CASE("a noisy picture from elsewhere is cleaned, a clean one is left alone") {
+    Scene s = ground_scene({4.0f, 4.0f, 0.0f});
+    s.model = with_box(s.model, {2, 2, 0}, {5, 5, 3}, 1);
+    s.settings.sky_intensity = s.settings.sun_intensity = 0.3f;
+    constexpr int kSize = 64;
+    const auto traced = [&](int samples) {
+        Picture p = renderer().create_picture(kSize, kSize);
+        for (int i = 0; i < samples; ++i) renderer().add_sample(p, s.camera, s.settings);
+        device().submit();
+        return renderer().read_mean_light(p);
+    };
+    renderer().set_palette(s.palette);
+    renderer().set_scene(brickmap_of_model(s.model), s.materials);
+    const auto drawn = [&](const LightImage& light, bool denoise) {
+        const auto target = device().create_texture({{kSize, kSize, 1}, gpu::Format::RGBA8, false, true});
+        const Picture p = renderer().picture_of(light, s.camera, s.settings);
+        CHECK(renderer().still_shows(p, s.camera, s.settings));
+        renderer().draw_picture(target, p, s.settings, denoise, Transparency::Keep);
+        return device().read_back(target);
+    };
+    const auto distance = [](const std::vector<std::byte>& a, const std::vector<std::byte>& b) {
+        double sum = 0.0;
+        for (size_t i = 0; i < a.size(); ++i) sum += std::abs(std::to_integer<int>(a[i]) - std::to_integer<int>(b[i]));
+        return sum / static_cast<double>(a.size());
+    };
+    const auto opaque = [](std::vector<float> rgba) {
+        for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 1.0f;
+        return rgba;
+    };
+    const LightImage good{kSize, kSize, opaque(traced(400)), {}};
+    const auto reference = drawn(good, false);
+    CHECK(drawn(good, true) == reference);
+    REQUIRE(distance(reference, std::vector<std::byte>(reference.size())) > 20.0);
+
+    // Grain of a known size.
+    LightImage grainy = good;
+    std::minstd_rand random(7);
+    std::normal_distribution<float> grain(0.0f, 0.2f);
+    for (size_t i = 0; i < grainy.rgba.size(); i += 4) {
+        const float scale = std::max(1.0f + grain(random), 0.0f), brightness = 0.2126f * good.rgba[i] + 0.7152f * good.rgba[i + 1] + 0.0722f * good.rgba[i + 2];
+        for (size_t c = 0; c < 3; ++c) grainy.rgba[i + c] *= scale;
+        grainy.noise.push_back(0.04f * brightness * brightness);
+    }
+    CHECK(distance(drawn(grainy, true), reference) < 0.35 * distance(drawn(grainy, false), reference));
+
+    grainy.noise.pop_back();
+    CHECK_THROWS_AS(drawn(grainy, true), InvalidArgument);
+}
+
+TEST_CASE("other renderers get the whole scene") {
+    const Document doc = with_model(new_document({8, 8, 8}), 0, with_box(VoxelModel{{8, 8, 8}}, {2, 2, 2}, {5, 5, 5}, 1));
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "voxeler_offline_test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directory(folder);
+    RenderSettings settings;
+    settings.sky = SkyKind::Atmosphere;
+    const OfflineScene scene = offline_scene(doc, 0, {Camera{}, 32, 16, 4, true}, settings, std::nullopt);
+    REQUIRE(scene.parts.size() == 1);
+    CHECK(scene.parts[0].faces.size() == 6);
+    for (const OfflineEngine& engine : offline_engines()) {
+        CAPTURE(engine.name);
+        const auto arguments = write_job(engine, scene, folder, "python");
+        CHECK(arguments.front() == "python");
+        CHECK(arguments.back() == to_utf8(folder));
+        CHECK(std::filesystem::file_size(folder / "corners.raw") == 6 * 4 * 3 * sizeof(float));
+        CHECK(std::filesystem::file_size(folder / "render.py") == engine.script.size());
+        CHECK(std::filesystem::exists(folder / "sky.hdr"));
+    }
+    CHECK_THROWS_AS(read_light(folder, 32, 16), FileError);
+    const std::vector<float> light(32 * 16 * 4, 0.5f), noise(32 * 16, 0.1f);
+    write_file(folder / kPictureFile, std::as_bytes(std::span(light)));
+    CHECK(read_light(folder, 32, 16).noise.empty());
+    CHECK_THROWS_AS(read_light(folder, 16, 16), ImportError);
+    write_file(folder / kNoiseFile, std::as_bytes(std::span(noise)));
+    CHECK(read_light(folder, 32, 16).noise.size() == noise.size());
+    CHECK(progress_in("@done 0.25")->done == doctest::Approx(0.25f));
+    CHECK(progress_in("@doing Building")->status == "Building");
+    CHECK_FALSE(progress_in("@done soon"));
+    CHECK_FALSE(progress_in("anything else"));
+    std::filesystem::remove_all(folder);
 }

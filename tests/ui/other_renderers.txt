@@ -1,0 +1,92 @@
+# Pictures made by another program. Small scripts stand in for it.
+size 1280 1600
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+size 460 2200
+press Render
+set Samples = 8
+set Width##image = 96
+set Height##image = 64
+press Cycles
+
+# A build without them says so.
+dialog never.png
+press Save image...
+frames 2
+expect exporting no
+expect error yes
+key Escape
+
+# Show the picture, change the film, then save what is shown.
+renderers @/helpers/renderer.sh
+frames 2
+press Render now
+expect exporting yes
+finish_export
+expect error no
+move 50% 20%
+frames 20
+expect resting yes
+shot shown.png
+dialog first.png
+press Save image...
+expect exporting no
+exists first.png
+set Exposure = 0.5
+frames 2
+dialog darker.png
+press Save image...
+expect exporting no
+different first.png darker.png
+
+# Another view needs another picture.
+press Projection
+press Isometric
+frames 2
+dialog again.png
+press Save image...
+expect exporting yes
+finish_export
+expect error no
+exists again.png
+same darker.png again.png
+
+# Every other export uses it as well.
+size 1280 1600
+restart
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+size 460 2200
+press Render
+press Cycles
+set Samples = 8
+set Width##image = 96
+set Height##image = 64
+set ##turntable = 2
+dialog turn.png
+press Turntable...
+finish_export
+expect error no
+exists turn/0001.png
+set ##sprite = 16
+dialog sprites.png
+press Sprite sheet...
+finish_export
+exists sprites.png
+expect error no
+
+# A program that fails, and one that is stopped.
+renderers @/helpers/broken_renderer.sh
+dialog never.png
+press Save image...
+finish_export
+expect error yes
+key Escape
+renderers @/helpers/endless_renderer.sh
+press Render now
+frames 40
+expect exporting yes
+press Cancel
+expect exporting no
+expect error no
+expect mode render

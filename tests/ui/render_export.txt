@@ -2,7 +2,7 @@
 size 1280 1600
 key B
 drag 0 45.4% 49.5% 62.4% 49.5%
-size 460 1600
+size 460 1800
 press Render
 expect mode render
 set Samples = 8
@@ -27,6 +27,7 @@ press Turntable...
 expect error yes
 key Escape
 expect exporting no
+shot after_error.png
 # Cancelling leaves the app usable.
 dialog never.png
 set Samples = 4096

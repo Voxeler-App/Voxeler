@@ -470,6 +470,22 @@ TEST_CASE("greedy mesh covers exactly the exposed faces and faces outward") {
     for (const Quad& q : scene_mesh(d, 0)) CHECK(dot(cross(q.corners[1] - q.corners[0], q.corners[2] - q.corners[1]), q.normal) > 0);
 }
 
+TEST_CASE("every ready-made material survives a file") {
+    for (const ReadyMaterial& ready : kReadyMaterials) {
+        CAPTURE(ready.name);
+        // On top of any other material's keys.
+        for (const ReadyMaterial& before : kReadyMaterials) {
+            const Material m = material_from(with_material(with_material({}, before.material), ready.material));
+            CHECK(m.kind == ready.material.kind);
+            CHECK(m.roughness == doctest::Approx(ready.material.roughness));
+            CHECK(m.refraction == doctest::Approx(ready.material.refraction));
+            CHECK(m.density == doctest::Approx(ready.material.density));
+            CHECK(radiance_of(m) == doctest::Approx(radiance_of(ready.material)));
+        }
+    }
+    CHECK(material_from({{"_type", "_blend"}, {"_rough", "0.31"}, {"_ior", "0.8"}}).kind == MaterialKind::Plastic);
+}
+
 TEST_CASE("materials and render settings keep unknown keys") {
     const Dict d{{"_type", "_emit"}, {"_weight", "0.5"}, {"_flux", "2"}, {"_other", "x"}};
     const Material m = material_from(d);

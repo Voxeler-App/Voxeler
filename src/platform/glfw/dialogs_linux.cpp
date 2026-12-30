@@ -50,6 +50,7 @@ std::string filter(const FileType& type) { return "--file-filter=" + type.label 
 
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run_zenity({"zenity", "--file-selection", filter(type)}); }
 
+
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) {
     auto path = run_zenity({"zenity", "--file-selection", "--save", "--confirm-overwrite", "--filename=" + suggested_name, filter(type)});
     if (path && !path->has_extension()) path->replace_extension(type.extension);
@@ -61,5 +62,7 @@ std::filesystem::path settings_folder() {
     if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home) / ".config";
     throw FileError("cannot find the settings folder");
 }
+
+std::filesystem::path bundled_python() { return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "renderers/bin/python3"; }
 
 }  // namespace vxl::platform

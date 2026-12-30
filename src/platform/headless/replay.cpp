@@ -1,12 +1,13 @@
 // Runs the real app offscreen from a script of input events. One command per line:
 //   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y
 //   press LABEL | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
-//   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1
+//   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
 //   exists PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | restart (with the saved layout) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|alone of the current object, selected (voxels), nodes (selected objects), models|instances|frames of the scene
 //     undo|mode|tool|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
 // X and Y are window units, or percentages of the view ("50% 40%") or of the widget.
+// "@/" at the start of a path is the folder of the script.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
 #include <chrono>
 #include <cstdio>
@@ -16,10 +17,12 @@
 #include <numeric>
 #include <span>
 #include <sstream>
+#include <thread>
 #include <utility>
 
 #include "app/app.hpp"
 #include "app/ui_names.hpp"
+#include "core/paths.hpp"
 #include "core/vox_io.hpp"
 #include "platform/program.hpp"
 #include "render/image_io.hpp"
@@ -47,9 +50,10 @@ public:
     void set_cursor(platform::Cursor) override {}
     std::string load_setting(const std::string& name) override { return settings[name]; }
     void save_setting(const std::string& name, const std::string& text) override { settings[name] = text; }
+    std::optional<std::filesystem::path> renderer_python() override { return python; }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, {}); }
 
-    std::optional<std::filesystem::path> next_path;
+    std::optional<std::filesystem::path> next_path, python;
     std::string title, clipboard_text;
     std::map<std::string, std::string> settings;
 };
@@ -75,6 +79,8 @@ public:
             app_->handle(platform::FileDrop{read<std::string>(in)});
         } else if (command == "dialog") {
             host_.next_path = read<std::string>(in);
+        } else if (command == "renderers") {
+            host_.python = read<std::string>(in);
         } else if (command == "restart") {
             settle_layout();
             start();
@@ -135,6 +141,13 @@ public:
         } else if (command == "key" || command == "chord") {
             chord(read<std::string>(in));
             return;
+        } else if (command == "finish_export") {
+            const auto start = std::chrono::steady_clock::now();
+            while (app_->exporting()) {
+                if (std::chrono::steady_clock::now() - start > std::chrono::minutes(5)) throw std::runtime_error("the export takes too long");
+                draw();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
         } else if (command == "hold" || command == "release") {
             app_->handle(platform::KeyChange{key_named(read<std::string>(in)), command == "hold"});
         } else if (command == "type") {
@@ -151,7 +164,7 @@ public:
             const std::string what = read<std::string>(in);
             const std::string wanted = rest_of(in);
             const std::string got = value_of(what);
-            if (got != wanted) throw std::runtime_error("expected " + what + " " + wanted + ", got " + got);
+            if (got != wanted) throw std::runtime_error("expected " + what + " " + wanted + ", got " + got + (app_->error().empty() ? "" : "\n     " + app_->error()));
             return;
         } else {
             throw std::runtime_error("unknown command " + command);
@@ -202,7 +215,8 @@ private:
         forget_widgets();
         draw();
         const auto box = find_widget(label);
-        if (!box) throw std::runtime_error("nothing on screen is called " + label);
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        if (!box || middle(*box).x > size.x || middle(*box).y > size.y) throw std::runtime_error("nothing on screen is called " + label);
         return *box;
     }
     static ImVec2 middle(const WidgetBox& box) { return {(box.low.x + box.high.x) * 0.5f, (box.low.y + box.high.y) * 0.5f}; }
@@ -353,6 +367,7 @@ int main(int argc, char** argv) {
             Replay replay;
             while (std::getline(script, line)) {
                 ++number;
+                if (const size_t at = line.find(" @/"); at != std::string::npos) line.replace(at + 1, 1, to_utf8(std::filesystem::path(argv[i]).parent_path()));
                 replay.run(line);
             }
             std::printf("ok   %s\n", argv[i]);

@@ -69,6 +69,13 @@ on the whole object, or once per animation frame.
 
 There are no loops, so every script ends.
 
+## Materials and renderers
+
+Six ready materials next to the palette: matte, plastic, metal, glass, wax, light. Each color has its own.
+
+The live view is Voxeler's own path tracer. Final images can also come from Cycles, LuxCore or Mitsuba, chosen in the
+Render page. Voxeler runs them as separate programs. Each renderer is driven by one script in `src/render/scripts`.
+
 ## Tests
 
     ctest --test-dir build -j6

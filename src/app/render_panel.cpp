@@ -35,6 +35,8 @@ void App::render_inspector() {
     };
     if (!begin_groups(230.0f)) return;
     next_group();
+    if (section("Renderer", true)) renderer_controls();
+    next_group();
     if (section("Sun", true)) {
         slider("Brightness##sun", s.sun_intensity, 0.0f, 5.0f);
         slider("Height##sun", s.sun_elevation, -10.0f, 90.0f);
@@ -160,13 +162,33 @@ void App::camera_controls() {
     }
 }
 
-void App::image_controls() {
-    if (exporting_) {
-        const float done = (static_cast<float>(exporting_->done) + static_cast<float>(exporting_->picture.samples()) / static_cast<float>(exporting_->samples)) / static_cast<float>(exporting_->shots.size());
-        ImGui::ProgressBar(done, {-1.0f, 0.0f});
-        if (ImGui::Button("Cancel", {-1.0f, 0.0f})) stop_export();
-        return;
+void App::renderer_controls() {
+    const std::span<const OfflineEngine> engines = offline_engines();
+    ImGui::BeginDisabled(exporting_.has_value());
+    const float width = column_width(2);
+    if (choice("Voxeler", !engine_, {width, 0.0f})) engine_ = nullptr;
+    for (size_t i = 0; i < engines.size(); ++i) {
+        if (i % 2 == 0) ImGui::SameLine();
+        if (choice(engines[i].name, engine_ == &engines[i], {width, 0.0f})) engine_ = &engines[i];
     }
+    ImGui::EndDisabled();
+    if (!engine_) return;
+    if (exporting_) return export_progress();
+    if (!host_.renderer_python()) return ImGui::TextWrapped("%s", kNoRenderers);
+    if (ImGui::Button("Render now", {-1.0f, 0.0f})) render_offline();
+    ImGui::SetItemTooltip("Makes the picture and shows it here. Size and samples are set below");
+    ImGui::TextWrapped("%s", engine_->limits);
+}
+
+void App::export_progress() {
+    const float part = offline_ ? offline_->progress().done : static_cast<float>(exporting_->picture.samples()) / static_cast<float>(exporting_->samples);
+    ImGui::ProgressBar((static_cast<float>(exporting_->done) + part) / static_cast<float>(exporting_->shots.size()), {-1.0f, 0.0f});
+    if (ImGui::Button("Cancel", {-1.0f, 0.0f})) stop_export();
+}
+
+void App::image_controls() {
+    if (exporting_ && !exporting_->engine) return export_progress();
+    ImGui::BeginDisabled(exporting_.has_value());
     ImGui::SetNextItemWidth(-90.0f);
     ImGui::InputInt("Width##image", &image_width_, 0);
     ImGui::SetNextItemWidth(-90.0f);
@@ -190,6 +212,7 @@ void App::image_controls() {
     ImGui::DragInt("##directions", &sprite_directions_, 0.05f, 1, 16, "%d sides", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::Button("Sprite sheet...", {-1.0f, 0.0f})) export_sprites();
     ImGui::SetItemTooltip("Transparent. One row per side, one column per animation frame");
+    ImGui::EndDisabled();
 }
 
 }  // namespace vxl

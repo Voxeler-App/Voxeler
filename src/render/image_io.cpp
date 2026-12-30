@@ -22,6 +22,12 @@ struct Encoded {
     int size() const { return static_cast<int>(bytes.size()); }
 };
 
+void append(void* context, void* data, int size) {
+    auto& bytes = *static_cast<std::vector<std::byte>*>(context);
+    const auto* first = static_cast<const std::byte*>(data);
+    bytes.insert(bytes.end(), first, first + size);
+}
+
 Encoded read_encoded(const std::filesystem::path& path) {
     Encoded file{read_file(path)};
     int width = 0, height = 0, channels = 0;
@@ -32,14 +38,15 @@ Encoded read_encoded(const std::filesystem::path& path) {
 
 }  // namespace
 
+std::vector<std::byte> hdr_bytes(const SkyImage& image) {
+    std::vector<std::byte> out;
+    if (!stbi_write_hdr_to_func(append, &out, image.width, image.height, 3, image.rgb.data())) throw FileError("cannot encode the sky image");
+    return out;
+}
+
 std::vector<std::byte> png_bytes(int width, int height, std::span<const std::byte> rgba) {
     if (width < 1 || height < 1 || rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) throw InvalidArgument("image size does not match its pixels");
     std::vector<std::byte> out;
-    const auto append = [](void* context, void* data, int size) {
-        auto& bytes = *static_cast<std::vector<std::byte>*>(context);
-        const auto* first = static_cast<const std::byte*>(data);
-        bytes.insert(bytes.end(), first, first + size);
-    };
     if (!stbi_write_png_to_func(append, &out, width, height, 4, rgba.data(), width * 4)) throw FileError("cannot encode PNG");
     return out;
 }

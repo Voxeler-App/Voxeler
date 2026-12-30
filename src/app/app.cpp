@@ -8,6 +8,7 @@
 #include <imgui_internal.h>
 
 #include "core/paths.hpp"
+#include "render/image_io.hpp"
 #include "workspace.hpp"
 
 namespace vxl {
@@ -103,6 +104,7 @@ void App::guarded(const std::function<void()>& action) {
 
 void App::guarded_ui(const std::function<void()>& action) {
     ImGuiErrorRecoveryState before;
+    const float alpha = ImGui::GetStyle().Alpha;
     ImGui::ErrorRecoveryStoreState(&before);
     try {
         action();
@@ -111,6 +113,8 @@ void App::guarded_ui(const std::function<void()>& action) {
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigErrorRecoveryEnableAssert = io.ConfigErrorRecoveryEnableTooltip = io.ConfigErrorRecoveryEnableDebugLog = false;
         ImGui::ErrorRecoveryTryToRecoverState(&before);
+        // Leaving BeginDisabled(false) this way would make everything invisible.
+        ImGui::GetStyle().Alpha = alpha;
         io.ConfigErrorRecoveryEnableAssert = io.ConfigErrorRecoveryEnableTooltip = io.ConfigErrorRecoveryEnableDebugLog = true;
     }
 }
@@ -296,6 +300,12 @@ void App::draw_render() {
     if (exporting_) return continue_export(settings);
     rendered_camera_ = camera_;
     rendered_camera_.field_of_view = settings.field_of_view;
+    if (made_ && renderer_.still_shows(*made_, rendered_camera_, settings)) {
+        live_.forget_shown();
+        renderer_.draw_picture(view_texture_, *made_, settings, denoise_, Transparency::Checkerboard);
+        return;
+    }
+    made_.reset();
     const Vec3i size{std::max(1, static_cast<int>(view_size_.x)), std::max(1, static_cast<int>(view_size_.y)), 1};
     refining_ = live_.show(view_texture_, size, rendered_camera_, settings, max_samples_, denoise_);
 }
@@ -303,12 +313,37 @@ void App::draw_render() {
 void App::continue_export(RenderSettings settings) {
     ImageExport& job = *exporting_;
     if (job.transparent) settings.backdrop = Backdrop::Transparent;
+    if (job.engine) return continue_offline(settings);
     if (job.picture.size() != Vec3i{job.width, job.height, 1}) job.picture = renderer_.create_picture(job.width, job.height);
     Camera view = job.shots[job.done].camera;
     view.field_of_view = settings.field_of_view;
     live_.advance(view_texture_, job.picture, view, settings, job.samples, denoise_);
     refining_ = true;
     if (job.picture.samples() >= job.samples) finish_shot(settings);
+}
+
+void App::continue_offline(const RenderSettings& settings) {
+    ImageExport& job = *exporting_;
+    Camera view = job.shots[job.done].camera;
+    view.field_of_view = settings.field_of_view;
+    try {
+        if (!offline_) {
+            const auto python = host_.renderer_python();
+            if (!python) throw ProgramError(std::string(job.engine->name) + " is missing. " + kNoRenderers);
+            const std::optional<SkyImage> sky = settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
+            offline_.emplace(host_, *job.engine, *python, offline_scene(editor_.document(), editor_.frame(), {view, job.width, job.height, job.samples, denoise_}, settings, sky));
+        }
+        const std::optional<LightImage> light = offline_->update();
+        // The program's news bring the next frame.
+        if (!light) return;
+        offline_.reset();
+        job.picture = renderer_.picture_of(before_backdrop(*light, settings), view, settings);
+    } catch (const std::exception&) {
+        stop_export();
+        throw;
+    }
+    finish_shot(settings);
+    refining_ = true;
 }
 
 ImVec2 App::to_view(ImVec2 p) const { return {(p.x - view_origin_.x) / view_size_.x * 2.0f - 1.0f, 1.0f - (p.y - view_origin_.y) / view_size_.y * 2.0f}; }
@@ -530,6 +565,11 @@ void App::view_overlay() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const auto note = [&](const std::string& text) { draw->AddText({view_origin_.x + 12.0f, view_origin_.y + 10.0f}, IM_COL32(235, 238, 244, 220), text.c_str()); };
     if (editor_.mode == Mode::Render) {
+        if (made_ && !exporting_) return note("Finished picture. It goes away when the view or the scene change");
+        if (offline_) {
+            const OfflineProgress& p = offline_->progress();
+            return note(std::string(exporting_->engine->name) + "  " + (p.status.empty() ? std::to_string(static_cast<int>(p.done * 100.0f)) + "%" : p.status));
+        }
         note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done + 1) + " of " + std::to_string(exporting_->shots.size()) : ""));
         return;
     }

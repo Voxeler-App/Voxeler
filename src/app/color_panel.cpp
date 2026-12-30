@@ -53,10 +53,13 @@ void App::color_details() {
         doc.materials = std::make_shared<Materials>(std::move(materials));
         return doc;
     };
-    int kind = static_cast<int>(m.kind);
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::Combo("##material", &kind, "Matte\0Metal\0Glass\0Light\0")) {
-        m.kind = static_cast<MaterialKind>(kind);
+    constexpr std::array<Icon, 6> kIcons{Icon::Matte, Icon::Plastic, Icon::Metal, Icon::Glass, Icon::Wax, Icon::Light};
+    static_assert(kIcons.size() == kReadyMaterials.size());
+    const float tile = column_width(3);
+    for (size_t i = 0; i < kReadyMaterials.size(); ++i) {
+        if (i % 3 != 0) ImGui::SameLine();
+        if (!tool_tile(kIcons[i], kReadyMaterials[i].name, m.kind == kReadyMaterials[i].material.kind, tile)) continue;
+        m = kReadyMaterials[i].material;
         editor_.apply(with_edit());
     }
     const auto slider = [&](const char* label, float& value, float low, float high) {
@@ -64,13 +67,14 @@ void App::color_details() {
         if (ImGui::SliderFloat(label, &value, low, high, "%.2f", ImGuiSliderFlags_AlwaysClamp)) editor_.set_draft(with_edit());
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
     };
-    if (m.kind == MaterialKind::Metal || m.kind == MaterialKind::Glass) slider("Roughness", m.roughness, 0.0f, 1.0f);
+    if (m.kind != MaterialKind::Diffuse && m.kind != MaterialKind::Emissive) slider("Roughness", m.roughness, 0.0f, 1.0f);
     if (m.kind == MaterialKind::Metal) slider("Metallic", m.metalness, 0.0f, 1.0f);
     if (m.kind == MaterialKind::Glass) {
         slider("Clarity", m.transparency, 0.0f, 1.0f);
-        slider("Refraction", m.refraction, 1.0f, 3.0f);
         slider("Tint", m.density, 0.0f, 1.0f);
     }
+    if (m.kind == MaterialKind::Wax) slider("Thickness", m.density, 0.01f, 1.0f);
+    if (m.kind == MaterialKind::Glass || m.kind == MaterialKind::Plastic || m.kind == MaterialKind::Wax) slider("Refraction", m.refraction, 1.0f, 3.0f);
     if (m.kind == MaterialKind::Emissive) {
         slider("Strength", m.emission, 0.0f, 1.0f);
         slider("Power", m.power, 0.0f, 4.0f);

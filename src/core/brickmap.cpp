@@ -216,4 +216,10 @@ Texel texel_at(const BrickMap& map, Vec3i p) {
     return entry & kBrickOccupied ? map.atlas[entry & ~kBrickOccupied][brick_offset(p - b * kBrickSize)] : Texel{};
 }
 
+uint8_t color_at(const BrickMap& map, Vec3i p) {
+    const Vec3i size = map.bricks * kBrickSize;
+    const bool outside = p.x < 0 || p.y < 0 || p.z < 0 || p.x >= size.x || p.y >= size.y || p.z >= size.z;
+    return outside ? uint8_t{0} : texel_at(map, p).color;
+}
+
 }  // namespace vxl

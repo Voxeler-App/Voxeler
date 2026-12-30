@@ -16,5 +16,7 @@ std::optional<std::filesystem::path> show_save_dialog(const FileType& type, cons
 
 // The folder this user's programs keep their settings in.
 std::filesystem::path settings_folder();
+// Where a release has the Python of the other renderers.
+std::filesystem::path bundled_python();
 
 }  // namespace vxl::platform

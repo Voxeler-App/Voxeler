@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "core/errors.hpp"
+#include "core/paths.hpp"
 #include "program.hpp"
 
 extern char** environ;

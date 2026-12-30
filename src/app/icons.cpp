@@ -215,6 +215,33 @@ void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 co
             break;
         case Icon::Play: c.fill({{6.0f, 3.5f}, {20.0f, 12.0f}, {6.0f, 20.5f}}, t.full); break;
         case Icon::Stop: c.box({5.0f, 5.0f}, {19.0f, 19.0f}, t.full, 1.0f); break;
+        case Icon::Matte: c.disc({12.0f, 12.0f}, 9.0f, t.half); break;
+        case Icon::Plastic:
+            c.disc({12.0f, 12.0f}, 9.0f, t.half);
+            c.disc({8.7f, 8.4f}, 2.4f, t.accent);
+            break;
+        case Icon::Metal:
+            c.disc({12.0f, 12.0f}, 9.0f, t.half);
+            c.fill({{4.0f, 9.0f}, {20.0f, 7.0f}, {20.6f, 10.0f}, {3.4f, 12.0f}}, t.full);
+            c.fill({{3.6f, 14.0f}, {20.4f, 12.0f}, {20.2f, 13.6f}, {4.0f, 15.6f}}, t.accent);
+            break;
+        case Icon::Glass:
+            c.disc({12.0f, 12.0f}, 9.0f, t.low);
+            c.ring({12.0f, 12.0f}, 8.4f, t.full, 1.6f);
+            c.line({{7.2f, 10.6f}, {8.4f, 8.4f}, {10.6f, 7.2f}}, t.accent, 1.8f);
+            break;
+        case Icon::Wax:
+            c.disc({12.0f, 12.0f}, 9.0f, t.low);
+            c.disc({12.0f, 12.0f}, 6.6f, t.half);
+            c.disc({12.0f, 12.0f}, 3.6f, t.accent);
+            break;
+        case Icon::Light:
+            c.disc({12.0f, 12.0f}, 4.6f, t.accent);
+            for (int i = 0; i < 8; ++i) {
+                const float turn = std::numbers::pi_v<float> * static_cast<float>(i) / 4.0f, x = std::cos(turn), y = std::sin(turn);
+                c.line({{12.0f + 6.6f * x, 12.0f + 6.6f * y}, {12.0f + 9.6f * x, 12.0f + 9.6f * y}}, t.full, 1.8f);
+            }
+            break;
     }
 }
 

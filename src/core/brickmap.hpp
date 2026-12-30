@@ -32,6 +32,7 @@ struct BrickMap {
 BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> instances);
 BrickMap brickmap_of_model(const VoxelModel& model);
 Texel texel_at(const BrickMap& map, Vec3i local_cell);
+uint8_t color_at(const BrickMap& map, Vec3i local_cell);  // 0 outside of the map as well
 
 // Where a brick sits in the atlas texture. Neighboring ids share a column, so they upload as one block.
 inline constexpr int kAtlasDepth = 128;  // bricks per column

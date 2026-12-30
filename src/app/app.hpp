@@ -11,6 +11,7 @@
 #include "editor.hpp"
 #include "render/renderer.hpp"
 #include "live_render.hpp"
+#include "offline_render.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
@@ -43,7 +44,7 @@ private:
         int frame = 0;
     };
     struct ImageExport {
-        std::filesystem::path path;  // a folder when several files are written
+        std::filesystem::path path;  // a folder when several files are written, empty to only show the picture
         int width = 0, height = 0, samples = 0;
         std::vector<Shot> shots;
         int columns = 0;  // shots per row when they share one image
@@ -52,6 +53,7 @@ private:
         int frame_before = 0;
         Image sheet{};
         Picture picture{};
+        const OfflineEngine* engine = nullptr;  // none for Voxeler's own
     };
 
     static Document fresh_document();
@@ -88,6 +90,8 @@ private:
     void timeline();
     void render_inspector();
     void camera_controls();
+    void renderer_controls();
+    void export_progress();
     void image_controls();
     void import_dialog();
     void dialogs();
@@ -118,6 +122,7 @@ private:
     void sync_objects();
     void sync_scene();
     void continue_export(RenderSettings settings);
+    void continue_offline(const RenderSettings& settings);
     void cancel_drag();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
     ImVec2 to_view(ImVec2 screen) const;
@@ -166,6 +171,7 @@ private:
     void export_turntable();
     void export_animation();
     void export_sprites();
+    void render_offline();
     void start_export(ImageExport job);
     void finish_shot(const RenderSettings& settings);
     void stop_export();
@@ -234,6 +240,10 @@ private:
     bool denoise_ = true;
     int image_width_ = 1920, image_height_ = 1080;
     std::optional<ImageExport> exporting_;
+    const OfflineEngine* engine_ = nullptr;  // none for Voxeler's own
+    std::optional<OfflineRender> offline_;  // the shot being exported
+    std::optional<Picture> made_;           // by another program, shown until the scene or view change
+    std::filesystem::path sky_path_;
     int turntable_frames_ = 60;
     int sprite_size_ = 64, sprite_directions_ = 4;
 

@@ -6,7 +6,7 @@ layout(set = 0, binding = 0) uniform usampler3D brick_index;
 layout(set = 0, binding = 1) uniform usampler3D brick_atlas;
 
 layout(set = 0, binding = 2) uniform sampler2D palette;
-layout(set = 0, binding = 3) uniform sampler2D materials;  // row 0: kind, roughness, metalness, refraction; row 1: transparency, density, radiance
+layout(set = 0, binding = 3) uniform sampler2D materials;  // row 0: kind, roughness, metalness, refraction; row 1: transparency, extinction, radiance
 layout(set = 0, binding = 4) uniform sampler2D emitters;   // xyz: cell of a light-emitting voxel
 layout(set = 0, binding = 5) uniform sampler2D sky_image;  // rgb: radiance, a: density per texel
 layout(set = 0, binding = 6) uniform sampler2D sky_cdf;    // x: within the row, y: over rows (first column)
@@ -38,7 +38,8 @@ layout(location = 2) out vec4 sum_normal;  // a: distance
 
 const float PI = 3.14159265;
 const float SPECULAR = -1.0;
-const uint METAL = 1u, GLASS = 2u, EMISSIVE = 3u, GROUND = 256u;
+const uint METAL = 1u, GLASS = 2u, EMISSIVE = 3u, PLASTIC = 4u, WAX = 5u, GROUND = 256u;
+const int WAX_TURNS = 256;
 
 uvec4 random_state;
 vec4 random() {
@@ -57,7 +58,7 @@ vec4 random() {
 
 vec3 linear_color(uint index) { return pow(texelFetch(palette, ivec2(int(index), 0), 0).rgb, vec3(2.2)); }
 vec4 material(uint index, int row) { return texelFetch(materials, ivec2(int(index), row), 0); }
-bool is_glass(uint index) { return index != 0u && uint(material(index, 0).x) == GLASS; }
+bool is_kind(uint index, uint kind) { return index != 0u && uint(material(index, 0).x) == kind; }
 float refraction_of(uint index) { return index == 0u ? 1.0 : material(index, 0).w; }
 
 mat3 basis(vec3 n) {
@@ -164,15 +165,17 @@ struct Surface {
     bool in_grid;
 };
 
-bool march_inside(vec3 origin, vec3 direction, ivec3 cell, uint medium, out Surface s) {
+// Stops after `reach`, in the cell it leaves in `cell`.
+bool march_inside(vec3 origin, vec3 direction, inout ivec3 cell, uint medium, float reach, out Surface s) {
     vec3 inverse = 1.0 / direction, ahead = step(0.0, direction);
     ivec3 onward = ivec3(ahead) * 2 - 1;
     for (int i = 0; i < MAX_STEPS; ++i) {
         vec3 exits = (vec3(cell) + ahead - origin) * inverse;
+        float t = max(min(exits.x, min(exits.y, exits.z)), 0.0);
+        if (t >= reach) return false;
         ivec3 crossed = nearest_axis(exits) * onward, next = cell + crossed;
         uint color = voxel_at(brick_index, brick_atlas, next, bricks.xyz).x;
         if (color != medium) {
-            float t = max(min(exits.x, min(exits.y, exits.z)), 0.0);
             s = Surface(origin + direction * t, -vec3(crossed), cell, next, color, t, true);
             return true;
         }
@@ -304,6 +307,14 @@ vec3 direct_light(vec3 point, ivec3 cell, bool has_cell, mat3 frame, vec3 view, 
     return reflected.rgb * light / pdf * power_weight(pdf, reflected.a) * exp(-fog_depth(point, direction, reach));
 }
 
+vec3 around(mat3 frame, vec2 u) {
+    float radius = sqrt(u.x), phi = 2.0 * PI * u.y;
+    return frame * vec3(radius * cos(phi), radius * sin(phi), sqrt(max(1.0 - u.x, 0.0)));
+}
+
+// How much one turn inside wax must keep for the whole to show this color. Kulla and Conty, 2017.
+vec3 kept_per_turn(vec3 color) { return 1.0 - exp(color * (-5.09406 + color * (2.61188 - color * 4.31805))); }
+
 vec3 limited(vec3 light, int depth) {
     float peak = max(light.r, max(light.g, light.b));
     return depth == 0 || peak <= 24.0 ? light : light * (24.0 / peak);
@@ -334,11 +345,24 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
     albedo = vec4(1.0);
     guide = vec4(0.0, 0.0, 0.0, 1e4);
     int kinds = light_kinds();
-    int depth = 0, scatters = 0;
+    int depth = 0, scatters = 0, turns = 0;
     while (depth <= bricks.w) {
         bool from_camera = depth + scatters == 0;
         Surface s;
-        bool found = medium != 0u ? march_inside(origin, direction, cell, medium, s) : find_surface(origin, direction, cell, has_cell, s);
+        bool in_wax = is_kind(medium, WAX);
+        float free = in_wax ? -log(1.0 - random().x) / max(material(medium, 1).y, 1e-6) : 1e30;
+        bool found = medium != 0u ? march_inside(origin, direction, cell, medium, free, s) : find_surface(origin, direction, cell, has_cell, s);
+        if (in_wax && !found) {
+            weight *= kept_per_turn(linear_color(medium));
+            float survive = turns < 16 ? 1.0 : clamp(max(weight.r, max(weight.g, weight.b)), 0.05, 1.0);
+            vec4 u = random();
+            if (++turns > WAX_TURNS || u.z > survive) break;
+            weight /= survive;
+            origin += direction * free;
+            float cosine = 1.0 - 2.0 * u.x, sine = sqrt(max(1.0 - cosine * cosine, 0.0)), turn = 2.0 * PI * u.y;
+            direction = safe_direction(vec3(sine * cos(turn), sine * sin(turn), cosine));
+            continue;
+        }
         if (from_camera && found) guide = vec4(s.normal, s.distance);
 
         if (fog.w > 0.0 && medium == 0u) {
@@ -381,7 +405,7 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
             total += limited(weight * light, depth + scatters);
             break;
         }
-        if (medium != 0u) weight *= exp(-(1.0 - linear_color(medium)) * material(medium, 1).y * 4.0 * s.distance);
+        if (medium != 0u && !in_wax) weight *= exp(-(1.0 - linear_color(medium)) * material(medium, 1).y * s.distance);
 
         bool air = s.color == 0u, plane = s.color == GROUND;
         vec4 look = air || plane ? vec4(0.0) : material(s.color, 0);
@@ -404,6 +428,18 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
         vec4 u = random();
         origin = s.point;
         has_cell = s.in_grid;
+
+        if (in_wax && (air || kind == GLASS || kind == WAX)) {
+            // The way out no longer depends on the way in, so it spreads like light off a matte surface.
+            medium = s.color;
+            cell = s.inside;
+            mat3 outward = basis(-s.normal);
+            if (medium == 0u) total += limited(weight * direct_light(s.point, cell, true, outward, vec3(0.0, 0.0, 1.0), Lobe(DIFFUSE_LOBE, vec3(1.0), 0.0)), depth + scatters);
+            direction = safe_direction(around(outward, u.xy));
+            pdf = medium == 0u ? max(dot(direction, -s.normal), 1e-4) / PI : SPECULAR;
+            ++depth;
+            continue;
+        }
 
         bool interface_hit = air || (kind == GLASS && u.w < material(s.color, 1).x);
         if (interface_hit) {
@@ -428,19 +464,40 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
             pdf = SPECULAR;
         } else {
             Lobe lobe = Lobe(kind == METAL && u.w < look.z ? GLOSSY_LOBE : DIFFUSE_LOBE, color, max(look.y * look.y, 1e-3));
+            if (kind == PLASTIC || kind == WAX) {
+                // A clear coat reflects a part. The color below gets the rest.
+                float straight = (look.w - 1.0) / (look.w + 1.0), least = straight * straight;
+                float gloss = least + (1.0 - least) * pow(1.0 - clamp(view.z, 0.0, 1.0), 5.0);
+                float below = (1.0 - gloss) * max(color.r, max(color.g, color.b));
+                float chance = clamp(gloss / (gloss + below), 0.1, 0.9);
+                if (u.w < chance) {
+                    weight /= chance;
+                    lobe.kind = GLOSSY_LOBE;
+                    lobe.color = vec3(least);
+                } else {
+                    weight *= (1.0 - gloss) / (1.0 - chance);
+                    if (kind == WAX) {
+                        medium = s.color;
+                        cell = s.inside;
+                        direction = safe_direction(around(basis(-s.normal), u.xy));
+                        pdf = SPECULAR;
+                        ++depth;
+                        continue;
+                    }
+                }
+            }
             bool mirror = lobe.kind == GLOSSY_LOBE && look.y < 0.03;
             if (!mirror && medium == 0u) total += limited(weight * direct_light(s.point, s.outside, s.in_grid, frame, view, lobe), depth + scatters);
             vec3 local;
             if (mirror) {
                 local = vec3(-view.xy, view.z);
-                weight *= color + (1.0 - color) * pow(1.0 - clamp(view.z, 0.0, 1.0), 5.0);
+                weight *= lobe.color + (1.0 - lobe.color) * pow(1.0 - clamp(view.z, 0.0, 1.0), 5.0);
                 pdf = SPECULAR;
             } else {
                 if (lobe.kind == GLOSSY_LOBE) {
                     local = reflect(-view, visible_normal(view, lobe.alpha, u.xy));
                 } else {
-                    float radius = sqrt(u.x), phi = 2.0 * PI * u.y;
-                    local = vec3(radius * cos(phi), radius * sin(phi), sqrt(max(1.0 - u.x, 0.0)));
+                    local = around(mat3(1.0), u.xy);
                 }
                 vec4 reflected = evaluate(lobe, view, local);
                 if (reflected.a <= 0.0) break;

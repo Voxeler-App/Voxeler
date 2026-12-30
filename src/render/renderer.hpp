@@ -36,6 +36,12 @@ struct TraceUniforms {
     friend bool operator==(const TraceUniforms&, const TraceUniforms&) = default;
 };
 
+struct LightImage {
+    int width = 0, height = 0;
+    std::vector<float> rgba;   // linear, color multiplied by coverage, top row first
+    std::vector<float> noise;  // variance of each brightness. Empty for a clean image
+};
+
 // A path traced image in progress. Light adds up over samples until the view, scene or lighting change.
 class Picture {
 public:
@@ -60,6 +66,7 @@ private:
     TraceUniforms shot_{};
     int scene_version_ = -1;
     bool in_air_ = false;  // lit by the computed atmosphere
+    bool clean_ = false;   // never denoised
     std::array<Sums, 2> sums_;
     std::array<gpu::TexturePtr, 2> filtered_;
     gpu::TexturePtr resolved_;
@@ -87,6 +94,10 @@ public:
     // Traces the next rows, at most to the end of a sample. Returns how many.
     int trace(Picture& picture, int rows);
     void add_sample(Picture& picture, const Camera& camera, const RenderSettings& settings);
+    // A finished picture from elsewhere, of what the renderer has now.
+    Picture picture_of(const LightImage& light, const Camera& camera, const RenderSettings& settings);
+    // False once the view, scene or lighting are no longer those of the picture.
+    bool still_shows(const Picture& picture, const Camera& camera, const RenderSettings& settings) const;
     void draw_picture(const gpu::TexturePtr& target, const Picture& picture, const RenderSettings& settings, bool denoise, Transparency transparency);
     std::vector<float> read_mean_light(const Picture& picture);
 

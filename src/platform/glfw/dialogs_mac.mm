@@ -41,4 +41,6 @@ std::filesystem::path settings_folder() {
     return folder.fileSystemRepresentation;
 }
 
+std::filesystem::path bundled_python() { return std::filesystem::path(NSBundle.mainBundle.resourceURL.fileSystemRepresentation) / "renderers/bin/python3"; }
+
 }  // namespace vxl::platform

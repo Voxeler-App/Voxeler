@@ -90,6 +90,8 @@ public:
     // Small texts kept between runs, such as where the user put the panels. Empty before the first save.
     virtual std::string load_setting(const std::string& name) = 0;
     virtual void save_setting(const std::string& name, const std::string& text) = 0;
+    // The Python that comes with the app and has the other renderers. Empty when this build lacks them.
+    virtual std::optional<std::filesystem::path> renderer_python() = 0;
     // See start_program. A new frame follows whenever the program has news.
     virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;
 };

@@ -93,6 +93,10 @@ public:
         std::filesystem::create_directories(path.parent_path());
         write_file(path, std::as_bytes(std::span(text)));
     }
+    std::optional<std::filesystem::path> renderer_python() override {
+        const std::filesystem::path python = platform::bundled_python();
+        return std::filesystem::exists(python) ? std::optional(python) : std::nullopt;
+    }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
 
 private:

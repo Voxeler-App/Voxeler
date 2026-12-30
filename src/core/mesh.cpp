@@ -1,6 +1,7 @@
 #include "mesh.hpp"
 
 #include <map>
+#include <span>
 #include <unordered_map>
 
 #include "scene.hpp"
@@ -23,6 +24,57 @@ Quad make_quad(int axis, bool positive, int plane, int u0, int v0, int w, int h,
     q.normal = unit_axis(axis) * (positive ? 1 : -1);
     q.color = color;
     return q;
+}
+
+// Covers the cells with the largest rectangles of one color it finds going row by row, and clears them.
+template <typename F>
+void take_rectangles(std::span<uint8_t> mask, int nu, int nv, const F& found) {
+    const auto at = [&](int i, int j) -> uint8_t& { return mask[static_cast<size_t>(i) + static_cast<size_t>(j) * static_cast<size_t>(nu)]; };
+    for (int j = 0; j < nv; ++j)
+        for (int i = 0; i < nu; ++i) {
+            const uint8_t color = at(i, j);
+            if (color == 0) continue;
+            int w = 1, h = 1;
+            while (i + w < nu && at(i + w, j) == color) ++w;
+            const auto row_matches = [&](int row) {
+                for (int x = i; x < i + w; ++x)
+                    if (at(x, row) != color) return false;
+                return true;
+            };
+            while (j + h < nv && row_matches(j + h)) ++h;
+            for (int y = j; y < j + h; ++y)
+                for (int x = i; x < i + w; ++x) at(x, y) = 0;
+            found(i, j, w, h, color);
+        }
+}
+
+// Faces of voxels, merged into rectangles where `pick(color, color of the neighbor)` gives the same number. 0 leaves a face out.
+template <typename F>
+std::vector<Quad> faces_where(const BrickMap& map, const F& pick) {
+    std::vector<Quad> out;
+    size_t entry = 0;
+    for_each_cell(map.bricks, [&](Vec3i b) {
+        if (!(map.index[entry++] & kBrickOccupied)) return;
+        const Vec3i low = b * kBrickSize;
+        for (int axis = 0; axis < 3; ++axis)
+            for (const bool positive : {false, true})
+                for (int k = 0; k < kBrickSize; ++k) {
+                    std::array<uint8_t, 64> mask{};
+                    for (size_t i = 0; i < 64; ++i) {
+                        Vec3i p = low;
+                        p[axis] += k;
+                        p[(axis + 1) % 3] += static_cast<int>(i % 8);
+                        p[(axis + 2) % 3] += static_cast<int>(i / 8);
+                        if (const uint8_t color = color_at(map, p)) mask[i] = pick(color, color_at(map, p + unit_axis(axis) * (positive ? 1 : -1)));
+                    }
+                    take_rectangles(mask, 8, 8, [&](int i, int j, int w, int h, uint8_t color) {
+                        Quad q = make_quad(axis, positive, k + (positive ? 1 : 0), i, j, w, h, color);
+                        for (Vec3i& c : q.corners) c = c + low + map.origin;
+                        out.push_back(q);
+                    });
+                }
+    });
+    return out;
 }
 
 class VertexTable {
@@ -70,22 +122,7 @@ std::vector<Quad> greedy_mesh(const VoxelModel& model) {
                         const uint8_t color = model.at(p);
                         at(i, j) = color != 0 && model.get(p + outward) == 0 ? color : uint8_t{0};
                     }
-                for (int j = 0; j < nv; ++j)
-                    for (int i = 0; i < nu; ++i) {
-                        const uint8_t color = at(i, j);
-                        if (color == 0) continue;
-                        int w = 1, h = 1;
-                        while (i + w < nu && at(i + w, j) == color) ++w;
-                        const auto row_matches = [&](int row) {
-                            for (int x = i; x < i + w; ++x)
-                                if (at(x, row) != color) return false;
-                            return true;
-                        };
-                        while (j + h < nv && row_matches(j + h)) ++h;
-                        for (int y = j; y < j + h; ++y)
-                            for (int x = i; x < i + w; ++x) at(x, y) = 0;
-                        quads.push_back(make_quad(axis, positive, k + (positive ? 1 : 0), i, j, w, h, color));
-                    }
+                take_rectangles(mask, nu, nv, [&](int i, int j, int w, int h, uint8_t color) { quads.push_back(make_quad(axis, positive, k + (positive ? 1 : 0), i, j, w, h, color)); });
             }
         }
     }
@@ -110,6 +147,15 @@ std::vector<Quad> scene_mesh(const Document& doc, int frame) {
         }
     }
     return out;
+}
+
+SceneFaces faces_of(const BrickMap& map, const std::array<Body, 256>& bodies) {
+    const auto open = [&](uint8_t color, uint8_t next) { return next == 0 || (bodies[next] == Body::Clear && bodies[color] != Body::Clear); };
+    const auto touching = [&](uint8_t color, uint8_t next) {
+        return next != color && (bodies[color] == Body::Cloudy || (bodies[color] == Body::Clear && bodies[next] == Body::Clear));
+    };
+    return {faces_where(map, [&](uint8_t color, uint8_t next) { return open(color, next) ? color : uint8_t{0}; }),
+            faces_where(map, [&](uint8_t color, uint8_t next) { return !open(color, next) && touching(color, next) ? color : uint8_t{0}; })};
 }
 
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file) {

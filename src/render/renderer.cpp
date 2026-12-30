@@ -8,11 +8,13 @@
 #include "core/errors.hpp"
 #include "core/material.hpp"
 #include "generated/shaders.hpp"
+#include "lighting.hpp"
 
 namespace vxl {
 namespace {
 
 constexpr int kEmitterRow = 2048;
+constexpr int kSurfaceSamples = 16;
 
 Vec4 vec4(Vec3f v, float w) { return {v.x, v.y, v.z, w}; }
 
@@ -44,7 +46,7 @@ std::vector<Vec4> material_rows(const Materials& materials) {
     for (size_t i = 0; i < 256; ++i) {
         const Material m = material_from(materials[i]);
         rows[i] = {static_cast<float>(m.kind), std::clamp(m.roughness, 0.0f, 1.0f), std::clamp(m.metalness, 0.0f, 1.0f), std::max(m.refraction, 1.0f)};
-        rows[i + 256] = {std::clamp(m.transparency, 0.0f, 1.0f), std::max(m.density, 0.0f), radiance_of(m), 0.0f};
+        rows[i + 256] = {std::clamp(m.transparency, 0.0f, 1.0f), extinction_of(m), radiance_of(m), 0.0f};
     }
     return rows;
 }
@@ -80,12 +82,6 @@ std::vector<Vec4> emitter_list(const BrickMap& map, const Materials& materials) 
         });
     });
     return out;
-}
-
-Vec3f sun_direction(const RenderSettings& s) {
-    constexpr float kDegrees = std::numbers::pi_v<float> / 180.0f;
-    const float e = s.sun_elevation * kDegrees, a = s.sun_azimuth * kDegrees;
-    return {std::cos(e) * std::cos(a), std::cos(e) * std::sin(a), std::sin(e)};
 }
 
 }  // namespace
@@ -259,27 +255,19 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
     const float scene_size = length(extent);
     const float gap = std::max(dot(extent * 0.5f - eye, f.forward) - scene_size * 0.5f, 0.0f);
 
-    Vec3f sunlight = s.sun_color * (s.sun_intensity * std::numbers::pi_v<float>), sky_light = s.sky_color * s.sky_intensity;
-    float turn = 0.0f;
     const bool image = s.sky == SkyKind::Image && has_sky_image_, air = s.sky == SkyKind::Atmosphere;
-    if (image) {
-        sky_light = Vec3f{1.0f, 1.0f, 1.0f} * s.image_intensity;
-        turn = s.image_rotation;
-    }
-    if (air) {
-        sky_light = sunlight;
-        turn = -s.sun_azimuth / 360.0f;
-        sunlight = sunlight * sun_tint(atmosphere_of(s));
-    }
+    // Without its image, that sky is plain.
+    RenderSettings sky = s;
+    if (s.sky == SkyKind::Image && !image) sky.sky = SkyKind::Uniform;
     const float backdrop = s.backdrop == Backdrop::Sky ? 0.0f : (s.backdrop == Backdrop::Color ? 1.0f : 2.0f);
     return {vec4(eye, panorama ? 2.0f : (f.orthographic ? 1.0f : 0.0f)), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
             {width, height, s.aperture, focus},
             {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
             {0, emitter_count_, image || air ? 1 : 0, s.ground ? 1 : 0},
-            vec4(sun_direction(s), std::cos(0.005f + 0.45f * std::clamp(s.sun_size, 0.0f, 1.0f))),
-            vec4(sunlight, s.sun_intensity > 0.0f ? 1.0f : 0.0f),
-            vec4(sky_light, turn), vec4(s.ground_color, 0.0f),
-            vec4(s.fog_color, 4.0f * s.fog * s.fog / scene_size),
+            vec4(sun_direction(s), std::cos(sun_radius(s))),
+            vec4(sunlight_of(s), s.sun_intensity > 0.0f ? 1.0f : 0.0f),
+            vec4(sky_scale(sky), sky_turn(sky)), vec4(s.ground_color, 0.0f),
+            vec4(s.fog_color, fog_density(s, scene_size)),
             {s.fog_height * scene_size, std::clamp(s.fog_forward, -0.95f, 0.95f), static_cast<float>(s.scatter_bounces), s.sun_disk ? 1.0f : 0.0f},
             vec4(s.backdrop_color, backdrop),
             vec4(s.grid_color, s.show_grid ? s.grid_width : 0.0f), vec4(s.edge_color, s.show_edges ? s.edge_width : 0.0f),
@@ -324,6 +312,44 @@ int Renderer::trace(Picture& picture, int rows) {
     return part.count;
 }
 
+Picture Renderer::picture_of(const LightImage& light, const Camera& camera, const RenderSettings& settings) {
+    const size_t texels = static_cast<size_t>(light.width) * static_cast<size_t>(light.height);
+    if (light.rgba.size() != texels * 4 || (!light.noise.empty() && light.noise.size() != texels)) throw InvalidArgument("the picture does not have the size it says");
+    Picture p = create_picture(light.width, light.height);
+    aim(p, camera, settings);
+    p.clean_ = light.noise.empty();
+    std::vector<Vec4> color(texels), surface(texels, Vec4{1.0f, 1.0f, 1.0f, 1.0f});
+    if (p.clean_) {
+        p.samples_ = 1;
+    } else {
+        // The denoiser needs the surfaces, which only a trace of our own tells.
+        while (p.samples_ < kSurfaceSamples) trace(p, p.size_.y);
+        const std::vector<std::byte> seen = device_.read_back(p.sums_[static_cast<size_t>(p.samples_ % 2)].albedo);
+        std::copy(seen.begin(), seen.end(), std::as_writable_bytes(std::span(surface)).begin());
+    }
+    const auto samples = static_cast<float>(p.samples_);
+    const auto brightness = [](const Vec4& c) { return c[0] * 0.2126f + c[1] * 0.7152f + c[2] * 0.0722f; };
+    for (size_t i = 0; i < texels; ++i) {
+        const float* from = &light.rgba[i * 4];
+        Vec4 bare{};  // light divided by surface color
+        for (size_t c = 0; c < 3; ++c) {
+            color[i][c] = from[c] * samples;
+            surface[i][c] = std::max(surface[i][c], 1e-3f * samples);
+            bare[c] = color[i][c] / surface[i][c];
+        }
+        surface[i][3] = from[3] * samples;
+        if (p.clean_) continue;
+        const float shown = brightness({from[0], from[1], from[2], 0.0f}), mean = brightness(bare), scale = shown > 0.0f ? mean / shown : 0.0f;
+        color[i][3] = surface[i][3] * (mean * mean + light.noise[i] * scale * scale * samples);
+    }
+    const Picture::Sums& sums = p.sums_[static_cast<size_t>(p.samples_ % 2)];
+    device_.upload_all(sums.color, bytes(color));
+    device_.upload_all(sums.albedo, bytes(surface));
+    return p;
+}
+
+bool Renderer::still_shows(const Picture& p, const Camera& camera, const RenderSettings& settings) const { return p.scene_version_ == scene_version_ && p.shot_ == uniforms_for(p, camera, settings); }
+
 void Renderer::add_sample(Picture& picture, const Camera& camera, const RenderSettings& settings) {
     aim(picture, camera, settings);
     trace(picture, picture.size_.y);
@@ -357,6 +383,7 @@ void Renderer::draw_picture(const gpu::TexturePtr& target, const Picture& p, con
     if (p.samples_ == 0) throw InvalidArgument("nothing rendered yet");
     const Picture::Sums& sum = p.sums_[static_cast<size_t>(p.samples_ % 2)];
     gpu::TexturePtr light = sum.color;
+    denoise = denoise && !p.clean_;
     if (denoise) {
         for (int pass = 0; pass < 5; ++pass) {
             const DenoiseUniforms u{{1 << pass, p.samples_, pass == 0 ? 1 : 0, 0}};

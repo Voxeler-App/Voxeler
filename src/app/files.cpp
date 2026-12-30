@@ -72,6 +72,7 @@ Document App::fresh_document() {
 
 void App::use_sky_image(const std::filesystem::path& path) {
     renderer_.set_sky_image(read_hdr(path));
+    sky_path_ = path;
     Document doc = editor_.document();
     RenderSettings settings = render_settings_from(doc.render_objects);
     settings.sky = SkyKind::Image;
@@ -278,6 +279,8 @@ void App::start_export(ImageExport job) {
         job.sheet.pixels.resize(static_cast<size_t>(job.sheet.width) * static_cast<size_t>(job.sheet.height));
     }
     playing_ = false;
+    made_.reset();
+    job.engine = engine_;
     job.frame_before = editor_.frame();
     editor_.set_frame(job.shots.front().frame);
     exporting_ = std::move(job);
@@ -286,12 +289,19 @@ void App::start_export(ImageExport job) {
 void App::stop_export() {
     if (!exporting_) return;
     editor_.set_frame(exporting_->frame_before);
+    offline_.reset();
     exporting_.reset();
 }
 
 void App::finish_shot(const RenderSettings& settings) {
     ImageExport& job = *exporting_;
     try {
+        if (job.path.empty()) {
+            Picture picture = std::move(job.picture);
+            stop_export();
+            made_ = std::move(picture);
+            return;
+        }
         const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
         renderer_.draw_picture(target, job.picture, settings, denoise_, Transparency::Keep);
         const std::vector<std::byte> pixels = device_.read_back(target);
@@ -316,9 +326,20 @@ void App::finish_shot(const RenderSettings& settings) {
     stop_export();
 }
 
+void App::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{rendered_camera_, editor_.frame()}}}); }
+
 void App::export_image() {
     const auto path = choose_target({"PNG image", "png"}, "render");
-    if (path) start_export({*path, image_width_, image_height_, max_samples_, {{rendered_camera_, editor_.frame()}}});
+    if (!path) return;
+    if (made_) {
+        // What is on screen, with the film as it is now.
+        const Vec3i size = made_->size();
+        const auto target = device_.create_texture({size, gpu::Format::RGBA8, false, true});
+        renderer_.draw_picture(target, *made_, render_settings_from(editor_.document().render_objects), denoise_, Transparency::Keep);
+        write_file(*path, png_bytes(size.x, size.y, device_.read_back(target)));
+        return;
+    }
+    start_export({*path, image_width_, image_height_, max_samples_, {{rendered_camera_, editor_.frame()}}});
 }
 
 void App::export_turntable() {

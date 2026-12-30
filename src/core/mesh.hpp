@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "brickmap.hpp"
 #include "document.hpp"
 
 namespace vxl {
@@ -16,6 +17,15 @@ struct Quad {
 
 std::vector<Quad> greedy_mesh(const VoxelModel& model);
 std::vector<Quad> scene_mesh(const Document& doc, int frame);
+
+enum class Body : uint8_t { Solid, Clear, Cloudy };
+struct SceneFaces {
+    std::vector<Quad> open;
+    // Closes off a clear or cloudy body against a neighbor. Hidden, and in the same place as the neighbor's own.
+    std::vector<Quad> touching;
+};
+// Faces light can reach, in world cells. Solid voxels show through clear ones.
+SceneFaces faces_of(const BrickMap& map, const std::array<Body, 256>& bodies);
 
 // Z-up voxel space becomes Y-up. Colors come from a 256x1 palette image referenced by the material.
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file);

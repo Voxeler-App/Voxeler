@@ -1,5 +1,6 @@
 #include "material.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -33,8 +34,12 @@ Material material_from(const Dict& d) {
     if (type == "_metal") {
         m.kind = MaterialKind::Metal;
         m.metalness = number_or(d, "_metal", weight);
+    } else if (type == "_blend") {
+        m.kind = MaterialKind::Plastic;
     } else if (type == "_glass") {
-        m.kind = MaterialKind::Glass;
+        const auto inside = d.find("_media_type");
+        const bool cloudy = inside != d.end() && (inside->second == "_scatter" || inside->second == "_sss");
+        m.kind = cloudy ? MaterialKind::Wax : MaterialKind::Glass;
         m.transparency = number_or(d, "_trans", number_or(d, "_alpha", weight));
     } else if (type == "_emit") {
         m.kind = MaterialKind::Emissive;
@@ -53,8 +58,11 @@ Dict with_material(const Dict& d, const Material& m) {
             put("_metal", m.metalness);
             put("_weight", m.metalness);
             break;
+        case MaterialKind::Plastic: out["_type"] = "_blend"; break;
+        case MaterialKind::Wax:
         case MaterialKind::Glass:
             out["_type"] = "_glass";
+            out["_media_type"] = m.kind == MaterialKind::Wax ? "_scatter" : "_absorb";
             put("_trans", m.transparency);
             put("_alpha", m.transparency);
             put("_weight", m.transparency);
@@ -75,5 +83,15 @@ Dict with_material(const Dict& d, const Material& m) {
 }
 
 float radiance_of(const Material& m) { return m.kind == MaterialKind::Emissive ? m.emission * std::pow(4.0f, m.power) : 0.0f; }
+float extinction_of(const Material& m) { return std::max(m.density, 0.0f) * (m.kind == MaterialKind::Wax ? 20.0f : 4.0f); }
+
+const std::array<ReadyMaterial, 6> kReadyMaterials{{
+    {"Matte", {.kind = MaterialKind::Diffuse}},
+    {"Plastic", {.kind = MaterialKind::Plastic, .roughness = 0.25f, .refraction = 1.5f}},
+    {"Metal", {.kind = MaterialKind::Metal, .roughness = 0.25f}},
+    {"Glass", {.kind = MaterialKind::Glass, .roughness = 0.0f, .transparency = 1.0f, .refraction = 1.5f}},
+    {"Wax", {.kind = MaterialKind::Wax, .roughness = 0.35f, .transparency = 1.0f, .refraction = 1.45f}},
+    {"Light", {.kind = MaterialKind::Emissive, .power = 1.0f}},
+}};
 
 }  // namespace vxl

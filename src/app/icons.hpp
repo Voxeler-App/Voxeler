@@ -10,7 +10,8 @@ enum class Icon {
     Area, Linked, SameColor, Move, Pick,
     Copy, Recolor, Deselect, Trash,
     Plus, Link, Group, Ungroup, Merge,
-    Eye, EyeOff, Play, Stop
+    Eye, EyeOff, Play, Stop,
+    Matte, Plastic, Metal, Glass, Wax, Light
 };
 
 // Drawn from shapes, so they stay sharp at any size.
