@@ -1,8 +1,8 @@
 // Runs the real app offscreen from a script of input events. One command per line:
-//   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y
+//   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y
 //   press LABEL | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
-//   exists PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | restart (with the saved layout) | save_layout PATH | layout PATH (restart with that one)
+//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | restart (with the saved layout) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|alone of the current object, selected (voxels), nodes (selected objects), models|instances|frames of the scene
 //     undo|mode|tool|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
@@ -50,10 +50,16 @@ public:
     void set_cursor(platform::Cursor) override {}
     std::string load_setting(const std::string& name) override { return settings[name]; }
     void save_setting(const std::string& name, const std::string& text) override { settings[name] = text; }
-    std::optional<std::filesystem::path> renderer_python() override { return python; }
-    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, {}); }
+    std::vector<std::filesystem::path> renderer_folders() override { return {own_renderers, bundled_renderers}; }
+    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override {
+        std::vector<std::string> real = arguments;
+        // Scripts must not depend on the network.
+        if (real.size() > 1 && real[1].ends_with("fetch_renderers.sh") && fetch_script) real[1] = to_utf8(*fetch_script);
+        return platform::start_program(real, {});
+    }
 
-    std::optional<std::filesystem::path> next_path, python;
+    std::optional<std::filesystem::path> next_path, fetch_script;
+    std::filesystem::path own_renderers = "renderers", bundled_renderers = "bundled";
     std::string title, clipboard_text;
     std::map<std::string, std::string> settings;
 };
@@ -80,7 +86,13 @@ public:
         } else if (command == "dialog") {
             host_.next_path = read<std::string>(in);
         } else if (command == "renderers") {
-            host_.python = read<std::string>(in);
+            host_.bundled_renderers = read<std::string>(in);
+        } else if (command == "own_renderers") {
+            host_.own_renderers = read<std::string>(in);
+        } else if (command == "downloads") {
+            host_.fetch_script = read<std::string>(in);
+        } else if (command == "python") {
+            std::filesystem::copy_file(read<std::string>(in), host_.own_renderers / "python/bin/python3", std::filesystem::copy_options::overwrite_existing);
         } else if (command == "restart") {
             settle_layout();
             start();
@@ -109,6 +121,10 @@ public:
         } else if (command == "exists") {
             const std::string path = read<std::string>(in);
             if (!std::filesystem::exists(path) || std::filesystem::file_size(path) == 0) throw std::runtime_error("missing or empty " + path);
+            return;
+        } else if (command == "missing") {
+            const std::string path = read<std::string>(in);
+            if (std::filesystem::exists(path)) throw std::runtime_error("still there: " + path);
             return;
         } else if (command == "same" || command == "different") {
             const std::string a = read<std::string>(in), b = read<std::string>(in);
@@ -143,7 +159,7 @@ public:
             return;
         } else if (command == "finish_export") {
             const auto start = std::chrono::steady_clock::now();
-            while (app_->exporting() || app_->preparing_game()) {
+            while (app_->exporting() || app_->preparing_game() || app_->downloading()) {
                 if (std::chrono::steady_clock::now() - start > std::chrono::minutes(5)) throw std::runtime_error("the export takes too long");
                 draw();
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));

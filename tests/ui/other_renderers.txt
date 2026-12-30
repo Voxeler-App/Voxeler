@@ -9,7 +9,7 @@ set Width##image = 96
 set Height##image = 64
 press Cycles
 
-# A build without them says so.
+# It is not there before its download.
 dialog never.png
 press Save image...
 frames 2
@@ -17,8 +17,24 @@ expect exporting no
 expect error yes
 key Escape
 
+# A download that fails, one that is stopped, and one that works. The rest of the app goes on meanwhile.
+downloads @/helpers/broken_renderer.sh
+press ###download
+finish_export
+expect error yes
+key Escape
+downloads @/helpers/endless_renderer.sh
+press ###download
+frames 40
+press Cancel##download
+downloads @/helpers/fetch.sh
+press ###download
+finish_export
+expect error no
+exists renderers/python/files.txt
+exists renderers/cycles/files.txt
+
 # Show the picture, change the film, then save what is shown.
-renderers @/helpers/renderer.sh
 frames 2
 press Render now
 expect exporting yes
@@ -76,13 +92,13 @@ exists sprites.png
 expect error no
 
 # A program that fails, and one that is stopped.
-renderers @/helpers/broken_renderer.sh
+python @/helpers/broken_renderer.sh
 dialog never.png
 press Save image...
 finish_export
 expect error yes
 key Escape
-renderers @/helpers/endless_renderer.sh
+python @/helpers/endless_renderer.sh
 press Render now
 frames 40
 expect exporting yes
@@ -90,3 +106,29 @@ press Cancel
 expect exporting no
 expect error no
 expect mode render
+
+# The second one needs only its own part. Removing the last one leaves nothing.
+press LuxCore
+press ###download
+finish_export
+press Remove...
+press Remove
+frames 2
+exists renderers/python/files.txt
+press Cycles
+press Remove...
+press Remove
+frames 2
+missing renderers/python
+missing renderers/cycles
+press ###download
+finish_export
+expect error no
+
+# Those that came with the app are used, and not removed.
+renderers renderers
+own_renderers empty
+frames 2
+press Render now
+finish_export
+expect error no

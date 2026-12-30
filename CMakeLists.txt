@@ -59,13 +59,16 @@ else()
   target_link_libraries(voxeler_gpu PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-foreach(script cycles luxcore mitsuba voxeler_scene)
-  set(header ${CMAKE_BINARY_DIR}/embedded/generated/${script}.hpp)
-  add_custom_command(OUTPUT ${header} COMMAND ${CMAKE_COMMAND} -DFROM=${CMAKE_SOURCE_DIR}/src/render/scripts/${script}.py -DTO=${header} -DNAME=${script}_py
-    -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake DEPENDS src/render/scripts/${script}.py cmake/embed.cmake VERBATIM)
-  list(APPEND script_headers ${header})
+foreach(file src/render/scripts/cycles.py src/render/scripts/luxcore.py src/render/scripts/mitsuba.py src/render/scripts/voxeler_scene.py tools/fetch_renderers.sh
+    packaging/renderers.txt)
+  get_filename_component(name ${file} NAME)
+  string(REPLACE "." "_" identifier ${name})
+  set(header ${CMAKE_BINARY_DIR}/embedded/generated/${identifier}.hpp)
+  add_custom_command(OUTPUT ${header} COMMAND ${CMAKE_COMMAND} -DFROM=${CMAKE_SOURCE_DIR}/${file} -DTO=${header} -DNAME=${identifier}
+    -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake DEPENDS ${file} cmake/embed.cmake VERBATIM)
+  list(APPEND embedded ${header})
 endforeach()
-add_library(voxeler_render STATIC ${script_headers} src/render/atmosphere.cpp src/render/camera.cpp src/render/lighting.cpp src/render/offline.cpp src/render/renderer.cpp src/render/image_io.cpp src/render/stb.cpp)
+add_library(voxeler_render STATIC ${embedded} src/render/atmosphere.cpp src/render/camera.cpp src/render/lighting.cpp src/render/offline.cpp src/render/renderer.cpp src/render/renderer_parts.cpp src/render/image_io.cpp src/render/stb.cpp)
 target_include_directories(voxeler_render PRIVATE shaders ${CMAKE_BINARY_DIR}/embedded)
 target_include_directories(voxeler_render SYSTEM PRIVATE ${stb_SOURCE_DIR})
 set_source_files_properties(src/render/stb.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
@@ -80,7 +83,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 # Lets scripted runs find widgets by label. See src/app/ui_names.cpp.
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
-add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/offline_render.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
+add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
   src/app/objects_panel.cpp src/app/render_panel.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
@@ -102,15 +105,20 @@ if(VOXELER_DESKTOP)
     set_source_files_properties(src/platform/glfw/surface_mac.mm src/platform/glfw/dialogs_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(voxeler PRIVATE "-framework Cocoa" "-framework QuartzCore" "-framework UniformTypeIdentifiers")
     set_target_properties(voxeler PROPERTIES OUTPUT_NAME Voxeler MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/Info.plist.in)
-    # The other renderers are a large download, so only these two targets get them. The app uses them once they are there.
-    set(renderers ${CMAKE_BINARY_DIR}/renderers)
-    add_custom_command(TARGET voxeler POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/Resources
-      COMMAND ${CMAKE_COMMAND} -E create_symlink ${renderers} $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/Resources/renderers)
-    add_custom_command(OUTPUT ${renderers}/bin/python3.13 DEPENDS tools/fetch_renderers.sh packaging/renderers.txt
-      COMMAND ${CMAKE_SOURCE_DIR}/tools/fetch_renderers.sh ${renderers} COMMAND ${CMAKE_COMMAND} -E touch ${renderers}/bin/python3.13 VERBATIM)
-    add_custom_target(renderers DEPENDS ${renderers}/bin/python3.13)
-    add_custom_target(release DEPENDS voxeler renderers
-      COMMAND ${CMAKE_SOURCE_DIR}/tools/release_mac.sh $<TARGET_BUNDLE_DIR:voxeler> ${renderers} ${CMAKE_BINARY_DIR}/release VERBATIM)
+    # The app downloads the other renderers when they are wanted. The offline release has them inside.
+    foreach(part python cycles luxcore mitsuba)
+      set(files ${CMAKE_BINARY_DIR}/renderers/${part}/files.txt)
+      add_custom_command(OUTPUT ${files} DEPENDS tools/fetch_renderers.sh packaging/renderers.txt ${python_part}
+        COMMAND ${CMAKE_SOURCE_DIR}/tools/fetch_renderers.sh ${CMAKE_SOURCE_DIR}/packaging/renderers.txt ${part} ${CMAKE_BINARY_DIR}/renderers/${part}
+        COMMENT "Downloading ${part}" VERBATIM)
+      list(APPEND part_files ${files})
+      if(part STREQUAL "python")
+        set(python_part ${files})
+      endif()
+    endforeach()
+    add_custom_target(release COMMAND ${CMAKE_SOURCE_DIR}/tools/release_mac.sh $<TARGET_BUNDLE_DIR:voxeler> ${CMAKE_BINARY_DIR}/release/Voxeler.dmg DEPENDS voxeler VERBATIM)
+    add_custom_target(release_offline COMMAND ${CMAKE_SOURCE_DIR}/tools/release_mac.sh $<TARGET_BUNDLE_DIR:voxeler> ${CMAKE_BINARY_DIR}/release/Voxeler-offline.dmg
+      ${CMAKE_BINARY_DIR}/renderers DEPENDS voxeler ${part_files} VERBATIM)
   else()
     target_sources(voxeler PRIVATE src/platform/glfw/surface_vulkan.cpp)
     target_include_directories(voxeler SYSTEM PRIVATE ${vulkan_headers_SOURCE_DIR}/include)
@@ -150,7 +158,8 @@ add_test(NAME import COMMAND import_tests)
 
 if(UNIX)
   add_executable(program_tests tests/program_tests.cpp)
-  target_link_libraries(program_tests PRIVATE voxeler_program voxeler_options)
+  target_link_libraries(program_tests PRIVATE voxeler_program voxeler_core voxeler_options)
+  target_compile_definitions(program_tests PRIVATE FETCH_SCRIPT="${CMAKE_SOURCE_DIR}/tools/fetch_renderers.sh")
   target_include_directories(program_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
   add_test(NAME program COMMAND program_tests)
 endif()
@@ -189,8 +198,8 @@ target_link_libraries(editor_tests PRIVATE voxeler_editor voxeler_options)
 add_test(NAME editor COMMAND editor_tests)
 
 file(GLOB ui_scripts CONFIGURE_DEPENDS tests/ui/*.txt)
-if(WIN32)
-  # Shell scripts stand in for the other program.
+if(NOT APPLE)
+  # The other renderers are packaged for macOS only.
   list(FILTER ui_scripts EXCLUDE REGEX "other_renderers")
 endif()
 foreach(script ${ui_scripts})

@@ -63,6 +63,6 @@ std::filesystem::path settings_folder() {
     throw FileError("cannot find the settings folder");
 }
 
-std::filesystem::path bundled_python() { return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "renderers/bin/python3"; }
+std::filesystem::path bundled_renderers() { return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "renderers"; }
 
 }  // namespace vxl::platform

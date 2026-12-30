@@ -1,20 +1,25 @@
 #pragma once
 
+#include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "platform/platform.hpp"
 #include "render/offline.hpp"
 
 namespace vxl {
 
-inline constexpr const char* kNoRenderers = "This build has only Voxeler's own renderer. The build target \"renderers\" adds the others.";
-
-// One picture in the making by another program. Destroying it stops the program and removes its files.
-class OfflineRender {
+// Another program at work, with a private folder for what it needs. Destroying it stops the program and removes the folder.
+class ProgramRun {
 public:
-    OfflineRender(platform::Host& host, const OfflineEngine& engine, const std::filesystem::path& python, const OfflineScene& scene);
-    // The picture, once it is finished.
-    std::optional<LightImage> update();
+    // `prepare` fills the folder and returns the arguments to start with. `name` is for messages.
+    ProgramRun(platform::Host& host, std::string name, const std::function<std::vector<std::string>(const std::filesystem::path&)>& prepare);
+    // True once it has finished well. Throws its last words when it has not.
+    bool update();
+    const std::filesystem::path& folder() const { return folder_.path(); }
     const OfflineProgress& progress() const { return progress_; }
 
 private:
@@ -32,8 +37,7 @@ private:
 
     void read_output();
 
-    const OfflineEngine& engine_;
-    int width_, height_;
+    std::string name_;
     Folder folder_;
     std::unique_ptr<platform::Program> program_;
     std::string unread_;

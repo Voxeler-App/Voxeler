@@ -57,12 +57,14 @@ inline constexpr const char* kNoiseFile = "noise.raw";
 
 struct OfflineEngine {
     const char* name;
+    const char* part;    // of the renderers' folder, see renderer_parts.hpp
+    const char* origin;  // where it comes from and what it needs
     const char* limits;  // what its pictures lack
     std::string_view script;
 };
 std::span<const OfflineEngine> offline_engines();
-// Writes everything into `folder` and returns the arguments to start Python with.
-std::vector<std::string> write_job(const OfflineEngine& engine, const OfflineScene& scene, const std::filesystem::path& folder, const std::filesystem::path& python);
+// Writes everything into `folder` and returns the program to start and its arguments. `renderers` is the folder with the parts.
+std::vector<std::string> write_job(const OfflineEngine& engine, const OfflineScene& scene, const std::filesystem::path& folder, const std::filesystem::path& renderers);
 // Reads one line a program wrote. Empty when it says nothing about progress.
 std::optional<OfflineProgress> progress_in(std::string_view line);
 

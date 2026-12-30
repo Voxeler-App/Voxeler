@@ -28,7 +28,6 @@ std::string read_small_text(const std::filesystem::path& path) {
     return text;
 }
 
-void write_text(const std::filesystem::path& path, const std::string& text) { write_file(path, std::as_bytes(std::span(text))); }
 void write_image(const std::filesystem::path& path, const Image& image) { write_file(path, png_bytes(image.width, image.height, std::as_bytes(std::span(image.pixels)))); }
 
 Document read_scene(const std::filesystem::path& path) {
@@ -347,6 +346,40 @@ void App::finish_shot(const RenderSettings& settings) {
         throw;
     }
     stop_export();
+}
+
+std::optional<std::filesystem::path> App::renderers_with(const OfflineEngine& engine) {
+    const RendererPart *python = renderer_part(kPythonPart), *part = renderer_part(engine.part);
+    if (!python || !part) return std::nullopt;
+    for (const std::filesystem::path& folder : host_.renderer_folders())
+        if (has_part(folder, *python) && has_part(folder, *part)) return folder;
+    return std::nullopt;
+}
+
+std::vector<RendererPart> App::missing_parts(const OfflineEngine& engine) {
+    std::vector<RendererPart> out;
+    for (const char* name : {kPythonPart, engine.part})
+        if (const RendererPart* part = renderer_part(name); part && !has_part(host_.renderer_folders().front(), *part)) out.push_back(*part);
+    return out;
+}
+
+void App::start_download(const OfflineEngine& engine) { download_.emplace(host_, engine.name, host_.renderer_folders().front(), missing_parts(engine)); }
+
+void App::update_download() {
+    if (!download_) return;
+    try {
+        if (download_->update()) download_.reset();
+    } catch (const std::exception&) {
+        download_.reset();
+        throw;
+    }
+}
+
+void App::remove_renderer(const OfflineEngine& engine) {
+    const std::filesystem::path folder = host_.renderer_folders().front();
+    std::filesystem::remove_all(folder / engine.part);
+    const auto engines = offline_engines();
+    if (std::none_of(engines.begin(), engines.end(), [&](const OfflineEngine& e) { return std::filesystem::exists(folder / e.part); })) std::filesystem::remove_all(folder / kPythonPart);
 }
 
 void App::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{rendered_camera_, editor_.frame()}}}); }

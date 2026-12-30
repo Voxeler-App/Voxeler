@@ -524,4 +524,6 @@ void write_file(const std::filesystem::path& path, std::span<const std::byte> by
     if (error) fail("cannot replace " + to_utf8(path) + ": " + error.message());
 }
 
+void write_text(const std::filesystem::path& path, std::string_view text) { write_file(path, std::as_bytes(std::span(text))); }
+
 }  // namespace vxl

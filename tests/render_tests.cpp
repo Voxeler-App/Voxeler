@@ -12,6 +12,7 @@
 #include "core/vox_io.hpp"
 #include "render/image_io.hpp"
 #include "render/offline.hpp"
+#include "render/renderer_parts.hpp"
 #include "render/renderer.hpp"
 #include "fixtures.hpp"
 
@@ -632,8 +633,8 @@ TEST_CASE("other renderers get the whole scene") {
     CHECK(scene.parts[0].faces.size() == 6);
     for (const OfflineEngine& engine : offline_engines()) {
         CAPTURE(engine.name);
-        const auto arguments = write_job(engine, scene, folder, "python");
-        CHECK(arguments.front() == "python");
+        const auto arguments = write_job(engine, scene, folder, "renderers");
+        CHECK(arguments.front() == "renderers/python/bin/python3");
         CHECK(arguments.back() == to_utf8(folder));
         CHECK(std::filesystem::file_size(folder / "corners.raw") == 6 * 4 * 3 * sizeof(float));
         CHECK(std::filesystem::file_size(folder / "render.py") == engine.script.size());
@@ -650,5 +651,25 @@ TEST_CASE("other renderers get the whole scene") {
     CHECK(progress_in("@doing Building")->status == "Building");
     CHECK_FALSE(progress_in("@done soon"));
     CHECK_FALSE(progress_in("anything else"));
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("parts of the other renderers are told apart by their exact files") {
+    const std::vector<RendererPart> parts = parts_in("# size, checksum, address\npython 10 aa https://a/p.tar.gz\nmitsuba 5 bb https://a/m.whl\npython 2 cc https://a/n.whl\n");
+    REQUIRE(parts.size() == 2);
+    CHECK(parts[0].name == kPythonPart);
+    CHECK(parts[0].bytes == 12);
+    CHECK_THROWS_AS(parts_in("python many aa https://a"), ImportError);
+    if (!renderer_parts().empty())
+        for (const OfflineEngine& engine : offline_engines()) CHECK(renderer_part(engine.part));
+
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "voxeler_parts_test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder / "python");
+    CHECK_FALSE(has_part(folder, parts[0]));
+    write_text(folder / "python/files.txt", "python 10 aa https://a/p.tar.gz\n");
+    CHECK_FALSE(has_part(folder, parts[0]));
+    write_text(folder / "python/files.txt", parts[0].files);
+    CHECK(has_part(folder, parts[0]));
     std::filesystem::remove_all(folder);
 }

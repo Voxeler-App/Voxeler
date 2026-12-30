@@ -172,12 +172,50 @@ void App::renderer_controls() {
         if (choice(engines[i].name, engine_ == &engines[i], {width, 0.0f})) engine_ = &engines[i];
     }
     ImGui::EndDisabled();
+    if (download_) {
+        const OfflineProgress now = download_->progress();
+        ImGui::Text("Downloading %s", download_->name().c_str());
+        ImGui::ProgressBar(now.done, {-1.0f, 0.0f}, now.status.empty() ? nullptr : now.status.c_str());
+        if (ImGui::Button("Cancel##download", {-1.0f, 0.0f})) download_.reset();
+    }
     if (!engine_) return;
     if (exporting_) return export_progress();
-    if (!host_.renderer_python()) return ImGui::TextWrapped("%s", kNoRenderers);
-    if (ImGui::Button("Render now", {-1.0f, 0.0f})) render_offline();
+    const auto folder = renderers_with(*engine_);
+    if (!folder) return download_controls();
+    const bool removable = *folder == host_.renderer_folders().front();
+    if (ImGui::Button("Render now", {removable ? width : -1.0f, 0.0f})) render_offline();
     ImGui::SetItemTooltip("Makes the picture and shows it here. Size and samples are set below");
+    if (removable) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(download_.has_value());
+        if (ImGui::Button("Remove...", {width, 0.0f})) ImGui::OpenPopup("Remove renderer");
+        ImGui::EndDisabled();
+        remove_dialog();
+    }
     ImGui::TextWrapped("%s", engine_->limits);
+}
+
+void App::download_controls() {
+    if (!renderer_part(engine_->part)) return ImGui::TextWrapped("%s is not available for this system yet.", engine_->name);
+    if (download_) return;
+    uint64_t bytes = 0;
+    for (const RendererPart& part : missing_parts(*engine_)) bytes += part.bytes;
+    if (ImGui::Button(("Download (" + std::to_string((bytes + 500000) / 1000000) + " MB)###download").c_str(), {-1.0f, 0.0f})) start_download(*engine_);
+    ImGui::SetItemTooltip("From github.com and pythonhosted.org. Only this download goes online, and nothing about you or your scene is sent");
+    ImGui::TextWrapped("%s %s", engine_->origin, engine_->limits);
+}
+
+void App::remove_dialog() {
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Remove renderer", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::Text("Remove %s from this computer? It can be downloaded again.", engine_->name);
+    if (ImGui::Button("Remove", {110.0f, 0.0f})) {
+        ImGui::CloseCurrentPopup();
+        remove_renderer(*engine_);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Keep", {110.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void App::export_progress() {

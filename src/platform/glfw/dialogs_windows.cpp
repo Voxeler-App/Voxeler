@@ -67,10 +67,10 @@ std::filesystem::path settings_folder() {
     return folder;
 }
 
-std::filesystem::path bundled_python() {
+std::filesystem::path bundled_renderers() {
     std::wstring file(32768, L'\0');
     file.resize(GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size())));
-    return std::filesystem::path(file).parent_path() / "renderers" / "python.exe";
+    return std::filesystem::path(file).parent_path() / "renderers";
 }
 
 }  // namespace vxl::platform

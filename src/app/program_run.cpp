@@ -1,4 +1,4 @@
-#include "offline_render.hpp"
+#include "program_run.hpp"
 
 #include <random>
 
@@ -11,24 +11,24 @@ constexpr size_t kLastWords = 4;
 
 }  // namespace
 
-OfflineRender::Folder::Folder() {
+ProgramRun::Folder::Folder() {
     std::random_device random;
     do path_ = std::filesystem::temp_directory_path() / ("voxeler-" + std::to_string(random()) + std::to_string(random()));
     while (!std::filesystem::create_directory(path_));
     std::filesystem::permissions(path_, std::filesystem::perms::owner_all);
 }
 
-OfflineRender::Folder::~Folder() {
+ProgramRun::Folder::~Folder() {
     std::error_code ignored;
     std::filesystem::remove_all(path_, ignored);
 }
 
-OfflineRender::OfflineRender(platform::Host& host, const OfflineEngine& engine, const std::filesystem::path& python, const OfflineScene& scene)
-    : engine_(engine), width_(scene.shot.width), height_(scene.shot.height), program_(host.start(write_job(engine, scene, folder_.path(), python))) {
+ProgramRun::ProgramRun(platform::Host& host, std::string name, const std::function<std::vector<std::string>(const std::filesystem::path&)>& prepare)
+    : name_(std::move(name)), program_(host.start(prepare(folder_.path()))) {
     progress_.status = "Starting";
 }
 
-void OfflineRender::read_output() {
+void ProgramRun::read_output() {
     unread_ += program_->take_output();
     size_t from = 0;
     for (size_t end; (end = unread_.find('\n', from)) != std::string::npos; from = end + 1) {
@@ -43,13 +43,13 @@ void OfflineRender::read_output() {
     unread_.erase(0, from);
 }
 
-std::optional<LightImage> OfflineRender::update() {
+bool ProgramRun::update() {
     // Asked first, so that everything written before the end is read.
     const std::optional<int> code = program_->exit_code();
     read_output();
-    if (!code) return std::nullopt;
-    if (*code == 0 && std::filesystem::exists(folder_.path() / kPictureFile)) return read_light(folder_.path(), width_, height_);
-    std::string words = std::string(engine_.name) + " stopped without a picture.";
+    if (!code) return false;
+    if (*code == 0) return true;
+    std::string words = name_ + " stopped before it was done.";
     for (const std::string& line : last_words_) words += "\n" + line;
     throw ProgramError(words);
 }

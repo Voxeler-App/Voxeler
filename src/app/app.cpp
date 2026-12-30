@@ -190,6 +190,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
     }
     live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
+    guarded([&] { update_download(); });
     guarded_ui([&] { menu_bar(); });
     const FreeSpace free = dock_space(editor_.mode);
     const auto panel = [&](const char* name, void (App::*content)()) {
@@ -329,16 +330,17 @@ void App::continue_offline(const RenderSettings& settings) {
     view.field_of_view = settings.field_of_view;
     try {
         if (!offline_) {
-            const auto python = host_.renderer_python();
-            if (!python) throw ProgramError(std::string(job.engine->name) + " is missing. " + kNoRenderers);
+            const auto renderers = renderers_with(*job.engine);
+            if (!renderers) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
             const std::optional<SkyImage> sky = settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
-            offline_.emplace(host_, *job.engine, *python, offline_scene(editor_.document(), editor_.frame(), {view, job.width, job.height, job.samples, denoise_}, settings, sky));
+            const OfflineScene scene = offline_scene(editor_.document(), editor_.frame(), {view, job.width, job.height, job.samples, denoise_}, settings, sky);
+            offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *renderers); });
         }
-        const std::optional<LightImage> light = offline_->update();
         // The program's news bring the next frame.
-        if (!light) return;
+        if (!offline_->update()) return;
+        const LightImage light = read_light(offline_->folder(), job.width, job.height);
         offline_.reset();
-        job.picture = renderer_.picture_of(before_backdrop(*light, settings), view, settings);
+        job.picture = renderer_.picture_of(before_backdrop(light, settings), view, settings);
     } catch (const std::exception&) {
         stop_export();
         throw;

@@ -5,6 +5,7 @@ import math
 import os
 import sys
 
+sys.path.insert(0, sys.argv[1])
 import drjit as dr
 import mitsuba as mi
 

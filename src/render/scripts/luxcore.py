@@ -6,6 +6,7 @@ import os
 import sys
 import time
 
+sys.path.insert(0, sys.argv[1])
 import pyluxcore
 
 from voxeler_scene import SCENE, absorption, ground_ply, kept_per_turn, parts, place, say

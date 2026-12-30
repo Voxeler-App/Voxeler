@@ -12,7 +12,8 @@
 #include "game_window.hpp"
 #include "render/renderer.hpp"
 #include "live_render.hpp"
-#include "offline_render.hpp"
+#include "program_run.hpp"
+#include "renderer_download.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
@@ -36,6 +37,7 @@ public:
     const std::string& error() const { return error_; }
     bool exporting() const { return exporting_.has_value(); }
     bool preparing_game() const { return games_.busy(); }
+    bool downloading() const { return download_.has_value(); }
     ImVec2 view_origin() const { return view_origin_; }
     ImVec2 view_size() const { return view_size_; }
 
@@ -93,6 +95,8 @@ private:
     void render_inspector();
     void camera_controls();
     void renderer_controls();
+    void download_controls();
+    void remove_dialog();
     void export_progress();
     void image_controls();
     void import_dialog();
@@ -175,6 +179,12 @@ private:
     void export_animation();
     void export_sprites();
     void render_offline();
+    // The folder that has everything this renderer needs.
+    std::optional<std::filesystem::path> renderers_with(const OfflineEngine& engine);
+    std::vector<RendererPart> missing_parts(const OfflineEngine& engine);
+    void start_download(const OfflineEngine& engine);
+    void update_download();
+    void remove_renderer(const OfflineEngine& engine);
     void start_export(ImageExport job);
     void finish_shot(const RenderSettings& settings);
     void stop_export();
@@ -244,8 +254,9 @@ private:
     int image_width_ = 1920, image_height_ = 1080;
     std::optional<ImageExport> exporting_;
     const OfflineEngine* engine_ = nullptr;  // none for Voxeler's own
-    std::optional<OfflineRender> offline_;  // the shot being exported
+    std::optional<ProgramRun> offline_;     // the shot being exported
     std::optional<Picture> made_;           // by another program, shown until the scene or view change
+    std::optional<RendererDownload> download_;
     std::filesystem::path sky_path_;
     GameWindow games_{device_};
     int turntable_frames_ = 60;

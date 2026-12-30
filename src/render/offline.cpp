@@ -11,11 +11,12 @@
 #include "core/paths.hpp"
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
-#include "generated/cycles.hpp"
-#include "generated/luxcore.hpp"
-#include "generated/mitsuba.hpp"
-#include "generated/voxeler_scene.hpp"
+#include "generated/cycles_py.hpp"
+#include "generated/luxcore_py.hpp"
+#include "generated/mitsuba_py.hpp"
+#include "generated/voxeler_scene_py.hpp"
 #include "image_io.hpp"
+#include "renderer_parts.hpp"
 
 namespace vxl {
 namespace {
@@ -106,8 +107,6 @@ private:
     bool first_ = true;
 };
 
-void write_text(const std::filesystem::path& path, std::string_view text) { write_file(path, std::as_bytes(std::span(text))); }
-
 std::string json_of(const OfflineScene& scene) {
     const RenderSettings& s = scene.settings;
     const Camera& c = scene.shot.camera;
@@ -190,14 +189,14 @@ LightImage before_backdrop(LightImage image, const RenderSettings& settings) {
 
 std::span<const OfflineEngine> offline_engines() {
     static constexpr OfflineEngine kEngines[] = {
-        {"Cycles", "Lines and the sun's disk are left out.", cycles_py},
-        {"LuxCore", "Fog, lines, the sun's disk, the shape of the lens and the shine of wax are left out.", luxcore_py},
-        {"Mitsuba", "Fog, lines, the sun's disk and the shape of the lens are left out. No panoramas.", mitsuba_py},
+        {"Cycles", "cycles", "Part of Blender, under the GPL. Needs macOS 13.", "Lines and the sun's disk are left out.", cycles_py},
+        {"LuxCore", "luxcore", "Under the Apache licence. Needs macOS 14.", "Fog, lines, the sun's disk, the shape of the lens and the shine of wax are left out.", luxcore_py},
+        {"Mitsuba", "mitsuba", "Under the BSD licence.", "Fog, lines, the sun's disk and the shape of the lens are left out. No panoramas.", mitsuba_py},
     };
     return kEngines;
 }
 
-std::vector<std::string> write_job(const OfflineEngine& engine, const OfflineScene& scene, const std::filesystem::path& folder, const std::filesystem::path& python) {
+std::vector<std::string> write_job(const OfflineEngine& engine, const OfflineScene& scene, const std::filesystem::path& folder, const std::filesystem::path& renderers) {
     std::vector<Vec3f> corners;
     for (const OfflinePart& p : scene.parts)
         for (const auto& f : p.faces) corners.insert(corners.end(), f.begin(), f.end());
@@ -207,7 +206,7 @@ std::vector<std::string> write_job(const OfflineEngine& engine, const OfflineSce
     write_text(folder / "voxeler_scene.py", voxeler_scene_py);
     write_text(folder / "render.py", engine.script);
     // The user's own Python settings and packages stay out, and nothing is written into the app.
-    return {to_utf8(python), "-E", "-s", "-B", to_utf8(folder / "render.py"), to_utf8(folder)};
+    return {to_utf8(renderers / kPythonPart / "bin/python3"), "-E", "-s", "-B", to_utf8(folder / "render.py"), to_utf8(renderers / engine.part), to_utf8(folder)};
 }
 
 std::optional<OfflineProgress> progress_in(std::string_view line) {

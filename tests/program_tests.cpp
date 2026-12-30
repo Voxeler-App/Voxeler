@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "core/errors.hpp"
+#include "core/vox_io.hpp"
 #include "platform/program.hpp"
 
 using namespace vxl;
@@ -78,3 +79,22 @@ TEST_CASE("dropping a program stops it and what it started") {
     CHECK(run({"/bin/sh", "-c", "ps -axo args | grep \"^sleep 3" + std::to_string(getpid() % 100000) + "\\.\""}).output == "");
     CHECK(Clock::now() - start < std::chrono::seconds(5));
 }
+
+#ifdef __APPLE__
+TEST_CASE("a download that goes wrong leaves nothing behind") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "voxeler_fetch_test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    // Nobody listens there. The second address is not encrypted, so it is not even asked.
+    write_text(folder / "list.txt", "python 10 aa https://127.0.0.1:1/p.tar.gz\ncycles 10 aa http://127.0.0.1:1/c.whl\n");
+    for (const char* part : {"python", "cycles", "unknown"}) {
+        CAPTURE(part);
+        const Finished run_of_it = run({"/bin/sh", FETCH_SCRIPT, (folder / "list.txt").string(), part, (folder / part).string()});
+        CHECK(run_of_it.code != 0);
+        CHECK_FALSE(run_of_it.output.empty());
+        CHECK_FALSE(std::filesystem::exists(folder / part));
+        CHECK_FALSE(std::filesystem::exists(folder / (std::string(part) + ".part")));
+    }
+    std::filesystem::remove_all(folder);
+}
+#endif

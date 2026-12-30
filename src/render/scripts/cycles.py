@@ -6,6 +6,7 @@ import os
 import re
 import sys
 
+sys.path.insert(0, sys.argv[1])
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector

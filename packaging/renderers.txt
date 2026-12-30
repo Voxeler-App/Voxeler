@@ -1,7 +1,9 @@
-# The renderers that ship with Voxeler, for macOS on Apple silicon. Used by tools/fetch_renderers.sh.
-bpy==5.3.1 --hash=sha256:d25e7d51d617d671bd759c62e28df5457beef92b0d250ed2d18aa900906983dd
-mitsuba==3.10.0 --hash=sha256:8ec459d1d81f9195b0b7e6276c3781e98296482b5b4f7b8e2c43bfa9bb02f523
-drjit==1.6.0 --hash=sha256:5b2a702dc0153707e67004bf1fbe8142e4b4c331dda9c80931c413acf33de733
-nanobind-backend==1.0.0 --hash=sha256:28a4c397d6d36dfb712acbab817c02ad2f8658a85fb1dbbae7385689d28d20e9
-pyluxcore==2.11.2 --hash=sha256:c89c0882bda1b70a91b2f0fae51fbd533153b75482360cbf936530d0d232876e
-numpy==2.6.0 --hash=sha256:fbc338f1c27a76fa66412bd5fb8673ed1e55294463dda15a49deaf59aeec2fa0
+# What the other renderers need, for macOS on Apple silicon. tools/fetch_renderers.sh downloads and checks it.
+# part, size, SHA-256, address
+python 22986874 d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz
+python 11366469 9eeeceb4fb03730bd7358406e5fcb4a8a8d9a4dd132a0aa0ba929bcdff4e4d62 https://files.pythonhosted.org/packages/66/c1/80487c5b127f52879047a26c33b9a1ccfc1d157fc7f575785a8a37ebaac5/numpy-2.6.0-cp313-cp313-macosx_11_0_arm64.whl
+cycles 254521250 d25e7d51d617d671bd759c62e28df5457beef92b0d250ed2d18aa900906983dd https://files.pythonhosted.org/packages/8f/ab/a0a2c3da682ef057bf88ea27b4000b61bf0005492a4a1238b164b7843be7/bpy-5.3.1-cp313-cp313-macosx_13_0_arm64.whl
+luxcore 83889541 c89c0882bda1b70a91b2f0fae51fbd533153b75482360cbf936530d0d232876e https://files.pythonhosted.org/packages/f0/8d/298ea5d041cac6ac143f0c1b8d977319308b5dbaf8ef0852439d4418ecf5/pyluxcore-2.11.2-cp313-cp313-macosx_14_0_arm64.whl
+mitsuba 55039976 8ec459d1d81f9195b0b7e6276c3781e98296482b5b4f7b8e2c43bfa9bb02f523 https://files.pythonhosted.org/packages/a1/c6/6831f0c262405ba859d61d2265db034d8723d6667a025279379bc3005ab1/mitsuba-3.10.0-cp310-abi3-macosx_11_0_arm64.whl
+mitsuba 4627954 5b2a702dc0153707e67004bf1fbe8142e4b4c331dda9c80931c413acf33de733 https://files.pythonhosted.org/packages/0d/d9/8785ad81b76d9ea0a2fc313e1fb7408d937460706c5c316efb52b6c30a1e/drjit-1.6.0-cp310-abi3-macosx_11_0_arm64.whl
+mitsuba 75630 28a4c397d6d36dfb712acbab817c02ad2f8658a85fb1dbbae7385689d28d20e9 https://files.pythonhosted.org/packages/18/c2/d59e5b6af43e45088c18895035e053c4585bce7d1bde9679368ef5b960e0/nanobind_backend-1.0.0-cp313-cp313-macosx_11_0_arm64.whl
