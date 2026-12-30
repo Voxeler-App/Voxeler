@@ -3,6 +3,7 @@
 
 #include <random>
 #include <set>
+#include <tuple>
 
 #include "core/brickmap.hpp"
 #include "core/edit_ops.hpp"
@@ -13,6 +14,7 @@
 #include "core/scene.hpp"
 #include "core/stamp.hpp"
 #include "core/vox_io.hpp"
+#include "fixtures.hpp"
 
 using namespace vxl;
 
@@ -24,12 +26,6 @@ VoxelModel random_model(Vec3i size, unsigned seed, int percent) {
     for (uint8_t& c : m.cells())
         if (static_cast<int>(rng() % 100) < percent) c = static_cast<uint8_t>(1 + rng() % 255);
     return m;
-}
-
-int count(const VoxelModel& m) {
-    int n = 0;
-    for_each_voxel(m, [&](Vec3i, uint8_t) { ++n; });
-    return n;
 }
 
 std::vector<Rotation> all_rotations() {
@@ -66,7 +62,9 @@ TEST_CASE("vox round trip keeps everything") {
     d = with_transform(d, 4, 10, {quarter_turn(2), {1, 2, 3}});
     d = with_model_key(d, 2, 5);
     d = with_name(d, 4, "tower");
-    d.materials[12] = with_material(d.materials[12], {MaterialKind::Glass, 0.2f, 1.0f, 0.7f, 1.5f, 0.1f, 1.0f, 0.0f});
+    Materials materials{};
+    materials[12] = with_material({}, {MaterialKind::Glass, 0.2f, 1.0f, 0.7f, 1.5f, 0.1f, 1.0f, 0.0f});
+    d.materials = std::make_shared<Materials>(materials);
     d.render_objects = with_render_settings({}, {});
     d.extra_chunks.push_back({"ABCD", std::vector<std::byte>(5, std::byte{3}), {}});
     CHECK(same_content(d, read_vox(write_vox(d))));
@@ -89,39 +87,83 @@ TEST_CASE("fallback palette") {
 }
 
 TEST_CASE("brush shapes") {
-    CHECK(box_cells({3, 3, 3}, {1, 2, 3}).size() == 6);
-    const Cells line = line_cells({0, 0, 0}, {-9, 4, 2});
+    const std::vector<Vec3i> line = line_cells({0, 0, 0}, {-9, 4, 2});
     CHECK(line.size() == 10);
     CHECK(line.back() == Vec3i{-9, 4, 2});
-    CHECK(cube_cells({5, 5, 5}, 3).size() == 27);
-    CHECK(ball_cells({5, 5, 5}, 1).size() == 1);
-    CHECK(ball_cells({5, 5, 5}, 3).size() == 19);
-    CHECK_THROWS_AS(cube_cells({}, 0), InvalidArgument);
+    CHECK(cells_in(cube_boxes(3)) == 27);
+    CHECK(cells_in(ball_boxes(1)) == 1);
+    CHECK(cells_in(ball_boxes(3)) == 19);
+    CHECK_THROWS_AS(cube_boxes(0), InvalidArgument);
+    CHECK_THROWS_AS(ball_boxes(kMaxModelSize + 1), InvalidArgument);
+}
+
+TEST_CASE("balls hold the cells within their radius") {
+    for (int d = 1; d <= 12; ++d) {
+        int inside = 0;
+        for_each_cell({d, d, d}, [&](Vec3i p) {
+            const Vec3i twice = p * 2 + Vec3i{1 - d, 1 - d, 1 - d};
+            inside += dot(twice, twice) <= d * d ? 1 : 0;
+        });
+        CAPTURE(d);
+        CHECK(cells_in(ball_boxes(d)) == inside);
+    }
 }
 
 TEST_CASE("attach, erase and paint only touch the cells they should") {
     VoxelModel m({4, 4, 4});
     m.set({1, 1, 1}, 5);
-    const Cells cells = box_cells({0, 0, 0}, {9, 0, 0});
-    const Cells both = box_cells({0, 1, 1}, {1, 1, 1});
-    CHECK(count(attach(m, cells, 3)) == 5);
-    CHECK(attach(m, both, 3).at({1, 1, 1}) == 5);
-    CHECK(paint(m, both, 3).at({1, 1, 1}) == 3);
-    CHECK(count(paint(m, both, 3)) == 1);
+    const std::array row{colored({box_between({-3, 0, 0}, {9, 0, 0})}, 3)};
+    const std::array both{colored({box_between({0, 1, 1}, {1, 1, 1})}, 3)};
+    CHECK(count(attach(m, row)) == 5);
+    CHECK(attach(m, both).at({1, 1, 1}) == 5);
+    CHECK(paint(m, both).at({1, 1, 1}) == 3);
+    CHECK(count(paint(m, both)) == 1);
     CHECK(count(erase(m, both)) == 0);
     CHECK(m.at({1, 1, 1}) == 5);
+    CHECK(cells_of(marked(VoxelModel(m.size()), both)) == std::vector<Vec3i>{{0, 1, 1}, {1, 1, 1}});
+}
+
+TEST_CASE("prints repeat their tile and leave its gaps alone") {
+    VoxelModel tile({3, 2, 1});
+    tile.set({0, 0, 0}, 7);
+    tile.set({2, 1, 0}, 8);
+    const VoxelModel m = random_model({11, 9, 5}, 3, 50);
+    const Box area{{-2, 1, 1}, {10, 8, 4}};
+    const Vec3i origin{4, -3, 2};
+    for (const auto& axes : {std::array{false, false, false}, std::array{true, false, false}, std::array{true, true, true}}) {
+        const std::vector<Print> prints = with_mirrors({{area}, tile, origin}, m.size(), axes);
+        VoxelModel expected = m;
+        for (int copy = 0; copy < 8; ++copy) {
+            if ((copy & 1 && !axes[0]) || (copy & 2 && !axes[1]) || (copy & 4 && !axes[2])) continue;
+            for_each_cell(area.size(), [&](Vec3i i) {
+                const Vec3i p = area.lo + i;
+                Vec3i in_tile, to = p;
+                for (int a = 0; a < 3; ++a) {
+                    in_tile[a] = ((p[a] - origin[a]) % tile.size()[a] + tile.size()[a]) % tile.size()[a];
+                    if (copy >> a & 1) to[a] = m.size()[a] - 1 - p[a];
+                }
+                if (const uint8_t color = tile.at(in_tile); color != 0 && m.get(to) != 0) expected.set(to, color);
+            });
+        }
+        CHECK(paint(m, prints) == expected);
+    }
 }
 
 TEST_CASE("face, region and mirror") {
     VoxelModel m({6, 6, 6});
-    m = attach(m, box_cells({0, 0, 0}, {5, 5, 0}), 1);
-    m = attach(m, box_cells({2, 0, 1}, {2, 5, 1}), 2);
-    CHECK(face_cells(m, {0, 0, 0}, {0, 0, 1}).size() == 12);
-    CHECK(face_cells(m, {0, 0, 0}, {0, 0, -1}).size() == 36);
-    CHECK(region_cells(m, {2, 3, 1}).size() == 6);
-    CHECK(region_cells(m, {4, 4, 4}).empty());
-    const Cells mirrored = mirror_cells(Cells{{0, 1, 2}}, m.size(), {true, true, false});
-    CHECK(mirrored == Cells{{0, 1, 2}, {5, 1, 2}, {0, 4, 2}, {5, 4, 2}});
+    m = with_box(m, {0, 0, 0}, {5, 5, 0}, 1);
+    m = with_box(m, {2, 0, 1}, {2, 5, 1}, 2);
+    CHECK(count(face_marks(m, {0, 0, 0}, {0, 0, 1})) == 12);
+    CHECK(count(face_marks(m, {0, 0, 0}, {0, 0, -1})) == 36);
+    CHECK(count(region_marks(m, {2, 3, 1})) == 6);
+    CHECK(count(region_marks(m, {4, 4, 4})) == 0);
+    CHECK(count(color_marks(m, 1)) == 36);
+    CHECK(count(color_marks(m, 0)) == 0);
+    CHECK(runs_of(region_marks(m, {0, 0, 0})).size() == 6);
+    CHECK(with_boxes(VoxelModel(m.size()), runs_of(m), 1) == paint(m, std::array{colored({m.box()}, 1)}));
+    const std::vector<Print> mirrored = with_mirrors(colored({box_between({0, 1, 2}, {0, 1, 2})}, 1), m.size(), {true, true, false});
+    REQUIRE(mirrored.size() == 4);
+    CHECK(mirrored[3].boxes == Boxes{box_between({5, 4, 2}, {5, 4, 2})});
 }
 
 TEST_CASE("model transforms") {
@@ -136,8 +178,10 @@ TEST_CASE("model transforms") {
     one.set({2, 1, 1}, 1);
     CHECK(transformed(one, quarter_turn(2)).at({1, 2, 1}) == 1);
     CHECK(shifted_wrapping(shifted_wrapping(m, {7, -2, 1}), {-7, 2, -1}) == m);
-    CHECK(count(hollowed(attach(VoxelModel({4, 4, 4}), box_cells({}, {3, 3, 3}), 1))) == 56);
-    CHECK(count(upscaled(m, 2)) == count(m) * 8);
+    CHECK(count(hollowed(solid({4, 4, 4}, 1))) == 56);
+    CHECK(count(scaled(m, m.size() * 2)) == count(m) * 8);
+    CHECK(scaled(scaled(m, m.size() * 2), m.size()) == m);
+    CHECK(count(repeated(m, {2, 3, 1})) == count(m) * 6);
     CHECK(fitted(resized(one, {9, 9, 9}, {3, 3, 3})).size() == Vec3i{1, 1, 1});
 }
 
@@ -145,11 +189,56 @@ TEST_CASE("moving a selection") {
     VoxelModel m({6, 6, 6});
     m.set({1, 1, 1}, 4);
     m.set({2, 1, 1}, 5);
-    const VoxelModel moved = moved_cells(m, Cells{{1, 1, 1}, {2, 1, 1}}, {1, 0, 0});
-    CHECK(moved.at({1, 1, 1}) == 0);
+    const VoxelModel marks = marks_on(m.size(), {{1, 1, 1}, {2, 1, 1}, {4, 4, 4}});
+    Patch patch = lifted(m, marks).value();
+    CHECK(patch.origin == Vec3i{1, 1, 1});
+    CHECK(patch.voxels.size() == Vec3i{2, 1, 1});
+    const VoxelModel rest = without_marked(m, marks);
+    CHECK(count(rest) == 0);
+    patch.origin.x += 1;
+    const VoxelModel moved = pasted(rest, patch);
     CHECK(moved.at({2, 1, 1}) == 4);
     CHECK(moved.at({3, 1, 1}) == 5);
-    CHECK(count(moved_cells(m, Cells{{2, 1, 1}}, {9, 0, 0})) == 1);
+    CHECK(count(moved) == 2);
+    CHECK(cells_of(marks_under(patch, m.size())) == std::vector<Vec3i>{{2, 1, 1}, {3, 1, 1}});
+    patch.origin.x = 5;
+    CHECK(count(pasted(rest, patch)) == 1);
+    CHECK_FALSE(lifted(m, marks_on(m.size(), {{4, 4, 4}})).has_value());
+    CHECK(painted(m, marks, 9).at({2, 1, 1}) == 9);
+    CHECK(count(painted(m, marks, 9)) == 2);
+}
+
+TEST_CASE("the history keeps a bounded number of steps") {
+    History h(new_document({4, 4, 4}), size_t{1} << 40);
+    for (int i = 0; i < 1200; ++i) h.commit(with_name(h.current(), 2, std::to_string(i)));
+    int steps = 0;
+    while (h.can_undo()) h.undo(), ++steps;
+    CHECK(steps <= 1000);
+    CHECK(steps >= 990);
+}
+
+TEST_CASE("bricks patched after an edit are those of a fresh build") {
+    ModelPtr model = std::make_shared<VoxelModel>(random_model({70, 40, 33}, 4, 1)), marks;
+    const Vec3i size = model->size();
+    ModelBricks live;
+    std::mt19937 rng(8);
+    const auto any_box = [&] {
+        const Vec3i a{static_cast<int>(rng() % 70), static_cast<int>(rng() % 40), static_cast<int>(rng() % 33)};
+        return std::array{colored({{a, min(a + Vec3i{static_cast<int>(1 + rng() % 40), static_cast<int>(1 + rng() % 40), 12}, size)}}, static_cast<uint8_t>(1 + rng() % 255))};
+    };
+    for (int i = 0; i < 40; ++i) {
+        model = std::make_shared<VoxelModel>(i % 3 == 0 ? attach(*model, any_box()) : erase(*model, any_box()));
+        if (i % 4 == 1) marks = std::make_shared<VoxelModel>(marked(VoxelModel(size), any_box()));
+        if (i % 8 == 7) marks.reset();
+        live.show(model, marks);
+        ModelBricks fresh;
+        fresh.show(model, marks);
+        const BrickMap &a = live.map(), &b = fresh.map();
+        REQUIRE(a.bricks == b.bricks);
+        for (size_t n = 0; n < a.index.size(); ++n) REQUIRE(((a.index[n] & kBrickOccupied) != 0 ? kBrickOccupied : a.index[n]) == ((b.index[n] & kBrickOccupied) != 0 ? kBrickOccupied : b.index[n]));
+        for_each_cell(size, [&](Vec3i p) { REQUIRE(texel_at(a, p) == texel_at(b, p)); });
+        for_each_voxel(*model, [&](Vec3i p, uint8_t c) { REQUIRE(texel_at(a, p) == Texel{c, static_cast<uint8_t>(marks && marks->at(p) ? 1 : 0)}); });
+    }
 }
 
 TEST_CASE("raycast agrees with a brute-force search") {
@@ -210,10 +299,10 @@ TEST_CASE("undo, redo and memory bound") {
 
 TEST_CASE("scene edits") {
     Document d = new_document({4, 4, 4});
-    d = with_model(d, 0, attach(VoxelModel({4, 4, 4}), box_cells({}, {3, 3, 3}), 1));
-    const Added linked = duplicate_linked(d, 2, {10, 0, 0});
+    d = with_model(d, 0, solid({4, 4, 4}, 1));
+    const Added linked = duplicate_linked(d, 2, 0, {10, 0, 0});
     CHECK(linked.doc.models.size() == 1);
-    const Added unique = duplicate_unique(d, 2, {10, 0, 0});
+    const Added unique = duplicate_unique(d, 2, 0, {10, 0, 0});
     CHECK(unique.doc.models.size() == 2);
     CHECK(flatten(linked.doc, 0).size() == 2);
 
@@ -237,6 +326,84 @@ TEST_CASE("scene edits") {
     CHECK_THROWS_AS(with_layer(d, 2, 99), SceneError);
 }
 
+namespace {
+
+// Two objects in a turned group that moves at frames 5 and 9, one of them moving at 3 and 7 as well.
+struct Moving {
+    Document doc;
+    int group = 0, first = 2, second = 0;
+};
+Moving moving_group() {
+    const Added copy = duplicate_linked(with_model(new_document({4, 4, 4}), 0, solid({4, 4, 4}, 1)), 2, 0, {10, 0, 0});
+    const Added group = group_nodes(copy.doc, std::vector<int>{2, copy.node});
+    Document d = group.doc;
+    for (const auto& [node, frame, at] : {std::tuple{group.node, 0, Vec3i{1, 2, 3}}, {group.node, 5, Vec3i{4, 0, 0}}, {group.node, 9, Vec3i{0, -7, 1}}, {copy.node, 3, Vec3i{12, 0, 0}}, {copy.node, 7, Vec3i{12, 6, 0}}}) {
+        d = with_transform_key(d, node, frame);
+        d = with_transform(d, node, frame, {node == group.node ? quarter_turn(2) : Rotation{}, at});
+    }
+    return {d, group.node, 2, copy.node};
+}
+
+}  // namespace
+
+TEST_CASE("ungrouping keeps every frame and what was hidden") {
+    const Moving m = moving_group();
+    const Document flat = ungroup(m.doc, m.group);
+    for (int frame = 0; frame < 12; ++frame) {
+        CAPTURE(frame);
+        const auto a = flatten(m.doc, frame), b = flatten(flat, frame);
+        REQUIRE(a.size() == b.size());
+        for (size_t i = 0; i < a.size(); ++i) CHECK(a[i] == b[i]);
+    }
+    CHECK_FALSE(flatten(ungroup(with_visibility(m.doc, m.group, false), m.group), 0)[0].visible);
+}
+
+TEST_CASE("a copy of a moving object keeps its distance in every frame") {
+    const Moving m = moving_group();
+    for (const bool linked : {true, false}) {
+        const Added copy = linked ? duplicate_linked(m.doc, m.second, 0, {0, 5, 0}) : duplicate_unique(m.doc, m.second, 0, {0, 5, 0});
+        CHECK(copy.doc.models.size() == (linked ? 1 : 2));
+        const auto low = [&](int node, int frame) { return node_bounds(copy.doc, node, frame)->lo; };
+        for (int frame = 0; frame < 12; ++frame) CHECK(low(copy.node, frame) - low(m.second, frame) == Vec3i{0, 5, 0});
+    }
+}
+
+TEST_CASE("bounds of a group are those of its objects") {
+    const Moving m = moving_group();
+    for (const int frame : {0, 4, 8}) {
+        const auto group = node_bounds(m.doc, m.group, frame).value(), a = node_bounds(m.doc, m.first, frame).value(), b = node_bounds(m.doc, m.second, frame).value();
+        CHECK(group == joined(a, b));
+    }
+}
+
+TEST_CASE("the reader drops what the scene does not reach and gives the root a group") {
+    Document d = new_document({3, 3, 3});
+    Document stray = d;
+    stray.nodes[40] = ShapeNode{{}, {ModelKey{0, 0, {}}}};
+    CHECK(same_content(read_vox(write_vox(stray)), d));
+
+    Document bare = d;
+    bare.nodes = {{0, TransformNode{{}, 1, 0, {TransformKey{0, {{}, {5, 6, 7}}, {}}}}}, {1, ShapeNode{{}, {ModelKey{0, 0, {}}}}}};
+    const Document read = read_vox(write_vox(bare));
+    CHECK(root_group(read).children.size() == 1);
+    REQUIRE(flatten(read, 0).size() == 1);
+    CHECK(flatten(read, 0)[0].transform.translation == Vec3i{5, 6, 7});
+    CHECK(same_content(read, read_vox(write_vox(read))));
+
+    const Document distant = with_transform(d, 2, 0, {{}, {1 << 25, 0, 0}});
+    CHECK_THROWS_AS(read_vox(write_vox(distant)), VoxFormatError);
+    Document high = d;
+    high.nodes[1 << 25] = GroupNode{};
+    CHECK_THROWS_AS(read_vox(write_vox(high)), VoxFormatError);
+}
+
+TEST_CASE("the reader puts keys in order") {
+    Document d = with_transform(with_transform_key(new_document({3, 3, 3}), 2, 4), 2, 4, {{}, {9, 0, 0}});
+    Document mixed = d;
+    std::reverse(std::get<TransformNode>(mixed.nodes.at(2)).keys.begin(), std::get<TransformNode>(mixed.nodes.at(2)).keys.end());
+    CHECK(same_content(read_vox(write_vox(mixed)), d));
+}
+
 TEST_CASE("animation keys hold until the next key") {
     Document d = with_transform_key(new_document({4, 4, 4}), 2, 10);
     d = with_transform(d, 2, 12, {{}, {7, 0, 0}});
@@ -254,7 +421,7 @@ TEST_CASE("baked scene matches every instance under every rotation") {
     for (const Rotation& r : all_rotations()) {
         Document d = with_model(new_document(m.size()), 0, m);
         d = with_transform(d, 2, 0, {r, {-13, 4, 9}});
-        const BrickMap map = brickmap_of_scene(d, 0);
+        const BrickMap map = brickmap_of_instances(d, flatten(d, 0));
         const Instance i = flatten(d, 0)[0];
         std::set<std::array<int, 3>> cells;
         for_each_voxel(m, [&](Vec3i p, uint8_t c) {
@@ -273,8 +440,8 @@ TEST_CASE("brick distances are exact") {
     VoxelModel m({128, 96, 64});
     m.set({3, 90, 60}, 1);
     m.set({120, 10, 5}, 2);
-    const BrickMap map = brickmap_of_model(m, {});
-    CHECK(map.brick_count == 2);
+    const BrickMap map = brickmap_of_model(m);
+    CHECK(map.atlas.size() == 2);
     size_t i = 0;
     for_each_cell(map.bricks, [&](Vec3i b) {
         const uint32_t e = map.index[i++];
@@ -297,7 +464,7 @@ TEST_CASE("greedy mesh covers exactly the exposed faces and faces outward") {
         CHECK(dot(n, q.normal) > 0);
     }
     CHECK(area == exposed);
-    CHECK(greedy_mesh(attach(VoxelModel({9, 9, 9}), box_cells({}, {8, 8, 8}), 4)).size() == 6);
+    CHECK(greedy_mesh(solid({9, 9, 9}, 4)).size() == 6);
     Document d = with_model(new_document(m.size()), 0, m);
     d = with_transform(d, 2, 0, {reflection(0), {}});
     for (const Quad& q : scene_mesh(d, 0)) CHECK(dot(cross(q.corners[1] - q.corners[0], q.corners[2] - q.corners[1]), q.normal) > 0);

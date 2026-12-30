@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "core/brush.hpp"
 #include "core/edit_ops.hpp"
 #include "core/history.hpp"
 #include "core/scene.hpp"
@@ -51,6 +52,8 @@ public:
     explicit Editor(Document doc);
 
     const Document& document() const { return draft_ ? *draft_ : history_.current(); }
+    // Without the live edit.
+    const Document& committed() const { return history_.current(); }
     // Grows whenever something visible changes.
     int revision() const { return revision_; }
     void load(Document doc);
@@ -84,12 +87,13 @@ public:
     int active_model() const { return active_ ? active_->model : 0; }
     const VoxelModel& model() const;
     void edit_model(VoxelModel model);
-    const std::vector<uint8_t>& selection_mask() const { return selection_; }
-    bool has_selection() const { return !selection_.empty(); }
-    Cells selected_cells() const;
+    // Marks on the selected cells. Null when nothing is selected.
+    const ModelPtr& selection() const { return selection_; }
+    bool has_selection() const { return selection_ != nullptr; }
+    int selected_count() const;
     // Around the selected voxels, in the scene.
-    std::optional<WorldBounds> selection_box() const;
-    void select(std::span<const Vec3i> cells, Combine combine);
+    std::optional<Box> selection_box() const;
+    void select(const VoxelModel& marks, Combine combine);
     void select_all();
     void clear_selection();
     void select_area(const CameraFrame& view, const ScreenArea& area, Combine combine);
@@ -105,7 +109,6 @@ public:
     void resize(Vec3i size);
     void stretch(Vec3i size);
     void repeat(Vec3i counts);
-    void upscale(int factor);
     void fit();
     // From the selection, or the whole model when nothing is selected.
     void take_pattern();
@@ -115,20 +118,19 @@ public:
 
     void begin_stroke(const Ray& ray);
     void continue_stroke(const Ray& ray);
+    // Everywhere the pointer went since the last time.
+    void continue_stroke(std::span<const Ray> path);
     void end_stroke();
     void cancel_stroke();
     bool stroking() const { return stroke_.has_value(); }
-    // Cells the brush would affect here, for the cursor.
-    Cells hover_cells(const Ray& ray) const;
-    std::optional<Bounds> stamp_bounds(const Ray& ray) const;
-    // Where a flat stamp would land, and the side it lies on.
-    struct Footprint {
-        Cells cells;
-        Vec3i normal;
+    // What a click here would do.
+    struct Hover {
+        std::optional<int> other;  // an object the brush cannot build on, so the click means that one
+        Boxes boxes;               // what the brush covers, once for every mirror image
+        Boxes drawing;             // the voxels of a flat stamp, next to the side it lies on
+        Vec3i side{};
     };
-    Footprint stamp_footprint(const Ray& ray) const;
-    // Another object under the pointer that the brush cannot build on, so a click means that object.
-    std::optional<int> object_under(const Ray& ray) const;
+    Hover hover(const Ray& ray) const;
     std::optional<InstanceHit> pick(const Ray& ray) const;
     std::optional<uint8_t> color_at(const Ray& ray) const;
 
@@ -137,7 +139,7 @@ public:
     void select_node(int node, bool extend);
     void set_selected_nodes(std::vector<int> nodes);
     std::vector<int> highlighted_leaves() const;
-    std::optional<WorldBounds> selected_bounds() const;
+    std::optional<Box> selected_bounds() const;
     void move_nodes(Vec3i delta);
     void draft_move_nodes(Vec3i delta);
     void turn_nodes(const Rotation& turn);
@@ -154,18 +156,23 @@ public:
 
 private:
     struct Stroke {
-        VoxelModel base;
+        Tool tool;
+        ModelPtr base;
         Vec3i start;
         Vec3i normal;
         // The last surface pointed at, for shapes that run from corner to corner.
         Vec3i end;
         Vec3i end_normal;
-        Cells cells{};  // for the stamp tool, where each copy stands
+        std::optional<Boxes> surface{};  // for the face and region tools
+        Boxes shape{};
+        std::vector<Vec3i> trail{};  // where the pen or stamp has been
+        ModelPtr result{};
+        std::optional<VoxelModel> marks{};  // the cells a script may change
         Vec3i moved{};
     };
     struct Floating {
         ModelPtr result;
-        VoxelModel background;
+        ModelPtr background;
         Patch patch;
     };
 
@@ -180,22 +187,28 @@ private:
     Vec3i low_corner(Vec3i model_size) const;
     void replace_model(VoxelModel model, Vec3i old_cell, Vec3i new_cell);
     void edit_as_seen(const std::function<VoxelModel(const VoxelModel&)>& edit);
-    std::vector<uint8_t> floating_mask(Vec3i delta) const;
+    ModelPtr model_ptr() const { return document().models[static_cast<size_t>(active_model())]; }
     Vec3i brush_cell(const VoxelHit& hit) const;
     // Where the ray crosses the layer of `through`, inside the model.
     Vec3i plane_cell(Vec3i through, Vec3i normal, const Ray& local) const;
-    Cells stamp() const;
+    Boxes tip() const;
     bool grows_outward() const;
     std::array<bool, 3> mirror_axes() const;
     Vec3i pattern_size() const;
     Rotation pattern_turn(Vec3i normal) const;
     VoxelModel pattern(const Rotation& turn) const;
     Vec3i stamp_corner(Vec3i cell, Vec3i normal, Vec3i size) const;
-    Cells stamp_anchors(const Stroke& s, const Ray& local) const;
+    Vec3i stamp_anchor(const Stroke& s, const Ray& local) const;
     ScriptInputs script_inputs(int frame) const;
-    VoxelModel scripted(const VoxelModel& model, const std::vector<uint8_t>& mask, int frame) const;
-    Cells shape_cells(const Stroke& s, const Ray& ray) const;
-    VoxelModel brushed(const Stroke& s) const;
+    // Changes the marked cells, or all of them without marks.
+    VoxelModel scripted(const VoxelModel& model, const VoxelModel* marks, int frame) const;
+    Boxes shape(Stroke& s, const Ray& ray) const;
+    std::vector<Vec3i> follow(Stroke& s, std::span<const Ray> path) const;
+    std::vector<Print> prints_at(std::span<const Vec3i> places, const Stroke& s) const;
+    Print inked(Boxes boxes, Vec3i normal) const;
+    Print stamped(Vec3i anchor, Vec3i normal) const;
+    VoxelModel brushed(Stroke& s, std::vector<Print> originals) const;
+    void drag_selection(const Ray& ray);
     void refresh_after_change();
     void find_active(int node);
     void follow_selection();
@@ -208,8 +221,7 @@ private:
     std::optional<Instance> active_;
     std::vector<Instance> others_;
     bool alone_ = false;
-    std::vector<uint8_t> selection_;
-    Vec3i selection_size_{};
+    ModelPtr selection_;
     std::optional<Patch> clipboard_;
     std::optional<Stroke> stroke_;
     std::optional<Floating> floating_;

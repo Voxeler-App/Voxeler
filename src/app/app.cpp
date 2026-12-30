@@ -85,7 +85,7 @@ App::App(gpu::Device& device, platform::Host& host)
     : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()) {
     apply_theme();
     guarded([&] {
-        if (const std::string layout = host_.load_layout(); !layout.empty()) restore_layout(layout);
+        if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
     });
     editor_.brush.color = 82;
     use_script(script_library().front().name, script_library().front().source);
@@ -138,11 +138,8 @@ void App::update_title() {
 
 void App::frame_view() {
     const Document& doc = editor_.document();
-    std::optional<WorldBounds> all;
-    for (const Instance& i : flatten(doc, editor_.frame())) {
-        const WorldBounds b = instance_bounds(doc, i);
-        all = all ? WorldBounds{min(all->lo, b.lo), max(all->hi, b.hi)} : b;
-    }
+    std::optional<Box> all;
+    for (const Instance& i : flatten(doc, editor_.frame())) all = joined(all, instance_bounds(doc, i));
     if (all) camera_ = framed(camera_, to_float(all->lo), to_float(all->hi));
 }
 
@@ -182,15 +179,13 @@ void App::recall_view(int slot) {
 void App::toggle_projection() { camera_.projection = camera_.projection == Projection::Perspective ? Projection::Orthographic : Projection::Perspective; }
 
 bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& info) {
+    playing_ = playing_ && editor_.mode == Mode::Sculpt && last_frame(editor_.document()) > 0;
     if (playing_) {
         play_time_ += info.seconds * static_cast<double>(frames_per_second_);
         editor_.set_frame(static_cast<int>(play_time_) % (last_frame(editor_.document()) + 1));
     }
-    // Exports use the time a display would otherwise sit idle.
-    if (info.seconds < 0.020) samples_per_frame_ = std::min(samples_per_frame_ * 2, 32);
-    if (info.seconds > 0.060) samples_per_frame_ = std::max(samples_per_frame_ / 2, 1);
+    live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
-    ImGui::GetBackgroundDrawList()->AddRectFilled({0.0f, 0.0f}, {info.width, info.height}, IM_COL32(28, 30, 35, 255));
     guarded_ui([&] { menu_bar(); });
     const FreeSpace free = dock_space(editor_.mode);
     const auto panel = [&](const char* name, void (App::*content)()) {
@@ -201,8 +196,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
         panel(panels::kRender, &App::render_inspector);
     } else {
         panel(panels::kTools, &App::sculpt_tools);
-        panel(panels::kObjects, &App::objects_panel);
         panel(panels::kProperties, &App::properties_panel);
+        panel(panels::kObjects, &App::objects_panel);
         panel(panels::kColor, &App::color_panel);
         panel(panels::kPalette, &App::palette_panel);
         if (animation_open_ || last_frame(editor_.document()) > 0) panel(panels::kTimeline, &App::timeline);
@@ -221,26 +216,16 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
         host_.set_cursor(cursor_for(cursor));
     }
 
-    const bool sampling = editor_.mode == Mode::Render && (exporting_ || renderer_.samples() < max_samples_);
-    return playing_ || sampling || drag_ != Drag::None;
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
+    return playing_ || refining_ || tooltip_due || !g.InputEventsQueue.empty();
 }
 
 void App::keep_layout() {
     ImGuiIO& io = ImGui::GetIO();
     if (!io.WantSaveIniSettings && !finished_) return;
     io.WantSaveIniSettings = false;
-    host_.save_layout(saved_layout());
-}
-
-void App::sync_scene() {
-    if (synced_revision_ == editor_.revision() && synced_mode_ == editor_.mode) return;
-    if (synced_mode_ != editor_.mode) shown_.clear();
-    // Recorded first, so a scene that cannot be shown reports its error once.
-    synced_revision_ = editor_.revision();
-    synced_mode_ = editor_.mode;
-    if (editor_.mode == Mode::Render) sync_whole_scene();
-    else sync_sculpt();
-    renderer_.set_colors(map_, editor_.document().palette, editor_.document().materials);
+    host_.save_setting("layout", saved_layout());
 }
 
 std::vector<App::Placed> App::placed(std::span<const Instance> instances) const {
@@ -250,75 +235,80 @@ std::vector<App::Placed> App::placed(std::span<const Instance> instances) const 
     return out;
 }
 
-void App::sync_whole_scene() {
-    const Document& doc = editor_.document();
-    const std::vector<Instance> instances = flatten(doc, editor_.frame());
-    std::vector<Placed> now = placed(instances);
-    if (now == shown_ && !now.empty()) return;
-    shown_ = std::move(now);
-    map_ = brickmap_of_instances(doc, instances);
-    renderer_.set_voxels(map_);
-}
-
-// The edited object has a map of its own, so a stroke never rebuilds the rest of the scene.
-void App::sync_sculpt() {
-    const Document& doc = editor_.document();
-    std::vector<Placed> others = placed(editor_.others());
-    if (others != shown_others_) {
-        shown_others_ = std::move(others);
-        renderer_.set_surroundings(brickmap_of_instances(doc, editor_.others()));
-    }
-    const auto& active = editor_.active();
-    const WorldBounds box = active ? instance_bounds(doc, *active) : WorldBounds{};
-    box_low_ = box.lo;
-    box_high_ = box.hi;
-    std::vector<Placed> now = active ? placed(std::span(&*active, 1)) : std::vector<Placed>{};
-    const bool marked = editor_.has_selection();
-    const bool only_moved = !now.empty() && !shown_.empty() && !marked && !shown_marked_ && now[0].model == shown_[0].model && now[0].instance.transform.rotation == shown_[0].instance.transform.rotation;
-    shown_ = std::move(now);
-    shown_marked_ = marked;
-    if (only_moved) {
-        map_.origin = box.lo;
-        renderer_.set_origin(box.lo);
-        return;
-    }
-    map_ = shown_.empty() ? brickmap_of_instances(doc, {}) : brickmap_of_instance(doc, *active, editor_.selection_mask());
-    renderer_.set_voxels(map_);
-}
-
-void App::sync_render() {
-    RenderSettings settings = render_settings_from(editor_.document().render_objects);
-    Camera shot = camera_;
-    shot.field_of_view = settings.field_of_view;
-    if (exporting_) {
-        shot = exporting_->shots[exporting_->done].camera;
-        if (exporting_->transparent) settings.backdrop = Backdrop::Transparent;
-        renderer_.resize_render(exporting_->width, exporting_->height);
-    } else {
-        renderer_.resize_render(std::max(1, static_cast<int>(view_size_.x)), std::max(1, static_cast<int>(view_size_.y)));
-    }
-    if (shot != rendered_camera_ || settings != rendered_settings_) renderer_.restart_render();
-    rendered_camera_ = shot;
-    rendered_settings_ = settings;
-    const int wanted = exporting_ ? exporting_->samples : max_samples_;
-    const int count = std::min(wanted - renderer_.samples(), exporting_ ? samples_per_frame_ : 1);
-    for (int i = 0; i < count; ++i) renderer_.add_sample(shot, settings);
-    renderer_.draw_render(view_texture_, settings, denoise_, Transparency::Checkerboard);
-    if (exporting_ && renderer_.samples() >= wanted) finish_shot();
+void App::show_palette() {
+    if (shown_palette_ == editor_.document().palette) return;
+    shown_palette_ = editor_.document().palette;
+    renderer_.set_palette(*shown_palette_);
 }
 
 void App::draw_view() {
+    refining_ = false;
     if (!view_texture_) return;
-    sync_scene();
-    if (editor_.mode == Mode::Render) {
-        sync_render();
-        return;
-    }
+    if (editor_.mode == Mode::Render) draw_render();
+    else draw_sculpt();
+}
+
+// The edited object has bricks of its own, so a stroke never rebuilds the rest of the scene.
+void App::sync_objects() {
+    if (objects_revision_ == editor_.revision()) return;
+    // Recorded first, so a scene that cannot be shown reports its error once.
+    objects_revision_ = editor_.revision();
+    const Document& doc = editor_.document();
+    show_palette();
+    const auto& active = editor_.active();
+    placement_ = active ? Placement{instance_bounds(doc, *active), active->transform.rotation} : Placement{};
+    renderer_.set_model(active && active->visible ? doc.models[static_cast<size_t>(active->model)] : nullptr, editor_.selection());
+    std::vector<Placed> others = placed(editor_.others());
+    if (others == shown_others_) return;
+    shown_others_ = std::move(others);
+    renderer_.set_surroundings(brickmap_of_instances(doc, editor_.others()));
+}
+
+void App::draw_sculpt() {
+    sync_objects();
     EditViewOptions options = view_options_;
     options.show_walls = view_options_.show_walls && editor_.active_node() >= 0;
     // Objects under edit stand out. While arranging, all count the same.
     options.fade_surroundings = arranging() ? 0.0f : 0.4f;
-    renderer_.draw_edit_view(view_texture_, camera_, box_low_, box_high_, options);
+    const SculptShot shot{view_texture_.get(), editor_.revision(), camera_, options};
+    if (shown_ == shot) return;
+    shown_ = shot;
+    live_.forget_shown();
+    renderer_.draw_edit_view(view_texture_, camera_, placement_, options);
+}
+
+void App::sync_scene() {
+    if (scene_revision_ == editor_.revision()) return;
+    scene_revision_ = editor_.revision();
+    const Document& doc = editor_.document();
+    show_palette();
+    const std::vector<Instance> instances = flatten(doc, editor_.frame());
+    TracedScene now{placed(instances), doc.materials};
+    if (now == shown_scene_) return;
+    shown_scene_ = std::move(now);
+    renderer_.set_scene(brickmap_of_instances(doc, instances), *doc.materials);
+}
+
+void App::draw_render() {
+    shown_.reset();
+    sync_scene();
+    const RenderSettings settings = render_settings_from(editor_.document().render_objects);
+    if (exporting_) return continue_export(settings);
+    rendered_camera_ = camera_;
+    rendered_camera_.field_of_view = settings.field_of_view;
+    const Vec3i size{std::max(1, static_cast<int>(view_size_.x)), std::max(1, static_cast<int>(view_size_.y)), 1};
+    refining_ = live_.show(view_texture_, size, rendered_camera_, settings, max_samples_, denoise_);
+}
+
+void App::continue_export(RenderSettings settings) {
+    ImageExport& job = *exporting_;
+    if (job.transparent) settings.backdrop = Backdrop::Transparent;
+    if (job.picture.size() != Vec3i{job.width, job.height, 1}) job.picture = renderer_.create_picture(job.width, job.height);
+    Camera view = job.shots[job.done].camera;
+    view.field_of_view = settings.field_of_view;
+    live_.advance(view_texture_, job.picture, view, settings, job.samples, denoise_);
+    refining_ = true;
+    if (job.picture.samples() >= job.samples) finish_shot(settings);
 }
 
 ImVec2 App::to_view(ImVec2 p) const { return {(p.x - view_origin_.x) / view_size_.x * 2.0f - 1.0f, 1.0f - (p.y - view_origin_.y) / view_size_.y * 2.0f}; }
@@ -347,25 +337,41 @@ void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
     ImGui::PopStyleVar();
 }
 
-int App::hovered_axis() const {
-    const auto bounds = editor_.selected_bounds();
-    if (!arranging() || !bounds) return -1;
-    const Vec3f center = to_float(bounds->lo + bounds->hi) * 0.5f;
+std::array<App::Arrow, 3> App::arrows_on(const Box& bounds) const {
+    const Vec3f center = to_float(bounds.lo + bounds.hi) * 0.5f;
     const float reach = (view_.orthographic ? length(view_.up) : length(view_.eye - center) * length(view_.up)) * 0.28f;
+    std::array<Arrow, 3> out;
+    const ScreenPoint from = project(view_, center);
+    for (int a = 0; a < 3; ++a) {
+        const ScreenPoint to = project(view_, center + to_float(unit_axis(a)) * reach);
+        Arrow& arrow = out[static_cast<size_t>(a)];
+        arrow = {to_screen(from), to_screen(to)};
+        // One pointing at the viewer has no direction to show.
+        arrow.shown = from.in_front && to.in_front && std::hypot(arrow.to.x - arrow.from.x, arrow.to.y - arrow.from.y) >= 4.0f;
+    }
+    return out;
+}
+
+int App::hovered_axis(const std::array<Arrow, 3>& arrows) const {
     const ImVec2 m = ImGui::GetIO().MousePos;
     int best = -1;
     float nearest = 9.0f;
     for (int a = 0; a < 3; ++a) {
-        const ScreenPoint p0 = project(view_, center), p1 = project(view_, center + to_float(unit_axis(a)) * reach);
-        if (!p0.in_front || !p1.in_front) continue;
-        const ImVec2 s0 = to_screen(p0), s1 = to_screen(p1);
-        const float dx = s1.x - s0.x, dy = s1.y - s0.y, squared = dx * dx + dy * dy;
-        if (squared < 16.0f) continue;
-        const float t = std::clamp(((m.x - s0.x) * dx + (m.y - s0.y) * dy) / squared, 0.25f, 1.15f);
-        const float distance = std::hypot(m.x - s0.x - dx * t, m.y - s0.y - dy * t);
+        const Arrow& arrow = arrows[static_cast<size_t>(a)];
+        if (!arrow.shown) continue;
+        const float dx = arrow.to.x - arrow.from.x, dy = arrow.to.y - arrow.from.y;
+        const float t = std::clamp(((m.x - arrow.from.x) * dx + (m.y - arrow.from.y) * dy) / (dx * dx + dy * dy), 0.25f, 1.15f);
+        const float distance = std::hypot(m.x - arrow.from.x - dx * t, m.y - arrow.from.y - dy * t);
         if (distance < nearest) nearest = distance, best = a;
     }
     return best;
+}
+
+void App::set_mode(Mode mode) {
+    if (mode == editor_.mode) return;
+    cancel_drag();
+    stop_export();
+    editor_.mode = mode;
 }
 
 void App::cancel_drag() {
@@ -387,14 +393,14 @@ void App::press_left(const Ray& ray) {
         if (const auto color = editor_.color_at(ray)) editor_.brush.color = *color;
     } else if (tool == Tool::SelectArea) {
         drag_ = Drag::Marquee;
-    } else if (const auto other = editor_.object_under(ray)) {
+    } else if (const auto other = editor_.hover(ray).other) {
         editor_.select_node(*other, false);
     } else if (selects) {
         if (editor_.active_node() < 0) return;
         const VoxelModel& model = editor_.model();
         const auto hit = raycast(model, model_ray(*editor_.active(), model.size(), ray));
         if (!hit) editor_.clear_selection();
-        else editor_.select(tool == Tool::SelectRegion ? region_cells(model, hit->cell) : color_cells(model, model.at(hit->cell)), combine_);
+        else editor_.select(tool == Tool::SelectRegion ? region_marks(model, hit->cell) : color_marks(model, model.at(hit->cell)), combine_);
     } else {
         editor_.begin_stroke(ray);
         if (editor_.stroking()) drag_ = Drag::Tool;
@@ -404,8 +410,8 @@ void App::press_left(const Ray& ray) {
 void App::press_object(const Ray& ray) {
     const ImGuiIO& io = ImGui::GetIO();
     const auto bounds = editor_.selected_bounds();
-    drag_axis_ = hovered_axis();
-    if (drag_axis_ >= 0 && bounds) {
+    drag_axis_ = bounds ? hovered_axis(arrows_on(*bounds)) : -1;
+    if (drag_axis_ >= 0) {
         drag_anchor_ = to_float(bounds->lo + bounds->hi) * 0.5f;
         drag_offset_ = distance_along_axis(drag_anchor_, to_float(unit_axis(drag_axis_)), ray);
         drag_ = Drag::NodesOnAxis;
@@ -461,14 +467,16 @@ void App::view_input(bool hovered) {
             break;
         }
         case Drag::Tool: {
+            if (dx == 0.0f && dy == 0.0f) break;
             // Fast drags skip pixels between frames, so walk the path.
             const int steps = std::max(1, static_cast<int>(std::hypot(dx, dy) / 4.0f));
-            if (dx != 0.0f || dy != 0.0f)
-                for (int i = 1; i <= steps; ++i) {
-                    const float t = static_cast<float>(i) / static_cast<float>(steps);
-                    const ImVec2 p = to_view({last_pointer_.x + dx * t, last_pointer_.y + dy * t});
-                    if (editor_.brush.tool == Tool::Pen || editor_.brush.tool == Tool::Stamp || i == steps) editor_.continue_stroke(camera_ray(view_, p.x, p.y));
-                }
+            std::vector<Ray> path;
+            for (int i = 1; i <= steps; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(steps);
+                const ImVec2 p = to_view({last_pointer_.x + dx * t, last_pointer_.y + dy * t});
+                path.push_back(camera_ray(view_, p.x, p.y));
+            }
+            editor_.continue_stroke(path);
             break;
         }
         case Drag::Marquee: break;
@@ -510,7 +518,7 @@ void App::outline_box(Vec3f low, Vec3f high, unsigned color, float thickness) {
             if (!(i & bit) && p[i].in_front && p[i | bit].in_front) draw->AddLine(to_screen(p[i]), to_screen(p[i | bit]), color, thickness);
 }
 
-const std::optional<WorldBounds>& App::selection_box() {
+const std::optional<Box>& App::selection_box() {
     if (selection_box_for_ != editor_.revision()) {
         selection_box_ = editor_.selection_box();
         selection_box_for_ = editor_.revision();
@@ -522,7 +530,7 @@ void App::view_overlay() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const auto note = [&](const std::string& text) { draw->AddText({view_origin_.x + 12.0f, view_origin_.y + 10.0f}, IM_COL32(235, 238, 244, 220), text.c_str()); };
     if (editor_.mode == Mode::Render) {
-        note(std::to_string(renderer_.samples()) + " / " + std::to_string(exporting_ ? exporting_->samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done + 1) + " of " + std::to_string(exporting_->shots.size()) : ""));
+        note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done + 1) + " of " + std::to_string(exporting_->shots.size()) : ""));
         return;
     }
     const auto& active = editor_.active();
@@ -551,35 +559,25 @@ void App::view_overlay() {
 }
 
 void App::brush_overlay(const Ray& ray) {
-    constexpr Vec3i one{1, 1, 1};
-    const Tool tool = editor_.brush.tool;
-    if (tool != Tool::PickColor && tool != Tool::SelectArea)
-        if (const auto other = editor_.object_under(ray)) {
-            if (const auto b = node_bounds(editor_.document(), *other, editor_.frame())) outline_box(to_float(b->lo), to_float(b->hi), IM_COL32(235, 238, 244, 170), 1.4f);
-            return;
-        }
-    if (const auto box = editor_.stamp_bounds(ray)) outline_box(to_float(box->lo), to_float(box->hi + one), kCursor, 1.6f);
-    const Editor::Footprint print = editor_.stamp_footprint(ray);
-    for (const Vec3i c : print.cells) {
-        const int axis = print.normal.x != 0 ? 0 : (print.normal.y != 0 ? 1 : 2);
-        const Vec3i u = unit_axis((axis + 1) % 3), v = unit_axis((axis + 2) % 3), corner = c + max(print.normal, Vec3i{});
+    const Editor::Hover hover = editor_.hover(ray);
+    if (hover.other) {
+        if (const auto b = node_bounds(editor_.document(), *hover.other, editor_.frame())) outline_box(to_float(b->lo), to_float(b->hi), IM_COL32(235, 238, 244, 170), 1.4f);
+        return;
+    }
+    for (const Box& b : hover.boxes) outline_box(to_float(b.lo), to_float(b.hi), kCursor, 1.6f);
+    const int axis = hover.side.x != 0 ? 0 : (hover.side.y != 0 ? 1 : 2);
+    const Vec3i u = unit_axis((axis + 1) % 3), v = unit_axis((axis + 2) % 3);
+    for (const Box& b : hover.drawing) {
+        const Vec3i size = b.size(), corner = b.lo + max(hover.side, Vec3i{}) * size;
         std::array<ImVec2, 4> p;
         bool in_front = true;
-        for (size_t i = 0; const Vec3i q : {corner, corner + u, corner + u + v, corner + v}) {
+        for (size_t i = 0; const Vec3i q : {corner, corner + u * size, corner + (u + v) * size, corner + v * size}) {
             const ScreenPoint s = project(view_, to_float(q));
             in_front = in_front && s.in_front;
             p[i++] = to_screen(s);
         }
         if (in_front) ImGui::GetWindowDrawList()->AddQuadFilled(p[0], p[1], p[2], p[3], IM_COL32(255, 225, 165, 120));
     }
-    const Cells cells = editor_.hover_cells(ray);
-    if (cells.size() <= 8) {
-        for (const Vec3i c : cells) outline_box(to_float(c), to_float(c + one), kCursor, 1.6f);
-        return;
-    }
-    Vec3i low = cells.front(), high = cells.front();
-    for (const Vec3i c : cells) low = min(low, c), high = max(high, c);
-    outline_box(to_float(low), to_float(high + one), kCursor, 1.6f);
 }
 
 void App::object_overlay() {
@@ -587,18 +585,14 @@ void App::object_overlay() {
     if (!bounds) return;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     outline_box(to_float(bounds->lo), to_float(bounds->hi), kAccentLine, 1.6f);
-    const Vec3f center = to_float(bounds->lo + bounds->hi) * 0.5f;
-    const float reach = (view_.orthographic ? length(view_.up) : length(view_.eye - center) * length(view_.up)) * 0.28f;
-    const int active = drag_ == Drag::NodesOnAxis ? drag_axis_ : (drag_ == Drag::None ? hovered_axis() : -1);
+    const std::array<Arrow, 3> arrows = arrows_on(*bounds);
+    const int active = drag_ == Drag::NodesOnAxis ? drag_axis_ : (drag_ == Drag::None ? hovered_axis(arrows) : -1);
     constexpr std::array<unsigned, 3> colors{IM_COL32(232, 92, 92, 255), IM_COL32(110, 205, 120, 255), IM_COL32(96, 150, 245, 255)};
     for (int a = 0; a < 3; ++a) {
-        const ScreenPoint p0 = project(view_, center), p1 = project(view_, center + to_float(unit_axis(a)) * reach);
-        if (!p0.in_front || !p1.in_front) continue;
+        const auto& [from, to, shown] = arrows[static_cast<size_t>(a)];
+        if (!shown) continue;
         const unsigned color = a == active ? IM_COL32(255, 235, 170, 255) : colors[static_cast<size_t>(a)];
-        const ImVec2 from = to_screen(p0), to = to_screen(p1);
         const float x = to.x - from.x, y = to.y - from.y, seen = std::hypot(x, y);
-        // An arrow pointing at the viewer has no direction to show.
-        if (seen < 4.0f) continue;
         const ImVec2 along{x / seen, y / seen};
         draw->AddLine(from, to, color, 4.0f);
         draw->AddTriangleFilled({to.x + along.x * 15.0f, to.y + along.y * 15.0f}, {to.x - along.y * 8.0f, to.y + along.x * 8.0f}, {to.x + along.y * 8.0f, to.y - along.x * 8.0f}, color);

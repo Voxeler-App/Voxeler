@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -59,6 +60,20 @@ struct FileType {
 
 enum class Cursor { Arrow, Text, Hand, Move, ResizeVertical, ResizeHorizontal, ResizeRising, ResizeFalling };
 
+// Another program at work. Destroying this stops it.
+class Program {
+public:
+    Program() = default;
+    virtual ~Program() = default;
+    Program(const Program&) = delete;
+    Program& operator=(const Program&) = delete;
+
+    // What it has written since the last call, errors included.
+    virtual std::string take_output() = 0;
+    // Empty while it runs.
+    virtual std::optional<int> exit_code() const = 0;
+};
+
 class Host {
 public:
     Host() = default;
@@ -72,15 +87,18 @@ public:
     virtual void set_clipboard(const std::string& text) = 0;
     virtual std::string clipboard() = 0;
     virtual void set_cursor(Cursor cursor) = 0;
-    // Where the user put the panels. Empty before the first save.
-    virtual std::string load_layout() = 0;
-    virtual void save_layout(const std::string& layout) = 0;
+    // Small texts kept between runs, such as where the user put the panels. Empty before the first save.
+    virtual std::string load_setting(const std::string& name) = 0;
+    virtual void save_setting(const std::string& name, const std::string& text) = 0;
+    // See start_program. A new frame follows whenever the program has news.
+    virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;
 };
 
 struct FrameInfo {
     float width = 0.0f, height = 0.0f;  // logical units
     float scale = 1.0f;                 // pixels per logical unit
     double seconds = 0.0;               // since the previous frame
+    double gpu_time = 0.0;              // the GPU has per frame. 0 when no display sets the pace
 };
 
 }  // namespace vxl::platform

@@ -17,7 +17,7 @@ Transform inverse(const Transform& t) {
 bool same_content(const Document& a, const Document& b) {
     const bool same_models = std::equal(a.models.begin(), a.models.end(), b.models.begin(), b.models.end(),
                                         [](const ModelPtr& x, const ModelPtr& y) { return x == y || *x == *y; });
-    return same_models && a.version == b.version && a.palette == b.palette && a.materials == b.materials &&
+    return same_models && a.version == b.version && a.palette == b.palette && (a.materials == b.materials || *a.materials == *b.materials) &&
            a.nodes == b.nodes && a.layers == b.layers && a.render_objects == b.render_objects &&
            a.extra_chunks == b.extra_chunks && a.cameras == b.cameras;
 }
@@ -76,7 +76,9 @@ Document new_document(Vec3i model_size) {
     Document d;
     d.models.push_back(std::make_shared<VoxelModel>(model_size));
     d.palette = starter_palette();
-    d.materials.fill({{"_type", "_diffuse"}});
+    Materials materials;
+    materials.fill({{"_type", "_diffuse"}});
+    d.materials = std::make_shared<Materials>(std::move(materials));
     TransformNode root;
     root.child = 1;
     root.layer = -1;

@@ -91,6 +91,7 @@ void eye(Canvas& c, ImU32 color) {
 }  // namespace
 
 void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 color, ImVec4 accent) {
+    if (center.y + size < draw.GetClipRectMin().y || center.y - size > draw.GetClipRectMax().y) return;
     const auto tone = [&](float strength) { return ImGui::ColorConvertFloat4ToU32({color.x, color.y, color.z, color.w * strength}); };
     const Tones t{tone(1.0f), tone(0.68f), tone(0.38f), ImGui::ColorConvertFloat4ToU32(accent)};
     const CubeFaces plain{t.full, t.half, t.low};

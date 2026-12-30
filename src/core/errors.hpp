@@ -23,6 +23,9 @@ struct ScriptError : std::runtime_error {
 struct FileError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+struct ProgramError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 struct GpuError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };

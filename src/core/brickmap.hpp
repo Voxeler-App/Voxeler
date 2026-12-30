@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -8,13 +9,15 @@
 namespace vxl {
 
 inline constexpr int kBrickSize = 8;
-inline constexpr int kAtlasBricks = 64;  // bricks per atlas row and column
 inline constexpr uint32_t kBrickOccupied = 0x80000000u;
 
 struct Texel {
     uint8_t color = 0;
-    uint8_t highlighted = 0;
+    // 1 on a highlighted voxel. In an empty cell, how many more cells wide the empty block around it is: 0, 1 or 3.
+    uint8_t mark = 0;
+    friend bool operator==(const Texel&, const Texel&) = default;
 };
+using Brick = std::array<Texel, 512>;
 
 // Sparse grid for GPU traversal. Index cells hold kBrickOccupied | brick id, or for empty bricks
 // the Chebyshev distance to the nearest occupied one, which rays may skip.
@@ -22,17 +25,35 @@ struct BrickMap {
     Vec3i origin;  // world cell of the grid's first cell
     Vec3i bricks;
     std::vector<uint32_t> index;
-    Vec3i atlas_size;  // in texels
-    std::vector<Texel> atlas;
-    int brick_count = 0;
+    std::vector<Brick> atlas;
 };
 
-BrickMap brickmap_of_model(const VoxelModel& model, const std::vector<uint8_t>& highlight_mask);
-// One placed object. The mask follows the model's own cells and may be empty.
-BrickMap brickmap_of_instance(const Document& doc, const Instance& instance, const std::vector<uint8_t>& highlight_mask);
-// Skips hidden ones.
+// Skips hidden objects.
 BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> instances);
-BrickMap brickmap_of_scene(const Document& doc, int frame);
+BrickMap brickmap_of_model(const VoxelModel& model);
 Texel texel_at(const BrickMap& map, Vec3i local_cell);
+
+// Where a brick sits in the atlas texture. Neighboring ids share a column, so they upload as one block.
+inline constexpr int kAtlasDepth = 128;  // bricks per column
+inline constexpr int kAtlasRow = 64;     // columns per row
+Vec3i atlas_cell(uint32_t brick);
+Vec3i atlas_size(size_t bricks);
+
+// The bricks of one model, kept in step by rebuilding only those that differ.
+class ModelBricks {
+public:
+    struct Change {
+        bool index = false;
+        std::vector<uint32_t> bricks;  // ids, ascending
+    };
+    // `marks` has the model's size and is not 0 on highlighted voxels. Both may be null.
+    Change show(ModelPtr model, ModelPtr marks);
+    const BrickMap& map() const { return map_; }
+
+private:
+    ModelPtr model_, marks_;
+    BrickMap map_{{}, {1, 1, 1}, {1}, {}};
+    std::vector<uint32_t> unused_;
+};
 
 }  // namespace vxl

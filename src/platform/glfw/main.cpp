@@ -10,6 +10,7 @@
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
 #include "desktop.hpp"
+#include "platform/program.hpp"
 
 namespace {
 
@@ -81,20 +82,21 @@ public:
         if (!shape) shape = glfwCreateStandardCursor(standard_cursor(cursor));
         glfwSetCursor(window_, shape);
     }
-    std::string load_layout() override {
-        const std::filesystem::path path = layout_path();
+    std::string load_setting(const std::string& name) override {
+        const std::filesystem::path path = setting_path(name);
         if (!std::filesystem::exists(path)) return {};
         const std::vector<std::byte> bytes = read_file(path);
         return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
     }
-    void save_layout(const std::string& layout) override {
-        const std::filesystem::path path = layout_path();
+    void save_setting(const std::string& name, const std::string& text) override {
+        const std::filesystem::path path = setting_path(name);
         std::filesystem::create_directories(path.parent_path());
-        write_file(path, std::as_bytes(std::span(layout)));
+        write_file(path, std::as_bytes(std::span(text)));
     }
+    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
 
 private:
-    static std::filesystem::path layout_path() { return platform::settings_folder() / "Voxeler" / "layout.ini"; }
+    static std::filesystem::path setting_path(const std::string& name) { return platform::settings_folder() / "Voxeler" / (name + ".ini"); }
 
     GLFWwindow* window_;
     std::map<platform::Cursor, GLFWcursor*> cursors_;
@@ -104,7 +106,7 @@ class Desktop {
 public:
     explicit Desktop(GLFWwindow* window) : window_(window), host_(window), device_(platform::create_window_device(window)), app_(*device_, host_) {
         glfwSetWindowUserPointer(window, this);
-        glfwSetCursorPosCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::PointerMove{static_cast<float>(x), static_cast<float>(y)}); });
+        glfwSetCursorPosCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::PointerMove{static_cast<float>(x) * of(w).to_logical_, static_cast<float>(y) * of(w).to_logical_}); });
         glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int) {
             if (button <= GLFW_MOUSE_BUTTON_MIDDLE) of(w).push(platform::PointerButton{button, action == GLFW_PRESS});
         });
@@ -128,15 +130,28 @@ public:
             of(w).push(platform::QuitRequest{});
         });
         // The system blocks the main loop while a window is resized, so draw from here.
-        glfwSetWindowRefreshCallback(window, [](GLFWwindow* w) { of(w).draw(); });
+        glfwSetWindowRefreshCallback(window, [](GLFWwindow* w) {
+            // A file dialog pumps window events from inside a frame.
+            Desktop& desktop = of(w);
+            if (desktop.drawing_ || desktop.failure_) return;
+            // Exceptions must not cross the window system's code.
+            try {
+                desktop.draw();
+            } catch (...) {
+                desktop.failure_ = std::current_exception();
+            }
+        });
     }
 
     void open(const std::string& path) { app_.open(from_utf8(path)); }
 
     void run() {
         while (!app_.finished()) {
-            if (frames_due_ > 0) glfwPollEvents();
-            else glfwWaitEvents();
+            if (frames_due_ == 0) glfwWaitEvents();
+            if (failure_) std::rethrow_exception(failure_);
+            // Waiting for the display comes first, so the frame shows the newest input.
+            next_target();
+            glfwPollEvents();
             draw();
         }
     }
@@ -151,26 +166,44 @@ private:
         frames_due_ = kSettleFrames;
     }
 
+    static Vec3i pixels_of(GLFWwindow* window) {
+        Vec3i size{0, 0, 1};
+        glfwGetFramebufferSize(window, &size.x, &size.y);
+        return size;
+    }
+
+    void next_target() {
+        if (!target_) target_ = device_->acquire_backbuffer(pixels_of(window_));
+    }
+
     void draw() {
-        // A file dialog pumps window events from inside a frame.
-        if (drawing_) return;
+        next_target();
         drawing_ = true;
-        const std::vector<platform::Event> events = std::exchange(events_, {});
-        for (const platform::Event& e : events) app_.handle(e);
-        int width = 0, height = 0, pixels_x = 0, pixels_y = 0;
+        // Windows are measured in pixels on some systems and in logical units on others.
+        float scale = 1.0f, scale_y = 1.0f;
+        glfwGetWindowContentScale(window_, &scale, &scale_y);
+        int width = 0, height = 0;
         glfwGetWindowSize(window_, &width, &height);
-        glfwGetFramebufferSize(window_, &pixels_x, &pixels_y);
-        platform::resize_surface(window_, pixels_x, pixels_y);
+        const Vec3i pixels = pixels_of(window_);
+        if (width > 0) to_logical_ = static_cast<float>(pixels.x) / (static_cast<float>(width) * scale);
+        for (const platform::Event& e : std::exchange(events_, {})) app_.handle(e);
         const double now = glfwGetTime();
-        if (const gpu::TexturePtr target = width > 0 ? device_->acquire_backbuffer() : nullptr) {
-            const platform::FrameInfo info{static_cast<float>(width), static_cast<float>(height), static_cast<float>(pixels_x) / static_cast<float>(width), now - last_frame_};
-            frames_due_ = app_.frame(target, info) ? 1 : std::max(0, frames_due_ - 1);
+        if (const gpu::TexturePtr target = std::exchange(target_, nullptr)) {
+            const Vec3i size = target->desc().size;
+            const bool more = app_.frame(target, {static_cast<float>(size.x) / scale, static_cast<float>(size.y) / scale, scale, now - last_frame_, gpu_time_});
+            frames_due_ = more || size != pixels ? 1 : std::max(0, frames_due_ - 1);
             device_->present();
-        } else {
+        } else if (pixels.x == 0 || pixels.y == 0) {
             frames_due_ = 0;
         }
         last_frame_ = now;
         drawing_ = false;
+    }
+
+    // Leaves time for the panels, and for other programs.
+    static double gpu_time_per_frame() {
+        const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
+        return 0.7 / (mode && mode->refreshRate > 0 ? mode->refreshRate : 60);
     }
 
     // Hover and layout changes take a few frames to settle after input.
@@ -180,10 +213,14 @@ private:
     DesktopHost host_;
     std::unique_ptr<gpu::Device> device_;
     App app_;
+    gpu::TexturePtr target_;  // waits for the next frame
     std::vector<platform::Event> events_;
     int frames_due_ = kSettleFrames;
     double last_frame_ = 0.0;
     bool drawing_ = false;
+    float to_logical_ = 1.0f;  // for pointer positions
+    double gpu_time_ = gpu_time_per_frame();
+    std::exception_ptr failure_;
 };
 
 }  // namespace

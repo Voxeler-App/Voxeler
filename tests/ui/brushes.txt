@@ -11,7 +11,7 @@ expect voxels 32768
 shot checker.png
 chord Command+Z
 expect voxels 0
-# Live script editing: a mistake is reported and the last good version stays.
+# Live script editing: while there is a mistake, nothing runs.
 press Edit##script
 press ##source
 chord Command+A
@@ -26,6 +26,13 @@ type x <
 shot mistake.png
 press Edit##script
 chord Command+Z
+press Run on object
+expect voxels 0
+press Edit##script
+press ##source
+chord Command+A
+type x < 4 && y < 2 && z == 0 ? color : 0
+press Edit##script
 press Run on object
 expect voxels 8
 dialog corner.vxscript

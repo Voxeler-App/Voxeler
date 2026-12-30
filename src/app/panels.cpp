@@ -66,18 +66,20 @@ void App::menu_bar() {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Export")) {
-            for (const auto& [label, extension] : {std::pair{"OBJ...", "obj"}, std::pair{"PLY...", "ply"}, std::pair{"glTF...", "glb"}})
-                if (ImGui::MenuItem(label)) export_mesh(extension);
+            if (ImGui::MenuItem("OBJ...")) export_obj();
+            if (ImGui::MenuItem("PLY...")) export_ply();
+            if (ImGui::MenuItem("glTF...")) export_gltf();
             if (ImGui::MenuItem("Layer image...")) export_layers();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Palette")) {
             for (const auto& [label, type] : {std::pair{"Open PNG...", platform::FileType{"Palette image", "png"}}, std::pair{"Open GPL...", platform::FileType{"GIMP palette", "gpl"}},
+                                              std::pair{"Open PAL...", platform::FileType{"JASC palette", "pal"}},
                                               std::pair{"Open HEX...", platform::FileType{"Hex palette", "hex"}}})
                 if (ImGui::MenuItem(label)) open_palette(type);
             ImGui::Separator();
-            if (ImGui::MenuItem("Save PNG...")) save_palette("png");
-            if (ImGui::MenuItem("Save GPL...")) save_palette("gpl");
+            if (ImGui::MenuItem("Save PNG...")) save_palette_image();
+            if (ImGui::MenuItem("Save GPL...")) save_palette_text();
             ImGui::EndMenu();
         }
         ImGui::Separator();
@@ -87,6 +89,14 @@ void App::menu_bar() {
     if (ImGui::BeginMenu("Edit")) {
         if (ImGui::MenuItem("Undo", VOXELER_COMMAND "+Z", false, editor_.can_undo())) editor_.undo();
         if (ImGui::MenuItem("Redo", VOXELER_COMMAND "+Shift+Z", false, editor_.can_redo())) editor_.redo();
+        ImGui::Separator();
+        const bool sculpting = editor_.mode == Mode::Sculpt && !arranging() && editor_.active_node() >= 0, selected = sculpting && editor_.has_selection();
+        if (ImGui::MenuItem("Cut", VOXELER_COMMAND "+X", false, selected)) editor_.cut();
+        if (ImGui::MenuItem("Copy##edit", VOXELER_COMMAND "+C", false, selected)) editor_.copy();
+        if (ImGui::MenuItem("Paste", VOXELER_COMMAND "+V", false, sculpting && editor_.can_paste())) editor_.paste();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Select all", VOXELER_COMMAND "+A", false, sculpting)) editor_.select_all();
+        if (ImGui::MenuItem("Deselect##edit", VOXELER_COMMAND "+D", false, selected)) editor_.clear_selection();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
@@ -105,10 +115,7 @@ void App::menu_bar() {
     }
     ImGui::Separator();
     for (const auto& [label, mode] : {std::pair{"Sculpt", Mode::Sculpt}, std::pair{"Render", Mode::Render}}) {
-        if (choice(label, editor_.mode == mode)) {
-            cancel_drag();
-            editor_.mode = mode;
-        }
+        if (choice(label, editor_.mode == mode)) set_mode(mode);
     }
     ImGui::EndMainMenuBar();
 }
@@ -118,12 +125,16 @@ void App::choose_tool(Tool tool) {
     if (is_brush(tool)) last_brush_ = tool;
 }
 
+// Actions and new objects only mean something with a brush in hand.
+void App::take_brush() {
+    if (!is_brush(editor_.brush.tool)) editor_.brush.tool = last_brush_;
+}
+
 void App::toggle_moving() { choose_tool(arranging() ? last_brush_ : Tool::Object); }
 
-// Actions only mean something with a brush in hand.
 void App::choose_action(Action action) {
     editor_.brush.action = action;
-    if (!is_brush(editor_.brush.tool)) editor_.brush.tool = last_brush_;
+    take_brush();
 }
 
 void App::sculpt_tools() {
@@ -176,13 +187,13 @@ void App::sculpt_tools() {
     ImGui::SeparatorText("Select");
     tiles(kSelectors);
     ImGui::BeginDisabled(!editor_.has_selection());
-    if (icon_button(Icon::Copy, "Copy", quarter)) editor_.copy();
+    if (icon_button(Icon::Copy, "Copy (" VOXELER_COMMAND "+C)##selection", quarter)) editor_.copy();
     ImGui::SameLine();
     if (icon_button(Icon::Recolor, "Recolor", quarter)) editor_.recolor_selected();
     ImGui::SameLine();
-    if (icon_button(Icon::Trash, "Delete", quarter)) editor_.delete_selected();
+    if (icon_button(Icon::Trash, "Delete (Del)##selection", quarter)) editor_.delete_selected();
     ImGui::SameLine();
-    if (icon_button(Icon::Deselect, "Deselect", quarter)) editor_.clear_selection();
+    if (icon_button(Icon::Deselect, "Deselect (" VOXELER_COMMAND "+D)##selection", quarter)) editor_.clear_selection();
     ImGui::EndDisabled();
 
     ImGui::SeparatorText("Mirror");
@@ -205,7 +216,7 @@ void App::timeline() {
     ImGui::SameLine();
     int frame = editor_.frame();
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderInt("##frame", &frame, 0, std::max(last_frame(editor_.document()) + 8, frame), "Frame %d", ImGuiSliderFlags_AlwaysClamp)) editor_.set_frame(frame);
+    if (ImGui::SliderInt("##frame", &frame, 0, std::max(last_frame(editor_.document()), frame) + 8, "Frame %d", ImGuiSliderFlags_AlwaysClamp)) editor_.set_frame(frame);
 }
 
 void App::dialogs() {
@@ -244,7 +255,7 @@ void App::dialogs() {
 }
 
 void App::import_dialog() {
-    if (importing_ && error_.empty()) ImGui::OpenPopup("Add file");
+    if (importing_ && !pending_ && error_.empty()) ImGui::OpenPopup("Add file");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
     if (!ImGui::BeginPopupModal("Add file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const auto finish = [&](const std::function<void(const std::filesystem::path&)>& action) {
@@ -257,7 +268,7 @@ void App::import_dialog() {
     ImGui::PushItemWidth(wide.x);
     if (extension_of(*importing_) == ".png") {
         ImGui::SliderInt("##relief", &relief_height_, 1, 256, "Up to %d high", ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::Button("Height map", wide)) finish([&](const auto& path) { import_voxels(voxels_from_heights(read_png(path), {}, relief_height_), path); });
+        if (ImGui::Button("Height map", wide)) finish([&](const auto& path) { import_voxels(voxels_from_heights(read_png(path), relief_height_), path); });
         else if (ImGui::Button("Upright picture", wide)) finish([&](const auto& path) { import_voxels(voxels_from_picture(read_png(path)), path); });
         else if (ImGui::Button("Palette", wide)) finish([&](const auto& path) { use_picture_palette(read_png(path)); });
         else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});

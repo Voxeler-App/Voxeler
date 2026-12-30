@@ -1,7 +1,10 @@
 #include "ui_backend.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
+
+#include <imgui_internal.h>
 
 #include "generated/shaders.hpp"
 
@@ -94,6 +97,7 @@ void UiBackend::begin_frame(const platform::FrameInfo& info) {
     io.DisplayFramebufferScale = {info.scale, info.scale};
     io.DeltaTime = std::max(static_cast<float>(info.seconds), 1e-4f);
     scale_ = info.scale;
+    ImGui::GetCurrentContext()->ConfigNavEnableTabbing = io.WantTextInput;
     ImGui::NewFrame();
 }
 
@@ -106,7 +110,7 @@ void UiBackend::update_texture(ImTextureData& t) {
     if (t.Status == ImTextureStatus_WantCreate) {
         const gpu::TexturePtr texture = device_.create_texture({{t.Width, t.Height, 1}, gpu::Format::RGBA8});
         const size_t size = static_cast<size_t>(t.Width) * static_cast<size_t>(t.Height) * 4;
-        device_.upload(texture, std::as_bytes(std::span(static_cast<const unsigned char*>(t.GetPixels()), size)));
+        device_.upload_all(texture, std::as_bytes(std::span(static_cast<const unsigned char*>(t.GetPixels()), size)));
         atlases_[id_of(texture)] = texture;
         t.SetTexID(id_of(texture));
         t.SetStatus(ImTextureStatus_OK);
@@ -115,7 +119,7 @@ void UiBackend::update_texture(ImTextureData& t) {
             const size_t row = static_cast<size_t>(r.w) * 4;
             std::vector<std::byte> block(row * r.h);
             for (int y = 0; y < r.h; ++y) std::memcpy(block.data() + row * static_cast<size_t>(y), t.GetPixelsAt(r.x, r.y + y), row);
-            device_.upload_region(atlases_.at(t.TexID), {r.x, r.y, 0}, {r.w, r.h, 1}, block);
+            device_.upload(atlases_.at(t.TexID), std::array{gpu::TexelBlock{{r.x, r.y, 0}, {r.w, r.h, 1}, block}});
         }
         t.SetStatus(ImTextureStatus_OK);
     } else if (t.Status == ImTextureStatus_WantDestroy && t.UnusedFrames > 0) {
@@ -132,9 +136,12 @@ void UiBackend::end_frame(const gpu::TexturePtr& target) {
         for (ImTextureData* t : *data.Textures)
             if (t->Status != ImTextureStatus_OK) update_texture(*t);
 
-    gpu::UiDraw draw;
+    gpu::UiDraw& draw = draw_;
+    draw.indices.clear();
+    draw.commands.clear();
     draw.width = data.DisplaySize.x;
     draw.height = data.DisplaySize.y;
+    draw.background = {0.11f, 0.118f, 0.137f, 1.0f};
     draw.vertices.resize(static_cast<size_t>(data.TotalVtxCount));
     draw.indices.reserve(static_cast<size_t>(data.TotalIdxCount));
     size_t vertex_base = 0;

@@ -1,7 +1,6 @@
 #include "script.hpp"
 
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <map>
 #include <numbers>
@@ -355,10 +354,11 @@ float cell_distance(float x, float y, float z) {
 }
 
 // Works on a whole row of voxels per step, which keeps interpretation overhead small.
+// Runs a script on the rows of one y.
 class RowMachine {
 public:
-    RowMachine(const Script& script, const VoxelModel& model, const ScriptInputs& inputs)
-        : script_(script), model_(model), inputs_(inputs), width_(static_cast<size_t>(model.size().x)), rows_(script.steps.size() * width_), varies_with_z_(script.steps.size()) {
+    RowMachine(const Script& script, const VoxelModel& model, const ScriptInputs& inputs, int y)
+        : script_(script), model_(model), inputs_(inputs), y_(y), width_(static_cast<size_t>(model.size().x)), rows_(script.steps.size() * width_), varies_with_z_(script.steps.size()) {
         for (size_t i = 0; i < script.steps.size(); ++i) {
             const ScriptStep& s = script.steps[i];
             varies_with_z_[i] = s.op == kZ || s.op == kOld;
@@ -368,11 +368,11 @@ public:
         }
     }
 
-    // Call with rising z for one y. Steps that ignore z, often costly 2D noise, run once per y.
-    std::span<const float> run(int y, int z) {
+    // Steps that ignore z, often costly 2D noise, run only once.
+    std::span<const float> run(int z) {
         for (size_t i = 0; i < script_.steps.size(); ++i)
-            if (varies_with_z_[i] || y != last_y_) step(script_.steps[i], row(static_cast<int>(i)), y, z);
-        last_y_ = y;
+            if (varies_with_z_[i] || !started_) step(script_.steps[i], row(static_cast<int>(i)), z);
+        started_ = true;
         return {row(static_cast<int>(script_.steps.size()) - 1), width_};
     }
 
@@ -384,7 +384,7 @@ private:
         for (size_t i = 0; i < width_; ++i) out[i] = f(i);
     }
 
-    void step(const ScriptStep& s, float* out, int y, int z) {
+    void step(const ScriptStep& s, float* out, int z) {
         const float* a = s.op == kArgument || s.a < 0 ? nullptr : row(s.a);
         const float* b = s.b < 0 ? nullptr : row(s.b);
         const float* c = s.c < 0 ? nullptr : row(s.c);
@@ -394,14 +394,14 @@ private:
             case kNumber: return fill(s.number);
             case kArgument: return fill(inputs_.arguments[static_cast<size_t>(s.a)]);
             case kX: return each(out, [](size_t i) { return static_cast<float>(i); });
-            case kY: return fill(static_cast<float>(y));
+            case kY: return fill(static_cast<float>(y_));
             case kZ: return fill(static_cast<float>(z));
             case kSizeX: return fill(static_cast<float>(model_.size().x));
             case kSizeY: return fill(static_cast<float>(model_.size().y));
             case kSizeZ: return fill(static_cast<float>(model_.size().z));
             case kColor: return fill(static_cast<float>(inputs_.color));
             case kFrame: return fill(static_cast<float>(inputs_.frame));
-            case kOld: return each(out, [&](size_t i) { return static_cast<float>(model_.at({static_cast<int>(i), y, z})); });
+            case kOld: return each(out, [&](size_t i) { return static_cast<float>(model_.at({static_cast<int>(i), y_, z})); });
             case kNegate: return each(out, [&](size_t i) { return -a[i]; });
             case kNot: return each(out, [&](size_t i) { return truth(a[i] == 0.0f); });
             case kAdd: return each(out, [&](size_t i) { return a[i] + b[i]; });
@@ -452,10 +452,11 @@ private:
     const Script& script_;
     const VoxelModel& model_;
     const ScriptInputs& inputs_;
+    int y_;
     size_t width_;
     std::vector<float> rows_;
     std::vector<bool> varies_with_z_;
-    int last_y_ = -1;
+    bool started_ = false;
 };
 
 uint8_t palette_index(float v) { return std::isfinite(v) ? static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 255.0f))) : uint8_t{0}; }
@@ -470,14 +471,14 @@ VoxelModel run_script(const Script& script, const VoxelModel& model, std::span<c
     VoxelModel out = model;
     const Vec3i size = model.size();
     parallel_for(size.y, [&](int y) {
-        RowMachine machine(script, model, inputs);
+        RowMachine machine(script, model, inputs, y);
         for (int z = 0; z < size.z; ++z) {
             const size_t first = model.offset({0, y, z});
             const auto selected = [&](size_t x) { return mask.empty() || mask[first + x] != 0; };
             bool any = mask.empty();
             for (size_t x = 0; x < static_cast<size_t>(size.x) && !any; ++x) any = selected(x);
             if (!any) continue;
-            const std::span<const float> row = machine.run(y, z);
+            const std::span<const float> row = machine.run(z);
             for (size_t x = 0; x < row.size(); ++x)
                 if (selected(x)) out.cells()[first + x] = palette_index(row[x]);
         }

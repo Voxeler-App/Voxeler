@@ -38,6 +38,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
 | Palette: right-click a color | Blend, swap, replace, select |
 | Escape | Cancel the current drag |
+| Cmd/Ctrl + N, O, S, Shift + S | New, open, save, save as |
 
 Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette),
 `.gpl`, `.pal` or `.hex` palette, `.hdr` sky, `.vxscript` brush script.

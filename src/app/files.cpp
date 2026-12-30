@@ -35,7 +35,7 @@ Document read_scene(const std::filesystem::path& path) {
     Document doc = read_vox(read_file(path));
     // Unreadable values fail here, not on every frame later.
     render_settings_from(doc.render_objects);
-    for (const Dict& d : doc.materials) material_from(d);
+    for (const Dict& d : *doc.materials) material_from(d);
     for (const CameraSlot& c : doc.cameras) camera_from(c.attributes);
     return doc;
 }
@@ -46,16 +46,17 @@ std::filesystem::path numbered(size_t i) {
     return name.data();
 }
 
+std::vector<Quad> visible_faces(const Editor& editor) { return scene_mesh(editor.document(), editor.frame()); }
+
 // Fits the voxels of every frame, so nothing jumps or gets cut off.
 Camera framed_animation(const Camera& camera, const Document& doc) {
-    std::optional<WorldBounds> all;
+    std::optional<Box> all;
     for (int f = 0; f <= last_frame(doc); ++f)
         for (const Instance& i : flatten(doc, f)) {
             const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
             const auto content = content_bounds(model);
             if (!i.visible || !content) continue;
-            const Vec3i a = world_cell(i, model.size(), content->lo), b = world_cell(i, model.size(), content->hi), one{1, 1, 1};
-            all = all ? WorldBounds{min(all->lo, min(a, b)), max(all->hi, max(a, b) + one)} : WorldBounds{min(a, b), max(a, b) + one};
+            all = joined(all, world_box(i, model.size(), *content));
         }
     if (!all) throw InvalidArgument("there is nothing visible to export");
     return framed(camera, to_float(all->lo), to_float(all->hi));
@@ -122,8 +123,8 @@ bool App::save_as() {
     return !editor_.modified();
 }
 
-std::optional<std::filesystem::path> App::choose_target(const platform::FileType& type, const std::string& fallback_stem) {
-    return host_.choose_save(type, (path_.empty() ? fallback_stem : to_utf8(path_.stem())) + "." + type.extension);
+std::optional<std::filesystem::path> App::choose_target(const platform::FileType& type, const std::string& fallback_stem, const std::string& suffix) {
+    return host_.choose_save(type, (path_.empty() ? fallback_stem : to_utf8(path_.stem())) + suffix + "." + type.extension);
 }
 
 void App::load_dialog(const platform::FileType& type) {
@@ -139,18 +140,20 @@ void App::load_file(const std::filesystem::path& path) {
     else if (e == ".gpl" || e == ".pal" || e == ".hex") apply_palette(palette_from_text(editor_.document().palette, read_small_text(path)));
     else if (e == ".vxscript") {
         use_script(to_utf8(path.stem()), read_small_text(path));
-        editor_.mode = Mode::Sculpt;
+        set_mode(Mode::Sculpt);
         choose_action(Action::Script);
     }
     else throw ImportError("Voxeler cannot open " + (e.empty() ? "files without an extension" : e + " files"));
 }
 
-void App::import_voxels(std::span<const ColoredVoxel> voxels, const std::filesystem::path& path) {
-    editor_.add_scene(document_from_voxels(voxels), to_utf8(path.stem()));
-    editor_.mode = Mode::Sculpt;
+void App::add_document(const Document& doc, const std::filesystem::path& path) {
+    editor_.add_scene(doc, to_utf8(path.stem()));
+    set_mode(Mode::Sculpt);
     choose_tool(Tool::Object);
     frame_view();
 }
+
+void App::import_voxels(std::span<const ColoredVoxel> voxels, const std::filesystem::path& path) { add_document(document_from_voxels(voxels), path); }
 
 void App::import_points(const std::filesystem::path& path) {
     if (extension_of(path) == ".ply") import_voxels(read_ply(read_file(path), cloud_size_), path);
@@ -158,12 +161,7 @@ void App::import_points(const std::filesystem::path& path) {
 }
 
 void App::add_vox_dialog() {
-    const auto path = host_.choose_open({"Voxel model", "vox"});
-    if (!path) return;
-    editor_.add_scene(read_scene(*path), to_utf8(path->stem()));
-    editor_.mode = Mode::Sculpt;
-    choose_tool(Tool::Object);
-    frame_view();
+    if (const auto path = host_.choose_open({"Voxel model", "vox"})) add_document(read_scene(*path), *path);
 }
 
 // The first model of a file, in the closest colors of the current palette.
@@ -194,35 +192,36 @@ void App::apply_palette(const Palette& palette) {
 
 // Small pictures list their colors one by one. Larger ones are summed up.
 void App::use_picture_palette(const Image& picture) {
-    if (picture.pixels.size() > 256) apply_palette(quantize(picture.pixels).palette);
+    if (picture.pixels.size() > 256) apply_palette(quantize(picture.pixels, editor_.document().palette).palette);
     else apply_palette(palette_from_pixels(editor_.document().palette, picture.pixels));
 }
 
-void App::save_palette(const std::string& extension) {
-    const auto path = choose_target({extension == "png" ? "Palette image" : "GIMP palette", extension}, "palette");
-    if (!path) return;
-    if (extension == "png") write_image(*path, palette_image(editor_.document().palette));
-    else write_text(*path, gpl_text(editor_.document().palette));
+void App::save_palette_image() {
+    if (const auto path = choose_target({"Palette image", "png"}, "palette")) write_image(*path, palette_image(editor_.document().palette));
 }
 
-void App::export_mesh(const std::string& extension) {
-    const auto path = choose_target({extension == "obj" ? "Wavefront model" : (extension == "ply" ? "PLY model" : "glTF model"), extension}, "untitled");
+void App::save_palette_text() {
+    if (const auto path = choose_target({"GIMP palette", "gpl"}, "palette")) write_text(*path, gpl_text(editor_.document().palette));
+}
+
+void App::export_obj() {
+    const auto path = choose_target({"Wavefront model", "obj"}, "untitled");
     if (!path) return;
-    const Document& doc = editor_.document();
-    const std::vector<Quad> mesh = scene_mesh(doc, editor_.frame());
-    if (extension == "ply") {
-        write_text(*path, ply_text(mesh, doc.palette));
-    } else if (extension == "glb") {
-        write_file(*path, glb_bytes(mesh, doc.palette, doc.materials));
-    } else {
-        std::filesystem::path material = *path, image = *path;
-        material.replace_extension(".mtl");
-        // Not "<name>.png", which could be a render the user saved next to it.
-        image.replace_filename(from_utf8(to_utf8(path->stem()) + "_palette.png"));
-        write_text(*path, obj_text(mesh, to_utf8(material.filename())));
-        write_text(material, mtl_text(to_utf8(image.filename())));
-        write_image(image, palette_image(doc.palette));
-    }
+    std::filesystem::path material = *path, image = *path;
+    material.replace_extension(".mtl");
+    // Not "<name>.png", which could be a render the user saved next to it.
+    image.replace_filename(from_utf8(to_utf8(path->stem()) + "_palette.png"));
+    write_text(*path, obj_text(visible_faces(editor_), to_utf8(material.filename())));
+    write_text(material, mtl_text(to_utf8(image.filename())));
+    write_image(image, palette_image(editor_.document().palette));
+}
+
+void App::export_ply() {
+    if (const auto path = choose_target({"PLY model", "ply"}, "untitled")) write_text(*path, ply_text(visible_faces(editor_), editor_.document().palette));
+}
+
+void App::export_gltf() {
+    if (const auto path = choose_target({"glTF model", "glb"}, "untitled")) write_file(*path, glb_bytes(visible_faces(editor_), editor_.document().palette, *editor_.document().materials));
 }
 
 void App::export_layers() {
@@ -282,21 +281,19 @@ void App::start_export(ImageExport job) {
     job.frame_before = editor_.frame();
     editor_.set_frame(job.shots.front().frame);
     exporting_ = std::move(job);
-    renderer_.restart_render();
 }
 
 void App::stop_export() {
     if (!exporting_) return;
     editor_.set_frame(exporting_->frame_before);
     exporting_.reset();
-    renderer_.restart_render();
 }
 
-void App::finish_shot() {
+void App::finish_shot(const RenderSettings& settings) {
     ImageExport& job = *exporting_;
     try {
         const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
-        renderer_.draw_render(target, rendered_settings_, denoise_, Transparency::Keep);
+        renderer_.draw_picture(target, job.picture, settings, denoise_, Transparency::Keep);
         const std::vector<std::byte> pixels = device_.read_back(target);
         if (job.columns > 0) {
             const size_t row_bytes = static_cast<size_t>(job.width) * sizeof(Rgba), place = job.done;
@@ -309,7 +306,6 @@ void App::finish_shot() {
         }
         if (++job.done < job.shots.size()) {
             editor_.set_frame(job.shots[job.done].frame);
-            renderer_.restart_render();
             return;
         }
         if (job.columns > 0) write_image(job.path, job.sheet);
@@ -326,7 +322,7 @@ void App::export_image() {
 }
 
 void App::export_turntable() {
-    const auto path = host_.choose_save({"Image folder", "png"}, (path_.empty() ? "scene" : to_utf8(path_.stem())) + "_turntable.png");
+    const auto path = choose_target({"Image folder", "png"}, "scene", "_turntable");
     if (!path) return;
     std::vector<Shot> shots(static_cast<size_t>(turntable_frames_), {rendered_camera_, editor_.frame()});
     for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
@@ -334,7 +330,7 @@ void App::export_turntable() {
 }
 
 void App::export_animation() {
-    const auto path = host_.choose_save({"Image folder", "png"}, (path_.empty() ? "scene" : to_utf8(path_.stem())) + "_frames.png");
+    const auto path = choose_target({"Image folder", "png"}, "scene", "_frames");
     if (!path) return;
     std::vector<Shot> shots;
     for (int f = 0; f <= last_frame(editor_.document()); ++f) shots.push_back({rendered_camera_, f});
@@ -343,7 +339,7 @@ void App::export_animation() {
 
 // One row per direction, one column per animation frame.
 void App::export_sprites() {
-    const auto path = host_.choose_save({"Sprite sheet", "png"}, (path_.empty() ? "scene" : to_utf8(path_.stem())) + "_sprites.png");
+    const auto path = choose_target({"Sprite sheet", "png"}, "scene", "_sprites");
     if (!path) return;
     Camera view = framed_animation(rendered_camera_, editor_.document());
     if (view.projection == Projection::Isometric) {

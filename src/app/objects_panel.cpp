@@ -7,17 +7,10 @@
 namespace vxl {
 namespace {
 
-bool hidden(const Dict& attributes) {
-    const auto it = attributes.find("_hidden");
-    return it != attributes.end() && it->second == "1";
-}
-
 std::string layer_label(const Layer& l) {
     const auto it = l.attributes.find("_name");
     return it == l.attributes.end() || it->second.empty() ? "Layer " + std::to_string(l.id) : it->second;
 }
-
-const GroupNode& root_group(const Document& doc) { return std::get<GroupNode>(doc.nodes.at(transform_node(doc, kRootNode).child)); }
 
 struct Counters {
     int objects = 0, groups = 0;
@@ -110,21 +103,23 @@ void App::object_actions() {
 // As large as the current one, and in the middle of the view.
 void App::new_object() {
     editor_.add_model(editor_.active_node() >= 0 ? editor_.size() : Vec3i{32, 32, 32});
-    if (!is_brush(editor_.brush.tool)) editor_.brush.tool = last_brush_;
+    take_brush();
     if (const auto b = editor_.selected_bounds()) camera_.target = to_float(b->lo + b->hi) * 0.5f;
 }
 
 void App::object_row(int node) {
-    const Document doc = editor_.document();
+    const Document& doc = editor_.document();
     const TransformNode& t = transform_node(doc, node);
     const auto* group = std::get_if<GroupNode>(&doc.nodes.at(t.child));
+    const std::vector<int> children = group ? group->children : std::vector<int>{};
+    const bool leaf = !group;
     const auto& selected = editor_.selected_nodes();
     ImGui::PushID(node);
-    const bool shown = !hidden(t.attributes);
+    const bool shown = !is_hidden(t.attributes);
     if (icon_button(shown ? Icon::Eye : Icon::EyeOff, shown ? "Hide" : "Show", 26.0f)) editor_.apply(with_visibility(doc, node, !shown));
     ImGui::SameLine();
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
-    if (!group) flags |= ImGuiTreeNodeFlags_Leaf;
+    if (leaf) flags |= ImGuiTreeNodeFlags_Leaf;
     if (std::find(selected.begin(), selected.end(), node) != selected.end()) flags |= ImGuiTreeNodeFlags_Selected;
     const bool open = ImGui::TreeNodeEx("node", flags, "%s", label_of(node).c_str());
     if (ImGui::IsItemClicked()) {
@@ -133,8 +128,7 @@ void App::object_row(int node) {
     }
     ImGui::SetItemTooltip("Shift+click selects several, double-click moves the view there");
     if (open) {
-        if (group)
-            for (const int c : group->children)
+        for (const int c : children)
                 if (editor_.document().nodes.contains(c)) object_row(c);
         ImGui::TreePop();
     }
@@ -150,13 +144,14 @@ void App::object_controls() {
         std::array<char, 128> name{};
         std::snprintf(name.data(), name.size(), "%s", node_name(editor_.document(), node).c_str());
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::InputTextWithHint("##name", label_of(node).c_str(), name.data(), name.size(), ImGuiInputTextFlags_EnterReturnsTrue)) editor_.apply(with_name(editor_.document(), node, name.data()));
+        ImGui::InputTextWithHint("##name", label_of(node).c_str(), name.data(), name.size());
+        if (ImGui::IsItemDeactivatedAfterEdit()) editor_.apply(with_name(editor_.document(), node, name.data()));
     }
 
     const Vec3i at = key_at(transform_node(editor_.document(), node), editor_.frame()).transform.translation;
     std::array<int, 3> position{at.x, at.y, at.z};
     ImGui::SetNextItemWidth(-62.0f);
-    if (ImGui::DragInt3("Position", position.data(), 0.2f)) editor_.draft_move_nodes(parent_transform(editor_.document(), node, editor_.frame()).rotation * (Vec3i{position[0], position[1], position[2]} - at));
+    if (ImGui::DragInt3("Position", position.data(), 0.2f)) editor_.draft_move_nodes(parent_transform(editor_.document(), node, editor_.frame()).rotation * (Vec3i{position[0], position[1], position[2]} - key_at(transform_node(editor_.committed(), node), editor_.frame()).transform.translation));
     if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
 
     const Vec3i now = editor_.size();
@@ -184,7 +179,7 @@ void App::voxel_controls() {
     if (ImGui::Button("Fit", {third, 0.0f})) editor_.fit();
     ImGui::SetItemTooltip("Shrink the space to the voxels in it");
     ImGui::SameLine();
-    if (ImGui::Button("Double", {third, 0.0f})) editor_.upscale(2);
+    if (ImGui::Button("Double", {third, 0.0f})) editor_.stretch(editor_.size() * 2);
     ImGui::SetItemTooltip("Twice the resolution");
     ImGui::SameLine();
     if (ImGui::Button("Hollow", {third, 0.0f})) editor_.edit_model(hollowed(editor_.model()));
@@ -208,7 +203,7 @@ void App::arrange_controls() {
 }
 
 void App::layer_controls() {
-    const Document doc = editor_.document();
+    const Document& doc = editor_.document();
     const int current = transform_node(doc, editor_.selected_nodes().front()).layer;
     std::string label = "None";
     for (const Layer& l : doc.layers)
@@ -228,7 +223,7 @@ void App::layer_controls() {
         const Layer& l = doc.layers[i];
         if (i % 2) ImGui::SameLine(half + ImGui::GetStyle().ItemSpacing.x);
         ImGui::PushID(l.id);
-        const bool shown = !hidden(l.attributes);
+        const bool shown = !is_hidden(l.attributes);
         if (icon_button(shown ? Icon::Eye : Icon::EyeOff, shown ? "Hide layer" : "Show layer", 26.0f)) editor_.apply(with_layer_visibility(doc, l.id, !shown));
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
@@ -243,7 +238,11 @@ void App::key_controls() {
     ImGui::TextDisabled("Keys at frame %d", editor_.frame());
     if (ImGui::Button("Key position", {half, 0.0f})) editor_.apply(with_transform_key(editor_.document(), node, editor_.frame()));
     ImGui::SameLine();
+    const auto& keys = transform_node(editor_.document(), node).keys;
+    const bool keyed = keys.size() > 1 && std::any_of(keys.begin(), keys.end(), [&](const TransformKey& k) { return k.frame == editor_.frame(); });
+    ImGui::BeginDisabled(!keyed);
     if (ImGui::Button("Remove", {half, 0.0f})) editor_.apply(without_transform_key(editor_.document(), node, editor_.frame()));
+    ImGui::EndDisabled();
     if (ImGui::Button("Key voxels", {-1.0f, 0.0f})) editor_.apply(with_model_key(editor_.document(), editor_.active_node(), editor_.frame()));
     ImGui::SetItemTooltip("Gives this frame its own copy of the voxels");
 }

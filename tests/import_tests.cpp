@@ -145,13 +145,13 @@ TEST_CASE("a script over a full-size model stays interactive") {
 TEST_CASE("quantizing keeps few colors exactly and approximates many") {
     std::vector<Rgba> few;
     for (int i = 0; i < 255; ++i) few.push_back({static_cast<uint8_t>(i), static_cast<uint8_t>(255 - i), 7, 255});
-    const Quantized exact = quantize(few);
+    const Quantized exact = quantize(few, vox_fallback_palette());
     for (size_t i = 0; i < few.size(); ++i) CHECK(exact.palette[exact.indices[i]] == few[i]);
 
     std::vector<Rgba> many;
     std::mt19937 rng(3);
     for (int i = 0; i < 20000; ++i) many.push_back({static_cast<uint8_t>(rng()), static_cast<uint8_t>(rng()), static_cast<uint8_t>(rng()), 255});
-    const Quantized q = quantize(many);
+    const Quantized q = quantize(many, vox_fallback_palette());
     double error = 0.0;
     for (size_t i = 0; i < many.size(); ++i) {
         REQUIRE(q.indices[i] > 0);
@@ -240,7 +240,7 @@ TEST_CASE("our own PLY export can be imported") {
 
 TEST_CASE("height map columns leave no visible gaps") {
     Image heights{3, 1, {{0, 0, 0, 255}, {255, 255, 255, 255}, {128, 128, 128, 255}}};
-    const auto v = voxels_from_heights(heights, {}, 11);
+    const auto v = voxels_from_heights(heights, 11);
     std::map<int, int> top, bottom;
     for (const ColoredVoxel& c : v) {
         top[c.cell.x] = std::max(top.contains(c.cell.x) ? top[c.cell.x] : -1, c.cell.z);
@@ -291,16 +291,37 @@ TEST_CASE("adding a scene keeps both looks") {
     m.set({1, 0, 0}, 6);
     Document a = with_model(new_document({2, 1, 1}), 0, m), b = a;
     b.palette[5] = {1, 2, 3, 255};
-    b.materials[6] = {{"_type", "_metal"}};
+    Materials materials{};
+    materials[6] = {{"_type", "_metal"}};
+    b.materials = std::make_shared<Materials>(materials);
     const Document both = with_scene(a, b, "other");
     REQUIRE(both.models.size() == 2);
     CHECK(both.models[0]->at({0, 0, 0}) == 5);
     CHECK(both.palette[both.models[1]->at({0, 0, 0})] == Rgba{1, 2, 3, 255});
     CHECK(both.models[1]->at({1, 0, 0}) != 6);
-    CHECK(both.materials[both.models[1]->at({1, 0, 0})].at("_type") == "_metal");
+    CHECK((*both.materials)[both.models[1]->at({1, 0, 0})].at("_type") == "_metal");
     CHECK(both.palette[5] == a.palette[5]);
     CHECK(flatten(both, 0).size() == 2);
     CHECK(same_content(both, read_vox(write_vox(both))));
+}
+
+TEST_CASE("an added scene shows what it showed on its own") {
+    VoxelModel m({2, 2, 2});
+    m.set({1, 1, 1}, 5);
+    const Document base = with_model(new_document({2, 2, 2}), 0, m);
+    Document other = add_instance(base, m, {9, 0, 0}).doc;
+    other.layers.push_back({77, {}});
+    other = with_layer_visibility(with_layer(other, 2, 77), 77, false);
+    const std::vector<Instance> added = flatten(with_scene(base, other, "other"), 0);
+    REQUIRE(added.size() == 3);
+    CHECK(added[0].visible);
+    CHECK_FALSE(added[1].visible);
+    CHECK(added[2].visible);
+    // The layer that hides things here must not swallow what comes in.
+    const Document half = with_layer_visibility(base, 0, false);
+    const auto shown = flatten(with_scene(half, base, "other"), 0);
+    CHECK_FALSE(shown[0].visible);
+    CHECK(shown[1].visible);
 }
 
 TEST_CASE("scale and repeat") {

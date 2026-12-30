@@ -19,8 +19,8 @@ std::vector<ColoredVoxel> read_qubicle(std::span<const std::byte> bytes);
 // `longest_side` scales the cloud to that many voxels. 0 keeps its coordinates.
 std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side);
 std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest_side);
-// Bright pixels become high columns. Colors come from `colors` when it has the same size, else from the heights.
-std::vector<ColoredVoxel> voxels_from_heights(const Image& heights, const Image& colors, int max_height);
+// Bright pixels become high columns.
+std::vector<ColoredVoxel> voxels_from_heights(const Image& heights, int max_height);
 // One voxel per opaque pixel, standing upright.
 std::vector<ColoredVoxel> voxels_from_picture(const Image& picture);
 

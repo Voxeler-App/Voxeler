@@ -8,31 +8,36 @@
 
 namespace vxl {
 
-using Cells = std::vector<Vec3i>;
+using Boxes = std::vector<Box>;
 
-Cells box_cells(Vec3i a, Vec3i b);
-Cells line_cells(Vec3i a, Vec3i b);
-Cells cube_cells(Vec3i center, int diameter);
-Cells ball_cells(Vec3i center, int diameter);
+// Around the origin. Even diameters reach one cell further down than up.
+Boxes cube_boxes(int diameter);
+Boxes ball_boxes(int diameter);
+// The cells of a straight line, ends included.
+std::vector<Vec3i> line_cells(Vec3i a, Vec3i b);
+
+// Marks are a model of the same size, with 1 where a cell is meant.
 // Voxels sharing the clicked face's plane, 4-connected, exposed along `normal`.
-Cells face_cells(const VoxelModel& model, Vec3i cell, Vec3i normal);
+VoxelModel face_marks(const VoxelModel& model, Vec3i cell, Vec3i normal);
 // 6-connected voxels of the clicked color.
-Cells region_cells(const VoxelModel& model, Vec3i cell);
-Cells color_cells(const VoxelModel& model, uint8_t color);
+VoxelModel region_marks(const VoxelModel& model, Vec3i cell);
+VoxelModel color_marks(const VoxelModel& model, uint8_t color);
+// Everything that is not empty, as runs along x.
+Boxes runs_of(const VoxelModel& model);
 
-Cells offset_cells(std::span<const Vec3i> cells, Vec3i delta);
-Cells stamp_along(std::span<const Vec3i> centers, std::span<const Vec3i> stamp);
-// Adds the reflection of every cell across each enabled axis' mid-plane.
-Cells mirror_cells(std::span<const Vec3i> cells, Vec3i size, std::array<bool, 3> axes);
+// What a brush leaves behind: boxes filled with copies of a tile. A single color is a tile of one cell.
+struct Print {
+    Boxes boxes;
+    VoxelModel tile;  // color 0 leaves a cell alone
+    Vec3i origin{};   // of one copy
+};
+Print colored(Boxes boxes, uint8_t color);
+// Adds the reflection across each enabled axis' mid-plane.
+std::vector<Print> with_mirrors(Print print, Vec3i model_size, std::array<bool, 3> axes);
 
-VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color);
-// Colors repeat when there are fewer than cells. Color 0 leaves a cell alone.
-VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, std::span<const uint8_t> colors);
-VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, std::span<const uint8_t> colors);
-VoxelModel erase(const VoxelModel& model, std::span<const Vec3i> cells);
-VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color);
-
-// Color of a pattern that repeats in every direction.
-uint8_t tiled_color(const VoxelModel& pattern, Vec3i cell);
+VoxelModel attach(const VoxelModel& model, std::span<const Print> prints);
+VoxelModel paint(const VoxelModel& model, std::span<const Print> prints);
+VoxelModel erase(const VoxelModel& model, std::span<const Print> prints);
+VoxelModel marked(const VoxelModel& marks, std::span<const Print> prints);
 
 }  // namespace vxl

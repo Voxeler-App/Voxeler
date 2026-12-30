@@ -165,19 +165,15 @@ struct Surface {
 };
 
 bool march_inside(vec3 origin, vec3 direction, ivec3 cell, uint medium, out Surface s) {
-    vec3 inverse = 1.0 / direction;
-    bvec3 forward_axis = greaterThan(direction, vec3(0.0));
+    vec3 inverse = 1.0 / direction, ahead = step(0.0, direction);
+    ivec3 onward = ivec3(ahead) * 2 - 1;
     for (int i = 0; i < MAX_STEPS; ++i) {
-        vec3 exits = (vec3(mix(cell, cell + 1, forward_axis)) - origin) * inverse;
-        int axis = smallest_axis(exits);
-        ivec3 next = cell;
-        next[axis] += forward_axis[axis] ? 1 : -1;
+        vec3 exits = (vec3(cell) + ahead - origin) * inverse;
+        ivec3 crossed = nearest_axis(exits) * onward, next = cell + crossed;
         uint color = voxel_at(brick_index, brick_atlas, next, bricks.xyz).x;
         if (color != medium) {
-            float t = max(exits[axis], 0.0);
-            vec3 normal = vec3(0.0);
-            normal[axis] = forward_axis[axis] ? -1.0 : 1.0;
-            s = Surface(origin + direction * t, normal, cell, next, color, t, true);
+            float t = max(min(exits.x, min(exits.y, exits.z)), 0.0);
+            s = Surface(origin + direction * t, -vec3(crossed), cell, next, color, t, true);
             return true;
         }
         cell = next;

@@ -3,8 +3,8 @@
 #include <filesystem>
 #include <span>
 
+#include "atmosphere.hpp"
 #include "core/colors.hpp"
-#include "renderer.hpp"
 
 namespace vxl {
 

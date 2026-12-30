@@ -1,6 +1,7 @@
 #include "atmosphere.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -94,31 +95,35 @@ SkyImage sky_of(const Atmosphere& a) {
         const double theta = std::numbers::pi * (y + 0.5) / kHeight, up = std::cos(theta), across = std::sin(theta);
         const double ground = up < 0.0 ? sphere_distance(r, up, kGround, false) : -1.0;
         const double reach = ground > 0.0 ? ground : sphere_distance(r, up, kTop, true);
+        // Air along the ray depends on the row only.
+        struct Step {
+            double t, height, radius;
+            Densities air;
+            Vec3f light;  // reaching the eye, times the length of the step
+        };
+        std::array<Step, kSteps> steps;
+        Vec3f depth;
+        double from = 0.0;
+        for (int i = 0; i < kSteps; ++i) {
+            // Short steps nearby, where haze is dense.
+            const double to = reach * std::pow((i + 1.0) / kSteps, 2.0), step = to - from, t = from + step * 0.5;
+            const double radius = std::sqrt(r * r + t * t + 2.0 * r * t * up), height = std::max(radius - kGround, 0.0);
+            const Densities d = densities_at(height);
+            const Vec3f half = extinction(a, d) * static_cast<float>(step * 0.5);
+            steps[static_cast<size_t>(i)] = {t, height, radius, d, transmitted(depth + half) * static_cast<float>(step)};
+            depth = depth + half * 2.0f;
+            from = to;
+        }
+        const Vec3f floor = ground > 0.0 ? transmitted(depth) * table.at(0.0, static_cast<double>(sun.z)) * (kGroundAlbedo / kPi * std::max(sun.z, 0.0f)) : Vec3f{};
         // Both halves mirror each other around the sun.
         for (int x = 0; x < kWidth / 2; ++x) {
             const double phi = 2.0 * std::numbers::pi * (x + 0.5) / kWidth;
-            const auto along = static_cast<double>(sun.x) * across * std::cos(phi), cosine = along + static_cast<double>(sun.z) * up;
+            const double cosine = static_cast<double>(sun.x) * across * std::cos(phi) + static_cast<double>(sun.z) * up;
             const float c = static_cast<float>(cosine), g = a.forward;
-            const float air_phase = 3.0f / (16.0f * kPi) * (1.0f + c * c);
-            const float haze_phase = (1.0f - g * g) / (4.0f * kPi * std::pow(1.0f + g * g - 2.0f * g * c, 1.5f));
-            Vec3f light, depth;
-            const auto sun_at = [&](double t) {
-                const double radius = std::sqrt(r * r + t * t + 2.0 * r * t * up);
-                return std::pair{radius - kGround, (r * static_cast<double>(sun.z) + t * cosine) / radius};
-            };
-            double from = 0.0;
-            for (int i = 0; i < kSteps; ++i) {
-                // Short steps nearby, where haze is dense.
-                const double to = reach * std::pow((i + 1.0) / kSteps, 2.0), step = to - from;
-                const auto [height, sun_cosine] = sun_at(from + step * 0.5);
-                const Densities d = densities_at(std::max(height, 0.0));
-                const Vec3f half = extinction(a, d) * static_cast<float>(step * 0.5);
-                const Vec3f scattered = a.rayleigh * (d.air * air_phase) + a.mie * (d.haze * haze_phase);
-                light = light + transmitted(depth + half) * table.at(std::max(height, 0.0), sun_cosine) * scattered * static_cast<float>(step);
-                depth = depth + half * 2.0f;
-                from = to;
-            }
-            if (ground > 0.0) light = light + transmitted(depth) * table.at(0.0, static_cast<double>(sun.z)) * (kGroundAlbedo / kPi * std::max(sun.z, 0.0f));
+            const Vec3f air = a.rayleigh * (3.0f / (16.0f * kPi) * (1.0f + c * c));
+            const Vec3f haze = a.mie * ((1.0f - g * g) / (4.0f * kPi * std::pow(1.0f + g * g - 2.0f * g * c, 1.5f)));
+            Vec3f light = floor;
+            for (const Step& s : steps) light = light + s.light * table.at(s.height, (r * static_cast<double>(sun.z) + s.t * cosine) / s.radius) * (air * s.air.air + haze * s.air.haze);
             for (const int column : {x, kWidth - 1 - x})
                 for (int channel = 0; channel < 3; ++channel) out.rgb[static_cast<size_t>((y * kWidth + column) * 3 + channel)] = light[channel] * kRepeatedScattering;
         }

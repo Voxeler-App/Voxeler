@@ -45,22 +45,23 @@ void App::color_details() {
     if (ImGui::ColorEdit3("##hex", &rgb.x, ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoPicker)) edit_color(rgb);
     if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
 
-    Document doc = editor_.document();
-    Dict& stored = doc.materials[index];
-    Material m = material_from(stored);
+    Material m = material_from((*editor_.document().materials)[index]);
+    const auto with_edit = [&] {
+        Document doc = editor_.document();
+        Materials materials = *doc.materials;
+        materials[index] = with_material(materials[index], m);
+        doc.materials = std::make_shared<Materials>(std::move(materials));
+        return doc;
+    };
     int kind = static_cast<int>(m.kind);
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::Combo("##material", &kind, "Matte\0Metal\0Glass\0Light\0")) {
         m.kind = static_cast<MaterialKind>(kind);
-        stored = with_material(stored, m);
-        editor_.apply(doc);
+        editor_.apply(with_edit());
     }
     const auto slider = [&](const char* label, float& value, float low, float high) {
         ImGui::SetNextItemWidth(-76.0f);
-        if (ImGui::SliderFloat(label, &value, low, high, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
-            stored = with_material(stored, m);
-            editor_.set_draft(doc);
-        }
+        if (ImGui::SliderFloat(label, &value, low, high, "%.2f", ImGuiSliderFlags_AlwaysClamp)) editor_.set_draft(with_edit());
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
     };
     if (m.kind == MaterialKind::Metal || m.kind == MaterialKind::Glass) slider("Roughness", m.roughness, 0.0f, 1.0f);
@@ -104,8 +105,8 @@ void App::palette_panel() {
     const auto corner = [&](int i) { return ImVec2{origin.x + static_cast<float>((i - 1) % columns) * cell, origin.y + static_cast<float>((i - 1) / columns) * cell}; };
     for (int i = 1; i < 256; ++i) {
         const ImVec2 p = corner(i);
-        draw->AddRectFilled(p, {p.x + cell - 1.0f, p.y + cell - 1.0f}, ImGui::ColorConvertFloat4ToU32(to_imgui(editor_.document().palette[static_cast<size_t>(i)])), 2.0f);
-        const Dict& material = editor_.document().materials[static_cast<size_t>(i)];
+        draw->AddRectFilled(p, {p.x + cell - 1.0f, p.y + cell - 1.0f}, ImGui::ColorConvertFloat4ToU32(to_imgui(editor_.document().palette[static_cast<size_t>(i)])));
+        const Dict& material = (*editor_.document().materials)[static_cast<size_t>(i)];
         if (const auto type = material.find("_type"); type != material.end() && type->second != "_diffuse") draw->AddCircleFilled({p.x + cell - 5.0f, p.y + 4.5f}, 2.2f, IM_COL32(255, 255, 255, 220));
     }
     const ImVec2 p = corner(editor_.brush.color);
@@ -122,7 +123,7 @@ void App::swatch_menu() {
     if (ImGui::MenuItem("Swap places")) editor_.apply(with_swapped_colors(editor_.document(), color, swatch_));
     if (ImGui::MenuItem("Replace in object", nullptr, false, editor_.active_node() >= 0)) editor_.edit_model(recolored(editor_.model(), swatch_, color));
     ImGui::EndDisabled();
-    if (ImGui::MenuItem("Select voxels", nullptr, false, editor_.active_node() >= 0)) editor_.select(color_cells(editor_.model(), swatch_), Combine::Replace);
+    if (ImGui::MenuItem("Select voxels", nullptr, false, editor_.active_node() >= 0)) editor_.select(color_marks(editor_.model(), swatch_), Combine::Replace);
     ImGui::EndPopup();
 }
 

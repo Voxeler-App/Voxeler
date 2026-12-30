@@ -14,6 +14,7 @@ constexpr ImVec4 kAccent{0.80f, 0.53f, 0.19f, 1.0f}, kBright{0.98f, 0.70f, 0.30f
 // The clickable background shared by icon buttons.
 bool icon_surface(const char* label, bool active, ImVec2 size) {
     const bool pressed = ImGui::InvisibleButton(label, size);
+    if (!ImGui::IsItemVisible()) return pressed;
     const ImGuiCol slot = ImGui::IsItemActive() ? ImGuiCol_ButtonActive : (ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
     const ImU32 color = active ? ImGui::GetColorU32(kAccent) : ImGui::GetColorU32(slot);
     ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), color, ImGui::GetStyle().FrameRounding);

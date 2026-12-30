@@ -2,24 +2,31 @@
 
 #include "paths.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace vxl {
 namespace {
 
 constexpr int64_t kMaxTotalCells = int64_t{1} << 31;
 constexpr int kMaxNodeDepth = 256;
+// Far beyond any real scene, and small enough that adding a few never overflows.
+constexpr int kMaxNodeId = 1 << 24, kMaxDistance = 1 << 24, kMaxFrame = 1 << 20;
 
-int parse_int(std::string_view text, std::string_view what) {
+int parse_int(std::string_view text, std::string_view what, int low, int high) {
     int value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size())
         throw VoxFormatError("bad integer for " + std::string(what) + ": '" + std::string(text) + "'");
+    if (value < low || value > high) throw VoxFormatError(std::string(what) + " out of range: " + std::to_string(value));
     return value;
 }
 
@@ -77,28 +84,49 @@ public:
         const auto v = static_cast<uint32_t>(value);
         for (int i = 0; i < 4; ++i) out_.push_back(static_cast<std::byte>(v >> (8 * i)));
     }
-    void u8(uint8_t v) { out_.push_back(static_cast<std::byte>(v)); }
     void raw(std::span<const std::byte> b) { out_.insert(out_.end(), b.begin(), b.end()); }
+    void bytes(std::array<uint8_t, 4> b) { raw(std::as_bytes(std::span(b))); }
     void text(std::string_view s) { raw(std::as_bytes(std::span(s.data(), s.size()))); }
     void string(std::string_view s) {
-        i32(static_cast<int32_t>(s.size()));
+        i32(size_of(s.size()));
         text(s);
     }
     void dict(const Dict& d) {
-        i32(static_cast<int32_t>(d.size()));
+        i32(size_of(d.size()));
         for (const auto& [k, v] : d) {
             string(k);
             string(v);
         }
     }
-    void chunk(std::string_view id, std::span<const std::byte> content, std::span<const std::byte> children) {
+    // The size is filled in after the content is written.
+    template <typename Fill>
+    void chunk(std::string_view id, const Fill& fill) {
         text(id);
-        i32(static_cast<int32_t>(content.size()));
-        i32(static_cast<int32_t>(children.size()));
-        raw(content);
-        raw(children);
+        const size_t at = out_.size();
+        i32(0);
+        i32(0);
+        fill();
+        set_i32(at, size_of(out_.size() - at - 8));
     }
-    const std::vector<std::byte>& bytes() const { return out_; }
+    // Like a chunk, for one that only holds others.
+    template <typename Fill>
+    void parent_chunk(std::string_view id, const Fill& fill) {
+        text(id);
+        i32(0);
+        const size_t at = out_.size();
+        i32(0);
+        fill();
+        set_i32(at, size_of(out_.size() - at - 4));
+    }
+    size_t position() const { return out_.size(); }
+    void set_i32(size_t at, int32_t value) {
+        for (size_t i = 0; i < 4; ++i) out_[at + i] = static_cast<std::byte>(static_cast<uint32_t>(value) >> (8 * i));
+    }
+    static int32_t size_of(size_t n) {
+        if (n > static_cast<size_t>(std::numeric_limits<int32_t>::max())) throw VoxFormatError("the scene is too large for a .vox file");
+        return static_cast<int32_t>(n);
+    }
+    std::vector<std::byte> take() && { return std::move(out_); }
 
 private:
     std::vector<std::byte> out_;
@@ -134,20 +162,26 @@ Vec3i parse_translation(const std::string& s) {
     Vec3i t;
     for (int a = 0; a < 3; ++a) {
         if (!(in >> part)) throw VoxFormatError("bad translation '" + s + "'");
-        t[a] = parse_int(part, "translation");
+        t[a] = parse_int(part, "translation", -kMaxDistance, kMaxDistance);
     }
     return t;
 }
 
+int take_frame(Dict& d) {
+    const std::string f = take_attribute(d, "_f");
+    return f.empty() ? 0 : parse_int(f, "frame", 0, kMaxFrame);
+}
+
+template <typename Key>
+void sort_by_frame(std::vector<Key>& keys) {
+    std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.frame < b.frame; });
+}
+
 TransformKey parse_transform_key(Dict d) {
     TransformKey key;
-    if (const std::string r = take_attribute(d, "_r"); !r.empty()) {
-        const int bits = parse_int(r, "rotation");
-        if (bits < 0 || bits > 127) throw VoxFormatError("rotation out of range: " + r);
-        key.transform.rotation = decode_rotation(static_cast<uint8_t>(bits));
-    }
+    if (const std::string r = take_attribute(d, "_r"); !r.empty()) key.transform.rotation = decode_rotation(static_cast<uint8_t>(parse_int(r, "rotation", 0, 127)));
     if (const std::string t = take_attribute(d, "_t"); !t.empty()) key.transform.translation = parse_translation(t);
-    if (const std::string f = take_attribute(d, "_f"); !f.empty()) key.frame = parse_int(f, "frame");
+    key.frame = take_frame(d);
     key.extra = std::move(d);
     return key;
 }
@@ -175,7 +209,7 @@ ModelPtr parse_voxels(Vec3i size, Reader r) {
 }
 
 void insert_node(Document& doc, int id, SceneNode node) {
-    if (id < 0) throw VoxFormatError("negative node id " + std::to_string(id));
+    if (id < 0 || id > kMaxNodeId) throw VoxFormatError("node id out of range: " + std::to_string(id));
     if (!doc.nodes.emplace(id, std::move(node)).second) throw VoxFormatError("duplicate node id " + std::to_string(id));
 }
 
@@ -193,6 +227,7 @@ void read_node(Document& doc, const Chunk& c) {
         if (frames < 1) throw VoxFormatError("transform node without frames: " + std::to_string(id));
         n.keys.clear();
         for (int32_t i = 0; i < frames; ++i) n.keys.push_back(parse_transform_key(r.dict("frame")));
+        sort_by_frame(n.keys);
         insert_node(doc, id, std::move(n));
     } else if (c.id == "nGRP") {
         GroupNode n;
@@ -209,9 +244,10 @@ void read_node(Document& doc, const Chunk& c) {
             ModelKey key;
             key.model = r.i32("model id");
             key.extra = r.dict("model attributes");
-            if (const std::string f = take_attribute(key.extra, "_f"); !f.empty()) key.frame = parse_int(f, "frame");
+            key.frame = take_frame(key.extra);
             n.keys.push_back(std::move(key));
         }
+        sort_by_frame(n.keys);
         insert_node(doc, id, std::move(n));
     }
 }
@@ -238,6 +274,21 @@ void validate_node(const Document& doc, int id, int depth, std::set<int>& seen) 
             if (key.model < 0 || static_cast<size_t>(key.model) >= doc.models.size())
                 throw VoxFormatError("shape uses missing model " + std::to_string(key.model));
     }
+}
+
+// Keeps what the root reaches, and makes sure the root holds a group.
+void tidy_scene(Document& doc) {
+    std::set<int> seen;
+    validate_node(doc, kRootNode, 0, seen);
+    std::erase_if(doc.nodes, [&](const auto& entry) { return !seen.contains(entry.first); });
+    auto* root = std::get_if<TransformNode>(&doc.nodes.at(kRootNode));
+    if (!root) throw VoxFormatError("the scene does not start with a transform node");
+    if (std::holds_alternative<GroupNode>(doc.nodes.at(root->child))) return;
+    const int group = doc.nodes.rbegin()->first + 1;
+    TransformNode object;
+    object.child = std::exchange(root->child, group);
+    doc.nodes[group] = GroupNode{{}, {group + 1}};
+    doc.nodes[group + 1] = object;
 }
 
 // Files from before the scene graph existed only list models. Lay them out along x.
@@ -293,6 +344,7 @@ Document read_vox(std::span<const std::byte> bytes) {
     std::vector<Vec3i> sizes;
     int64_t total_cells = 0;
     bool has_palette = false;
+    Materials materials{};
     Reader r(main.children);
     while (!r.done()) {
         const Chunk c = next_chunk(r);
@@ -321,7 +373,7 @@ Document read_vox(std::span<const std::byte> bytes) {
         } else if (c.id == "MATL") {
             const int id = content.i32("material id");
             if (id < 0 || id > 256) throw VoxFormatError("material id out of range: " + std::to_string(id));
-            doc.materials[static_cast<size_t>(id % 256)] = content.dict("material");
+            materials[static_cast<size_t>(id % 256)] = content.dict("material");
         } else if (c.id == "LAYR") {
             Layer layer;
             layer.id = content.i32("layer id");
@@ -342,99 +394,102 @@ Document read_vox(std::span<const std::byte> bytes) {
     if (doc.models.empty()) throw VoxFormatError("file has no models");
     if (!has_palette) doc.palette = vox_fallback_palette();
     if (doc.nodes.empty()) build_default_scene(doc);
-    std::set<int> seen;
-    validate_node(doc, kRootNode, 0, seen);
+    tidy_scene(doc);
+    doc.materials = std::make_shared<Materials>(std::move(materials));
     return doc;
 }
 
-std::vector<std::byte> write_vox(const Document& doc) {
-    Writer body;
-    const auto add = [&](std::string_view id, const auto& fill) {
-        Writer w;
-        fill(w);
-        body.chunk(id, w.bytes(), {});
-    };
-    for (const ModelPtr& m : doc.models) {
-        add("SIZE", [&](Writer& w) {
-            for (int a = 0; a < 3; ++a) w.i32(m->size()[a]);
-        });
-        add("XYZI", [&](Writer& w) {
-            int32_t count = 0;
-            for_each_voxel(*m, [&](Vec3i, uint8_t) { ++count; });
-            w.i32(count);
-            for_each_voxel(*m, [&](Vec3i p, uint8_t c) {
-                w.u8(static_cast<uint8_t>(p.x));
-                w.u8(static_cast<uint8_t>(p.y));
-                w.u8(static_cast<uint8_t>(p.z));
-                w.u8(c);
-            });
-        });
-    }
-    for (const auto& [node_id, node] : doc.nodes) {
-        const int id = node_id;
-        if (const auto* t = std::get_if<TransformNode>(&node)) {
-            add("nTRN", [&](Writer& w) {
-                w.i32(id);
-                w.dict(t->attributes);
-                w.i32(t->child);
-                w.i32(-1);
-                w.i32(t->layer);
-                w.i32(static_cast<int32_t>(t->keys.size()));
-                for (const TransformKey& k : t->keys) w.dict(transform_key_dict(k));
-            });
-        } else if (const auto* g = std::get_if<GroupNode>(&node)) {
-            add("nGRP", [&](Writer& w) {
-                w.i32(id);
-                w.dict(g->attributes);
-                w.i32(static_cast<int32_t>(g->children.size()));
-                for (const int c : g->children) w.i32(c);
-            });
-        } else {
-            const auto& s = std::get<ShapeNode>(node);
-            add("nSHP", [&](Writer& w) {
-                w.i32(id);
-                w.dict(s.attributes);
-                w.i32(static_cast<int32_t>(s.keys.size()));
-                for (const ModelKey& k : s.keys) {
-                    w.i32(k.model);
-                    Dict d = k.extra;
-                    if (k.frame != 0) d["_f"] = std::to_string(k.frame);
-                    w.dict(d);
-                }
-            });
-        }
-    }
-    for (const Layer& l : doc.layers)
-        add("LAYR", [&](Writer& w) {
-            w.i32(l.id);
-            w.dict(l.attributes);
-            w.i32(-1);
-        });
-    add("RGBA", [&](Writer& w) {
-        for (size_t i = 0; i < 256; ++i) {
-            const Rgba c = doc.palette[(i + 1) % 256];
-            for (const uint8_t v : {c.r, c.g, c.b, c.a}) w.u8(v);
+namespace {
+
+void write_model(Writer& w, const VoxelModel& model) {
+    w.chunk("SIZE", [&] {
+        for (int a = 0; a < 3; ++a) w.i32(model.size()[a]);
+    });
+    w.chunk("XYZI", [&] {
+        const size_t count = w.position();
+        w.i32(0);
+        for_each_voxel(model, [&](Vec3i p, uint8_t c) { w.bytes({static_cast<uint8_t>(p.x), static_cast<uint8_t>(p.y), static_cast<uint8_t>(p.z), c}); });
+        w.set_i32(count, Writer::size_of((w.position() - count) / 4 - 1));
+    });
+}
+
+void write_node(Writer& w, int id, const TransformNode& t) {
+    w.chunk("nTRN", [&] {
+        w.i32(id);
+        w.dict(t.attributes);
+        w.i32(t.child);
+        w.i32(-1);
+        w.i32(t.layer);
+        w.i32(Writer::size_of(t.keys.size()));
+        for (const TransformKey& k : t.keys) w.dict(transform_key_dict(k));
+    });
+}
+
+void write_node(Writer& w, int id, const GroupNode& g) {
+    w.chunk("nGRP", [&] {
+        w.i32(id);
+        w.dict(g.attributes);
+        w.i32(Writer::size_of(g.children.size()));
+        for (const int c : g.children) w.i32(c);
+    });
+}
+
+void write_node(Writer& w, int id, const ShapeNode& s) {
+    w.chunk("nSHP", [&] {
+        w.i32(id);
+        w.dict(s.attributes);
+        w.i32(Writer::size_of(s.keys.size()));
+        for (const ModelKey& k : s.keys) {
+            w.i32(k.model);
+            Dict d = k.extra;
+            if (k.frame != 0) d["_f"] = std::to_string(k.frame);
+            w.dict(d);
         }
     });
-    for (size_t i = 1; i <= 256; ++i)
-        if (const Dict& m = doc.materials[i % 256]; !m.empty())
-            add("MATL", [&](Writer& w) {
-                w.i32(static_cast<int32_t>(i));
-                w.dict(m);
-            });
-    for (const Dict& o : doc.render_objects) add("rOBJ", [&](Writer& w) { w.dict(o); });
-    for (const CameraSlot& c : doc.cameras)
-        add("rCAM", [&](Writer& w) {
-            w.i32(c.id);
-            w.dict(c.attributes);
-        });
-    for (const RawChunk& c : doc.extra_chunks) body.chunk(c.id, c.content, c.children);
+}
 
-    Writer file;
-    file.text("VOX ");
-    file.i32(doc.version);
-    file.chunk("MAIN", {}, body.bytes());
-    return file.bytes();
+}  // namespace
+
+std::vector<std::byte> write_vox(const Document& doc) {
+    int64_t cells = 0;
+    for (const ModelPtr& m : doc.models) cells += volume(m->size());
+    if (cells > kMaxTotalCells) throw VoxFormatError("the objects are too large together for a .vox file");
+    Writer w;
+    w.text("VOX ");
+    w.i32(doc.version);
+    w.parent_chunk("MAIN", [&] {
+        for (const ModelPtr& m : doc.models) write_model(w, *m);
+        for (const auto& [id, node] : doc.nodes) std::visit([&](const auto& n) { write_node(w, id, n); }, node);
+        for (const Layer& l : doc.layers)
+            w.chunk("LAYR", [&] {
+                w.i32(l.id);
+                w.dict(l.attributes);
+                w.i32(-1);
+            });
+        w.chunk("RGBA", [&] {
+            for (size_t i = 1; i <= 256; ++i) w.bytes(std::bit_cast<std::array<uint8_t, 4>>(doc.palette[i % 256]));
+        });
+        for (size_t i = 1; i <= 256; ++i)
+            if (const Dict& m = (*doc.materials)[i % 256]; !m.empty())
+                w.chunk("MATL", [&] {
+                    w.i32(static_cast<int32_t>(i));
+                    w.dict(m);
+                });
+        for (const Dict& o : doc.render_objects) w.chunk("rOBJ", [&] { w.dict(o); });
+        for (const CameraSlot& c : doc.cameras)
+            w.chunk("rCAM", [&] {
+                w.i32(c.id);
+                w.dict(c.attributes);
+            });
+        for (const RawChunk& c : doc.extra_chunks) {
+            w.text(c.id);
+            w.i32(Writer::size_of(c.content.size()));
+            w.i32(Writer::size_of(c.children.size()));
+            w.raw(c.content);
+            w.raw(c.children);
+        }
+    });
+    return std::move(w).take();
 }
 
 std::vector<std::byte> read_file(const std::filesystem::path& path) {
@@ -450,15 +505,23 @@ std::vector<std::byte> read_file(const std::filesystem::path& path) {
 void write_file(const std::filesystem::path& path, std::span<const std::byte> bytes) {
     std::filesystem::path temp = path;
     temp += ".tmp";
+    const auto fail = [&](const std::string& what) {
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        throw FileError(what);
+    };
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         out.flush();
-        if (!out) throw FileError("cannot write " + to_utf8(temp));
+        if (!out) {
+            out.close();
+            fail("cannot write " + to_utf8(temp));
+        }
     }
     std::error_code error;
     std::filesystem::rename(temp, path, error);
-    if (error) throw FileError("cannot replace " + to_utf8(path) + ": " + error.message());
+    if (error) fail("cannot replace " + to_utf8(path) + ": " + error.message());
 }
 
 }  // namespace vxl

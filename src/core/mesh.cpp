@@ -1,7 +1,7 @@
 #include "mesh.hpp"
 
 #include <map>
-#include <tuple>
+#include <unordered_map>
 
 #include "scene.hpp"
 
@@ -28,14 +28,21 @@ Quad make_quad(int axis, bool positive, int plane, int u0, int v0, int w, int h,
 class VertexTable {
 public:
     size_t id(Vec3i p) {
-        const auto [it, added] = ids_.try_emplace({p.x, p.y, p.z}, points_.size() + 1);
+        const auto [it, added] = ids_.try_emplace(p, points_.size() + 1);
         if (added) points_.push_back(p);
         return it->second;
     }
     const std::vector<Vec3i>& points() const { return points_; }
 
 private:
-    std::map<std::tuple<int, int, int>, size_t> ids_;
+    struct Hash {
+        size_t operator()(Vec3i p) const {
+            uint64_t h = 0;
+            for (int a = 0; a < 3; ++a) h = (h ^ static_cast<uint32_t>(p[a])) * 0x9e3779b97f4a7c15u;
+            return static_cast<size_t>(h ^ h >> 32);
+        }
+    };
+    std::unordered_map<Vec3i, size_t, Hash> ids_;
     std::vector<Vec3i> points_;
 };
 
@@ -60,7 +67,8 @@ std::vector<Quad> greedy_mesh(const VoxelModel& model) {
                         p[axis] = k;
                         p[u] = i;
                         p[v] = j;
-                        at(i, j) = model.get(p + outward) == 0 ? model.at(p) : uint8_t{0};
+                        const uint8_t color = model.at(p);
+                        at(i, j) = color != 0 && model.get(p + outward) == 0 ? color : uint8_t{0};
                     }
                 for (int j = 0; j < nv; ++j)
                     for (int i = 0; i < nu; ++i) {

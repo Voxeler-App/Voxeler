@@ -8,19 +8,18 @@
 namespace vxl {
 
 void App::render_inspector() {
-    Document doc = editor_.document();
-    RenderSettings s = render_settings_from(doc.render_objects);
+    RenderSettings s = render_settings_from(editor_.document().render_objects);
+    const auto with_edit = [&] {
+        Document doc = editor_.document();
+        doc.render_objects = with_render_settings(doc.render_objects, s);
+        return doc;
+    };
     const auto track = [&](bool changed) {
-        if (changed) {
-            doc.render_objects = with_render_settings(doc.render_objects, s);
-            editor_.set_draft(doc);
-        }
+        if (changed) editor_.set_draft(with_edit());
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
     };
     const auto once = [&](bool changed) {
-        if (!changed) return;
-        doc.render_objects = with_render_settings(doc.render_objects, s);
-        editor_.apply(doc);
+        if (changed) editor_.apply(with_edit());
     };
     const auto slider = [&](const char* label, float& value, float low, float high, ImGuiSliderFlags flags = 0) {
         ImGui::SetNextItemWidth(-90.0f);
@@ -163,7 +162,7 @@ void App::camera_controls() {
 
 void App::image_controls() {
     if (exporting_) {
-        const float done = (static_cast<float>(exporting_->done) + static_cast<float>(renderer_.samples()) / static_cast<float>(exporting_->samples)) / static_cast<float>(exporting_->shots.size());
+        const float done = (static_cast<float>(exporting_->done) + static_cast<float>(exporting_->picture.samples()) / static_cast<float>(exporting_->samples)) / static_cast<float>(exporting_->shots.size());
         ImGui::ProgressBar(done, {-1.0f, 0.0f});
         if (ImGui::Button("Cancel", {-1.0f, 0.0f})) stop_export();
         return;

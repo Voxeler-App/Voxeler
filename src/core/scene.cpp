@@ -1,20 +1,9 @@
 #include "scene.hpp"
 
 #include <algorithm>
-#include <limits>
 
 namespace vxl {
 namespace {
-
-bool is_hidden(const Dict& attributes) {
-    const auto it = attributes.find("_hidden");
-    return it != attributes.end() && it->second == "1";
-}
-
-const Layer* find_layer(const Document& doc, int id) {
-    const auto it = std::find_if(doc.layers.begin(), doc.layers.end(), [&](const Layer& l) { return l.id == id; });
-    return it == doc.layers.end() ? nullptr : &*it;
-}
 
 template <typename Node>
 Node& node_ref(Document& doc, int id) {
@@ -29,7 +18,13 @@ void set_flag(Dict& d, const std::string& key, bool on) {
     else d.erase(key);
 }
 
-int next_node_id(const Document& doc) { return doc.nodes.empty() ? 0 : doc.nodes.rbegin()->first + 1; }
+// Which key counts at a frame. Keys are sorted.
+template <typename Key>
+size_t latest(const std::vector<Key>& keys, int frame) {
+    size_t i = 0;
+    while (i + 1 < keys.size() && keys[i + 1].frame <= frame) ++i;
+    return i;
+}
 
 void visit(const Document& doc, int id, const Transform& parent, bool visible, int frame, std::vector<Instance>& out) {
     const TransformNode& t = transform_node(doc, id);
@@ -42,10 +37,7 @@ void visit(const Document& doc, int id, const Transform& parent, bool visible, i
         return;
     }
     const auto& shape = std::get<ShapeNode>(child);
-    const ModelKey* key = &shape.keys.front();
-    for (const ModelKey& k : shape.keys)
-        if (k.frame <= frame && k.frame >= key->frame) key = &k;
-    out.push_back({id, key->model, world, shown});
+    out.push_back({id, shape.keys[latest(shape.keys, frame)].model, world, shown});
 }
 
 int clone_subtree(Document& doc, int id, bool unique_models) {
@@ -98,17 +90,32 @@ GroupNode& parent_ref(Document& doc, int transform) {
     return node_ref<GroupNode>(doc, *parent);
 }
 
-Added duplicate(const Document& doc, int node, Vec3i offset, bool unique_models) {
+Added duplicate(const Document& doc, int node, int frame, Vec3i world_offset, bool unique_models) {
     Added r{doc, 0};
     r.node = clone_subtree(r.doc, node, unique_models);
+    const Vec3i offset = parent_transform(doc, node, frame).rotation.transposed() * world_offset;
     for (TransformKey& k : node_ref<TransformNode>(r.doc, r.node).keys) k.transform.translation = k.transform.translation + offset;
     parent_ref(r.doc, node).children.push_back(r.node);
     return r;
 }
 
+void shift(Document& doc, int node, int frame, Vec3i world_delta) {
+    const Vec3i delta = parent_transform(doc, node, frame).rotation.transposed() * world_delta;
+    std::vector<TransformKey>& keys = node_ref<TransformNode>(doc, node).keys;
+    Vec3i& translation = keys[latest(keys, frame)].transform.translation;
+    translation = translation + delta;
+}
+
+// Adds a key at the frame, equal to the one that counts there. Returns nullptr when there is one already.
 template <typename Key>
-void sort_keys(std::vector<Key>& keys) {
-    std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.frame < b.frame; });
+Key* add_key(std::vector<Key>& keys, int frame) {
+    if (frame < 0) throw InvalidArgument("negative frame");
+    const size_t before = latest(keys, frame);
+    if (keys[before].frame == frame) return nullptr;
+    Key key = keys[before];
+    key.frame = frame;
+    const auto place = std::upper_bound(keys.begin(), keys.end(), frame, [](int f, const Key& k) { return f < k.frame; });
+    return &*keys.insert(place, std::move(key));
 }
 
 }  // namespace
@@ -120,11 +127,24 @@ const TransformNode& transform_node(const Document& doc, int id) {
     return *t;
 }
 
-const TransformKey& key_at(const TransformNode& node, int frame) {
-    const TransformKey* best = &node.keys.front();
-    for (const TransformKey& k : node.keys)
-        if (k.frame <= frame && k.frame >= best->frame) best = &k;
-    return *best;
+const TransformKey& key_at(const TransformNode& node, int frame) { return node.keys[latest(node.keys, frame)]; }
+
+const GroupNode& root_group(const Document& doc) {
+    const auto* group = std::get_if<GroupNode>(&doc.nodes.at(transform_node(doc, kRootNode).child));
+    if (!group) throw SceneError("the scene has no root group");
+    return *group;
+}
+
+int next_node_id(const Document& doc) { return doc.nodes.empty() ? 0 : doc.nodes.rbegin()->first + 1; }
+
+bool is_hidden(const Dict& attributes) {
+    const auto it = attributes.find("_hidden");
+    return it != attributes.end() && it->second == "1";
+}
+
+const Layer* find_layer(const Document& doc, int id) {
+    const auto it = std::find_if(doc.layers.begin(), doc.layers.end(), [&](const Layer& l) { return l.id == id; });
+    return it == doc.layers.end() ? nullptr : &*it;
 }
 
 std::vector<Instance> flatten(const Document& doc, int frame) {
@@ -151,6 +171,13 @@ std::optional<int> parent_group(const Document& doc, int transform) {
     return std::nullopt;
 }
 
+std::optional<int> parent_node(const Document& doc, int transform) {
+    const auto group = parent_group(doc, transform);
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* t = std::get_if<TransformNode>(&node); t && t->child == group) return id;
+    return std::nullopt;
+}
+
 // The pivot is floor(size / 2). Doubled coordinates keep cell centers integral, and are always odd.
 Vec3i world_cell(const Instance& instance, Vec3i model_size, Vec3i cell) {
     const Vec3i centered = cell * 2 + Vec3i{1, 1, 1} - (model_size / 2) * 2;
@@ -168,10 +195,13 @@ Ray model_ray(const Instance& instance, Vec3i model_size, const Ray& world) {
     return {inverse * (world.origin - to_float(instance.transform.translation)) + to_float(model_size / 2), inverse * world.direction};
 }
 
-WorldBounds instance_bounds(const Document& doc, const Instance& instance) {
-    const Vec3i size = doc.models[static_cast<size_t>(instance.model)]->size();
-    const Vec3i a = world_cell(instance, size, {0, 0, 0}), b = world_cell(instance, size, size - Vec3i{1, 1, 1});
-    return {min(a, b), max(a, b) + Vec3i{1, 1, 1}};
+Box world_box(const Instance& instance, Vec3i model_size, const Box& cells) {
+    return box_between(world_cell(instance, model_size, cells.lo), world_cell(instance, model_size, cells.hi - Vec3i{1, 1, 1}));
+}
+
+Box instance_bounds(const Document& doc, const Instance& instance) {
+    const VoxelModel& model = *doc.models[static_cast<size_t>(instance.model)];
+    return world_box(instance, model.size(), model.box());
 }
 
 std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const Instance> instances, const Ray& ray) {
@@ -187,24 +217,12 @@ std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const In
 
 Transform parent_transform(const Document& doc, int node, int frame) {
     Transform world;
-    for (auto group = parent_group(doc, node); group; group = parent_group(doc, node)) {
-        const auto owner = std::find_if(doc.nodes.begin(), doc.nodes.end(), [&](const auto& entry) {
-            const auto* t = std::get_if<TransformNode>(&entry.second);
-            return t && t->child == *group;
-        });
-        if (owner == doc.nodes.end()) break;
-        node = owner->first;
-        world = compose(key_at(std::get<TransformNode>(owner->second), frame).transform, world);
-    }
+    for (auto parent = parent_node(doc, node); parent; parent = parent_node(doc, *parent)) world = compose(key_at(transform_node(doc, *parent), frame).transform, world);
     return world;
 }
 
 int top_level_node(const Document& doc, int node) {
-    const int root_group = transform_node(doc, kRootNode).child;
-    for (auto group = parent_group(doc, node); group && *group != root_group; group = parent_group(doc, node)) {
-        for (const auto& [id, candidate] : doc.nodes)
-            if (const auto* t = std::get_if<TransformNode>(&candidate); t && t->child == *group) node = id;
-    }
+    for (auto parent = parent_node(doc, node); parent && *parent != kRootNode; parent = parent_node(doc, node)) node = *parent;
     return node;
 }
 
@@ -219,11 +237,10 @@ std::vector<int> leaf_nodes(const Document& doc, int node) {
     return out;
 }
 
-Document moved_node(const Document& doc, int node, int frame, Vec3i world_delta) {
-    const Transform parent = parent_transform(doc, node, frame);
-    Transform t = key_at(transform_node(doc, node), frame).transform;
-    t.translation = t.translation + parent.rotation.transposed() * world_delta;
-    return with_transform(doc, node, frame, t);
+Document moved_nodes(const Document& doc, std::span<const int> nodes, int frame, Vec3i world_delta) {
+    Document d = doc;
+    for (const int n : nodes) shift(d, n, frame, world_delta);
+    return d;
 }
 
 Document turned_node(const Document& doc, int node, int frame, const Rotation& turn, Vec3i world_pivot) {
@@ -239,11 +256,12 @@ std::string node_name(const Document& doc, int id) {
     return it == a.end() ? std::string{} : it->second;
 }
 
-Document with_model(const Document& doc, int model, VoxelModel voxels) {
+Document with_model(const Document& doc, int model, ModelPtr voxels) {
     Document d = doc;
-    d.models.at(static_cast<size_t>(model)) = std::make_shared<VoxelModel>(std::move(voxels));
+    d.models.at(static_cast<size_t>(model)) = std::move(voxels);
     return d;
 }
+Document with_model(const Document& doc, int model, VoxelModel voxels) { return with_model(doc, model, std::make_shared<VoxelModel>(std::move(voxels))); }
 
 Document with_resized_model(const Document& doc, int model, VoxelModel voxels, Vec3i old_cell, Vec3i new_cell) {
     const Vec3i old_pivot = doc.models.at(static_cast<size_t>(model))->size() / 2;
@@ -260,22 +278,14 @@ Document with_resized_model(const Document& doc, int model, VoxelModel voxels, V
 
 Document with_transform(const Document& doc, int node, int frame, const Transform& transform) {
     Document d = doc;
-    auto& t = node_ref<TransformNode>(d, node);
-    const int key_frame = key_at(t, frame).frame;
-    for (TransformKey& k : t.keys)
-        if (k.frame == key_frame) k.transform = transform;
+    std::vector<TransformKey>& keys = node_ref<TransformNode>(d, node).keys;
+    keys[latest(keys, frame)].transform = transform;
     return d;
 }
 
 Document with_transform_key(const Document& doc, int node, int frame) {
-    if (frame < 0) throw InvalidArgument("negative frame");
     Document d = doc;
-    auto& t = node_ref<TransformNode>(d, node);
-    TransformKey key = key_at(t, frame);
-    if (key.frame == frame) return d;
-    key.frame = frame;
-    t.keys.push_back(std::move(key));
-    sort_keys(t.keys);
+    add_key(node_ref<TransformNode>(d, node).keys, frame);
     return d;
 }
 
@@ -287,20 +297,11 @@ Document without_transform_key(const Document& doc, int node, int frame) {
 }
 
 Document with_model_key(const Document& doc, int node, int frame) {
-    if (frame < 0) throw InvalidArgument("negative frame");
     Document d = doc;
-    auto& s = node_ref<ShapeNode>(d, transform_node(d, node).child);
-    const ModelKey* source = &s.keys.front();
-    for (const ModelKey& k : s.keys) {
-        if (k.frame == frame) return d;
-        if (k.frame <= frame && k.frame >= source->frame) source = &k;
+    if (ModelKey* key = add_key(node_ref<ShapeNode>(d, transform_node(d, node).child).keys, frame)) {
+        d.models.push_back(d.models[static_cast<size_t>(key->model)]);
+        key->model = static_cast<int>(d.models.size()) - 1;
     }
-    ModelKey key = *source;
-    key.frame = frame;
-    d.models.push_back(d.models[static_cast<size_t>(key.model)]);
-    key.model = static_cast<int>(d.models.size()) - 1;
-    s.keys.push_back(std::move(key));
-    sort_keys(s.keys);
     return d;
 }
 
@@ -332,18 +333,9 @@ Document with_layer_visibility(const Document& doc, int layer, bool visible) {
     return d;
 }
 
-Document with_layer_name(const Document& doc, int layer, const std::string& name) {
-    Document d = doc;
-    for (Layer& l : d.layers)
-        if (l.id == layer) l.attributes["_name"] = name;
-    return d;
-}
-
 Added add_instance(const Document& doc, VoxelModel voxels, Vec3i translation) {
     Added r{doc, next_node_id(doc)};
-    const auto& root = node_ref<TransformNode>(r.doc, kRootNode);
-    const int group = root.child;
-    node_ref<GroupNode>(r.doc, group).children.push_back(r.node);
+    node_ref<GroupNode>(r.doc, transform_node(r.doc, kRootNode).child).children.push_back(r.node);
     TransformNode t;
     t.child = r.node + 1;
     t.keys[0].transform.translation = translation;
@@ -353,8 +345,8 @@ Added add_instance(const Document& doc, VoxelModel voxels, Vec3i translation) {
     return r;
 }
 
-Added duplicate_linked(const Document& doc, int node, Vec3i offset) { return duplicate(doc, node, offset, false); }
-Added duplicate_unique(const Document& doc, int node, Vec3i offset) { return duplicate(doc, node, offset, true); }
+Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_offset) { return duplicate(doc, node, frame, world_offset, false); }
+Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset) { return duplicate(doc, node, frame, world_offset, true); }
 
 Document remove_nodes(const Document& doc, std::span<const int> nodes) {
     Document d = doc;
@@ -383,45 +375,44 @@ Added group_nodes(const Document& doc, std::span<const int> nodes) {
 }
 
 Document ungroup(const Document& doc, int node) {
+    const TransformNode outer = transform_node(doc, node);
     Document d = doc;
-    const TransformNode group_transform = transform_node(d, node);
-    const GroupNode group = node_ref<GroupNode>(d, group_transform.child);
+    const GroupNode group = node_ref<GroupNode>(d, outer.child);
     GroupNode& siblings = parent_ref(d, node);
     std::erase(siblings.children, node);
-    const Transform outer = group_transform.keys.front().transform;
+    const Layer* layer = find_layer(doc, outer.layer);
+    const bool hidden = is_hidden(outer.attributes) || (layer && is_hidden(layer->attributes));
     for (const int c : group.children) {
         siblings.children.push_back(c);
-        for (TransformKey& k : node_ref<TransformNode>(d, c).keys) k.transform = compose(outer, k.transform);
+        auto& child = node_ref<TransformNode>(d, c);
+        if (hidden) set_flag(child.attributes, "_hidden", true);
+        for (const TransformKey& k : outer.keys) add_key(child.keys, k.frame);
+        for (TransformKey& k : child.keys) k.transform = compose(key_at(outer, k.frame).transform, k.transform);
     }
-    d.nodes.erase(group_transform.child);
+    d.nodes.erase(outer.child);
     d.nodes.erase(node);
     return d;
 }
 
-std::optional<WorldBounds> node_bounds(const Document& doc, int transform_node, int frame) {
-    const std::vector<int> leaves = leaf_nodes(doc, transform_node);
-    std::optional<WorldBounds> out;
-    for (const Instance& i : flatten(doc, frame)) {
-        if (std::find(leaves.begin(), leaves.end(), i.node) == leaves.end()) continue;
-        const WorldBounds b = instance_bounds(doc, i);
-        out = out ? WorldBounds{min(out->lo, b.lo), max(out->hi, b.hi)} : b;
-    }
+std::optional<Box> node_bounds(const Document& doc, int transform_node, int frame) {
+    std::vector<Instance> instances;
+    visit(doc, transform_node, parent_transform(doc, transform_node, frame), true, frame, instances);
+    std::optional<Box> out;
+    for (const Instance& i : instances) out = joined(out, instance_bounds(doc, i));
     return out;
 }
 
 Document aligned_nodes(const Document& doc, std::span<const int> nodes, int frame, int axis, Edge edge) {
-    std::optional<WorldBounds> all;
+    std::vector<std::optional<Box>> boxes;
+    std::optional<Box> all;
     for (const int n : nodes)
-        if (const auto b = node_bounds(doc, n, frame)) all = all ? WorldBounds{min(all->lo, b->lo), max(all->hi, b->hi)} : *b;
+        if (const auto& b = boxes.emplace_back(node_bounds(doc, n, frame))) all = joined(all, *b);
     Document out = doc;
-    for (const int n : nodes) {
-        const auto b = node_bounds(doc, n, frame);
-        if (!b) continue;
-        int delta = 0;
-        if (edge == Edge::Low) delta = all->lo[axis] - b->lo[axis];
-        if (edge == Edge::High) delta = all->hi[axis] - b->hi[axis];
-        if (edge == Edge::Center) delta = static_cast<int>(std::floor(static_cast<float>(all->lo[axis] + all->hi[axis] - b->lo[axis] - b->hi[axis]) * 0.5f));
-        out = moved_node(out, n, frame, unit_axis(axis) * delta);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        if (!boxes[i]) continue;
+        const int low = all->lo[axis] - boxes[i]->lo[axis], high = all->hi[axis] - boxes[i]->hi[axis];
+        // Shifting right rounds down, on both sides of zero.
+        shift(out, nodes[i], frame, unit_axis(axis) * (edge == Edge::Low ? low : (edge == Edge::High ? high : (low + high) >> 1)));
     }
     return out;
 }
@@ -429,7 +420,7 @@ Document aligned_nodes(const Document& doc, std::span<const int> nodes, int fram
 Document grounded_nodes(const Document& doc, std::span<const int> nodes, int frame) {
     Document out = doc;
     for (const int n : nodes)
-        if (const auto b = node_bounds(doc, n, frame)) out = moved_node(out, n, frame, {0, 0, -b->lo.z});
+        if (const auto b = node_bounds(doc, n, frame)) shift(out, n, frame, {0, 0, -b->lo.z});
     return out;
 }
 
@@ -438,15 +429,14 @@ Added merge_nodes(const Document& doc, std::span<const int> nodes, int frame) {
     for (const int n : nodes)
         for (const int leaf : leaf_nodes(doc, n)) leaves.push_back(leaf);
     std::vector<Instance> parts;
-    std::optional<WorldBounds> all;
+    std::optional<Box> all;
     for (const Instance& i : flatten(doc, frame)) {
         if (!i.visible || std::find(leaves.begin(), leaves.end(), i.node) == leaves.end()) continue;
-        const WorldBounds b = instance_bounds(doc, i);
-        all = all ? WorldBounds{min(all->lo, b.lo), max(all->hi, b.hi)} : b;
+        all = joined(all, instance_bounds(doc, i));
         parts.push_back(i);
     }
     if (!all) throw SceneError("there is nothing visible to merge");
-    const Vec3i size = all->hi - all->lo;
+    const Vec3i size = all->size();
     if (std::max({size.x, size.y, size.z}) > kMaxModelSize) throw SceneError("the merged model would be larger than " + std::to_string(kMaxModelSize) + " voxels");
     VoxelModel merged(size);
     for (const Instance& i : parts) {

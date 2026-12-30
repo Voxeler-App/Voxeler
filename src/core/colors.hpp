@@ -20,8 +20,8 @@ struct Quantized {
     Palette palette{};
     std::vector<uint8_t> indices;  // one per input, 1..255
 };
-// Exact for up to 255 different colors, median cut above that.
-Quantized quantize(std::span<const Rgba> colors);
+// Exact for up to 255 different colors, median cut above that. Entries it does not need keep their old color.
+Quantized quantize(std::span<const Rgba> colors, const Palette& old);
 
 // Palette files. Pixel or line i becomes color i + 1. Entries beyond the file keep their old value.
 Palette palette_from_pixels(const Palette& old, std::span<const Rgba> pixels);

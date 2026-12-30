@@ -1,9 +1,12 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -13,7 +16,7 @@
 // Fullscreen passes, one UI pass, uploads and readback. Work is recorded in order and sent by submit().
 namespace vxl::gpu {
 
-enum class Format { R32Uint, RG8Uint, RGBA8, BGRA8, RGBA16F, RGBA32F };
+enum class Format { R32Uint, RG8Uint, RGBA8, BGRA8, RGBA32F };
 size_t bytes_per_texel(Format f);
 
 struct TextureDesc {
@@ -69,7 +72,21 @@ struct UiDraw {
     std::vector<uint16_t> indices;
     std::vector<UiCommand> commands;
     float width = 1.0f, height = 1.0f;  // logical size the vertex positions span
+    std::array<float, 4> background{};
 };
+
+struct TexelBlock {
+    Vec3i origin, size;
+    std::span<const std::byte> texels;
+};
+// Total bytes. Throws when a block does not match its texels.
+size_t upload_size(const TextureDesc& desc, std::span<const TexelBlock> blocks);
+struct Rows {
+    int first = 0, count = 0;
+};
+
+// Seconds the GPU worked on a submission. 0 until it has finished, and where the GPU has no timer.
+using WorkTime = std::shared_ptr<const std::atomic<double>>;
 
 class Device {
 public:
@@ -84,18 +101,19 @@ public:
     // Samples linearly, blends over the target, reads UiVertex input.
     virtual PipelinePtr create_ui_pipeline(const PipelineDesc& desc) = 0;
 
-    // Replaces the whole texture.
-    virtual void upload(const TexturePtr& texture, std::span<const std::byte> texels) = 0;
-    virtual void upload_region(const TexturePtr& texture, Vec3i origin, Vec3i size, std::span<const std::byte> texels) = 0;
-    virtual void draw_fullscreen(std::span<const TexturePtr> targets, const Pipeline& pipeline,
-                                 std::span<const TexturePtr> inputs, std::span<const std::byte> uniforms) = 0;
+    virtual void upload(const TexturePtr& texture, std::span<const TexelBlock> blocks) = 0;
+    void upload_all(const TexturePtr& texture, std::span<const std::byte> texels);
+    // Given rows, the rest of the targets keeps its content.
+    virtual void draw_fullscreen(std::span<const TexturePtr> targets, const Pipeline& pipeline, std::span<const TexturePtr> inputs,
+                                 std::span<const std::byte> uniforms, std::optional<Rows> rows = std::nullopt) = 0;
+    // Fills the target with the background first.
     virtual void draw_ui(const TexturePtr& target, const Pipeline& pipeline, const UiDraw& draw) = 0;
-    virtual void submit() = 0;
+    virtual WorkTime submit() = 0;
     // Submits pending work and waits.
     virtual std::vector<std::byte> read_back(const TexturePtr& texture) = 0;
 
-    // Null when there is nothing to draw to, for example a minimized window.
-    virtual TexturePtr acquire_backbuffer() = 0;
+    // Waits for the display. Null when the window has no image to draw to right now.
+    virtual TexturePtr acquire_backbuffer(Vec3i window_pixels) = 0;
     virtual Format backbuffer_format() const = 0;
     virtual void present() = 0;
 };
@@ -107,7 +125,6 @@ struct MetalSurface {
 struct VulkanSurface {
     std::vector<const char*> instance_extensions;
     std::function<uint64_t(void* instance)> create;  // VkInstance to VkSurfaceKHR, empty for offscreen use
-    std::function<Vec3i()> framebuffer_size;
 };
 std::unique_ptr<Device> create_metal_device(const MetalSurface& surface);
 std::unique_ptr<Device> create_vulkan_device(const VulkanSurface& surface);

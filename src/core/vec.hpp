@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace vxl {
 
@@ -70,5 +71,26 @@ struct Rotation {
         return r;
     }
 };
+
+// Cells from lo up to, but not including, hi.
+struct Box {
+    Vec3i lo, hi;
+    friend constexpr bool operator==(const Box&, const Box&) = default;
+    constexpr Vec3i size() const { return hi - lo; }
+};
+constexpr Box box_between(Vec3i a, Vec3i b) { return {min(a, b), max(a, b) + Vec3i{1, 1, 1}}; }
+constexpr Box overlap(const Box& a, const Box& b) { return {max(a.lo, b.lo), min(a.hi, b.hi)}; }
+constexpr bool touches(const Box& a, const Box& b) {
+    const Vec3i shared = overlap(a, b).size();
+    return shared.x > 0 && shared.y > 0 && shared.z > 0;
+}
+constexpr Box joined(const std::optional<Box>& a, const Box& b) { return a ? Box{min(a->lo, b.lo), max(a->hi, b.hi)} : b; }
+constexpr Box moved(const Box& box, Vec3i delta) { return {box.lo + delta, box.hi + delta}; }
+constexpr Box turned(const Box& box, const Rotation& turn) { return box_between(turn * box.lo, turn * (box.hi - Vec3i{1, 1, 1})); }
+// How large something of this size is after a turn.
+constexpr Vec3i turned_size(Vec3i size, const Rotation& turn) {
+    const Vec3i t = turn * size;
+    return max(t, -t);
+}
 
 }  // namespace vxl

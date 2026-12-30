@@ -1,17 +1,18 @@
 #include "edit_ops.hpp"
 
-#include <cstdlib>
+#include <algorithm>
+#include <array>
 
 namespace vxl {
 
-std::optional<Bounds> content_bounds(const VoxelModel& model) {
-    Bounds b{model.size(), {-1, -1, -1}};
+std::optional<Box> content_bounds(const VoxelModel& model) {
+    Vec3i lo = model.size(), hi{-1, -1, -1};
     for_each_voxel(model, [&](Vec3i p, uint8_t) {
-        b.lo = min(b.lo, p);
-        b.hi = max(b.hi, p);
+        lo = min(lo, p);
+        hi = max(hi, p);
     });
-    if (b.hi.x < 0) return std::nullopt;
-    return b;
+    if (hi.x < 0) return std::nullopt;
+    return box_between(lo, hi);
 }
 
 Rotation quarter_turn(int axis) {
@@ -30,14 +31,15 @@ Rotation reflection(int axis) {
     return r;
 }
 
-// Rotates about the center, in doubled coordinates so cell centers stay integral.
 VoxelModel transformed(const VoxelModel& model, const Rotation& rotation) {
-    const Vec3i size = model.size();
-    const Vec3i turned = rotation * size;
-    const Vec3i new_size{std::abs(turned.x), std::abs(turned.y), std::abs(turned.z)};
-    VoxelModel out(new_size);
+    if (rotation == Rotation{}) return model;
     constexpr Vec3i one{1, 1, 1};
-    for_each_voxel(model, [&](Vec3i p, uint8_t c) { out.set((rotation * (p * 2 + one - size) + new_size - one) / 2, c); });
+    const Vec3i size = model.size(), to = turned_size(size, rotation);
+    VoxelModel out(to);
+    // Doubled coordinates about the center keep cell centers whole. A step along an axis of the model is a fixed step in the result.
+    const Vec3i first = (rotation * (one - size) + to - one) / 2, step = rotation.transposed() * Vec3i{1, to.x, to.x * to.y};
+    const auto start = static_cast<std::ptrdiff_t>(out.offset(first));
+    for_each_voxel(model, [&](Vec3i p, uint8_t c) { out.cells()[static_cast<size_t>(start + dot(p, step))] = c; });
     return out;
 }
 
@@ -56,26 +58,28 @@ Rotation turn_onto_face(Vec3i normal) {
 
 VoxelModel shifted_wrapping(const VoxelModel& model, Vec3i delta) {
     const Vec3i size = model.size();
+    Vec3i by;
+    for (int a = 0; a < 3; ++a) by[a] = ((delta[a] % size[a]) + size[a]) % size[a];
     VoxelModel out(size);
-    for_each_voxel(model, [&](Vec3i p, uint8_t c) {
-        Vec3i q = p + delta;
-        for (int a = 0; a < 3; ++a) q[a] = ((q[a] % size[a]) + size[a]) % size[a];
-        out.set(q, c);
-    });
+    for (int z = 0; z < size.z; ++z)
+        for (int y = 0; y < size.y; ++y) {
+            const uint8_t* from = model.row({0, y, z});
+            std::rotate_copy(from, from + (size.x - by.x) % size.x, from + size.x, out.row({0, (y + by.y) % size.y, (z + by.z) % size.z}));
+        }
     return out;
 }
 
 VoxelModel resized(const VoxelModel& model, Vec3i size, Vec3i content_offset) {
     VoxelModel out(size);
-    for_each_voxel(model, [&](Vec3i p, uint8_t c) {
-        if (const Vec3i q = p + content_offset; out.contains(q)) out.set(q, c);
-    });
+    const Box kept = overlap(moved(model.box(), content_offset), out.box());
+    for (int z = kept.lo.z; z < kept.hi.z; ++z)
+        for (int y = kept.lo.y; y < kept.hi.y && kept.size().x > 0; ++y) std::copy_n(model.row(Vec3i{kept.lo.x, y, z} - content_offset), kept.size().x, out.row({kept.lo.x, y, z}));
     return out;
 }
 
 VoxelModel fitted(const VoxelModel& model) {
     const auto b = content_bounds(model);
-    return b ? resized(model, b->hi - b->lo + Vec3i{1, 1, 1}, -b->lo) : model;
+    return b ? resized(model, b->size(), -b->lo) : model;
 }
 
 VoxelModel hollowed(const VoxelModel& model) {
@@ -88,22 +92,18 @@ VoxelModel hollowed(const VoxelModel& model) {
     return out;
 }
 
-VoxelModel upscaled(const VoxelModel& model, int factor) {
-    if (factor < 1 || factor > kMaxModelSize) throw InvalidArgument("scale factor out of range: " + std::to_string(factor));
-    VoxelModel out(model.size() * factor);
-    for_each_cell(out.size(), [&](Vec3i p) { out.set(p, model.at(p / factor)); });
-    return out;
-}
-
 VoxelModel scaled(const VoxelModel& model, Vec3i size) {
     VoxelModel out(size);
     const Vec3i from = model.size();
+    std::array<std::vector<int>, 3> source;
+    for (int a = 0; a < 3; ++a)
+        for (int i = 0; i < size[a]; ++i) source[static_cast<size_t>(a)].push_back((2 * i + 1) * from[a] / (2 * size[a]));
     size_t i = 0;
-    for_each_cell(size, [&](Vec3i p) {
-        Vec3i source;
-        for (int a = 0; a < 3; ++a) source[a] = (2 * p[a] + 1) * from[a] / (2 * size[a]);
-        out.cells()[i++] = model.at(source);
-    });
+    for (const int z : source[2])
+        for (const int y : source[1]) {
+            const uint8_t* row = model.row({0, y, z});
+            for (const int x : source[0]) out.cells()[i++] = row[x];
+        }
     return out;
 }
 
@@ -111,7 +111,7 @@ VoxelModel repeated(const VoxelModel& model, Vec3i counts) {
     const Vec3i size = model.size();
     if (std::min({counts.x, counts.y, counts.z}) < 1 || std::max({counts.x, counts.y, counts.z}) > kMaxModelSize) throw InvalidArgument("repeat counts must be 1 to " + std::to_string(kMaxModelSize));
     VoxelModel out(size * counts);
-    for_each_cell(counts, [&](Vec3i n) { for_each_voxel(model, [&](Vec3i p, uint8_t c) { out.set(p + n * size, c); }); });
+    for_each_cell({counts.x, out.size().y, out.size().z}, [&](Vec3i p) { std::copy_n(model.row({0, p.y % size.y, p.z % size.z}), size.x, out.row({p.x * size.x, p.y, p.z})); });
     return out;
 }
 
@@ -122,15 +122,27 @@ VoxelModel recolored(const VoxelModel& model, uint8_t from, uint8_t to) {
     return out;
 }
 
-std::optional<Patch> copy_cells(const VoxelModel& model, std::span<const Vec3i> cells) {
-    Vec3i lo = model.size(), hi{-1, -1, -1};
-    for (const Vec3i p : cells)
-        if (model.get(p) != 0) lo = min(lo, p), hi = max(hi, p);
-    if (hi.x < 0) return std::nullopt;
-    Patch patch{lo, VoxelModel(hi - lo + Vec3i{1, 1, 1})};
-    for (const Vec3i p : cells)
-        if (const uint8_t c = model.get(p)) patch.voxels.set(p - lo, c);
-    return patch;
+std::optional<Patch> lifted(const VoxelModel& model, const VoxelModel& marks) {
+    VoxelModel chosen = model;
+    for (size_t i = 0; i < marks.cells().size(); ++i)
+        if (!marks.cells()[i]) chosen.cells()[i] = 0;
+    const auto box = content_bounds(chosen);
+    if (!box) return std::nullopt;
+    return Patch{box->lo, resized(chosen, box->size(), -box->lo)};
+}
+
+VoxelModel without_marked(const VoxelModel& model, const VoxelModel& marks) {
+    VoxelModel out = model;
+    for (size_t i = 0; i < marks.cells().size(); ++i)
+        if (marks.cells()[i]) out.cells()[i] = 0;
+    return out;
+}
+
+VoxelModel painted(const VoxelModel& model, const VoxelModel& marks, uint8_t color) {
+    VoxelModel out = model;
+    for (size_t i = 0; i < marks.cells().size(); ++i)
+        if (marks.cells()[i] && out.cells()[i]) out.cells()[i] = color;
+    return out;
 }
 
 VoxelModel pasted(const VoxelModel& model, const Patch& patch) {
@@ -141,11 +153,10 @@ VoxelModel pasted(const VoxelModel& model, const Patch& patch) {
     return out;
 }
 
-VoxelModel moved_cells(const VoxelModel& model, std::span<const Vec3i> cells, Vec3i delta) {
-    auto patch = copy_cells(model, cells);
-    if (!patch) return model;
-    patch->origin = patch->origin + delta;
-    return pasted(erase(model, cells), *patch);
+VoxelModel marks_under(const Patch& patch, Vec3i model_size) {
+    VoxelModel marks = resized(patch.voxels, model_size, patch.origin);
+    for (uint8_t& c : marks.cells()) c = c ? 1 : 0;
+    return marks;
 }
 
 }  // namespace vxl

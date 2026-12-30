@@ -1,0 +1,62 @@
+# What goes wrong is said once, and leaves nothing half done.
+key B
+drag 0 45% 65% 62% 65%
+expect undo yes
+
+# A broken script says so and cannot run.
+dialog mistakes.vxscript
+key C
+press Edit##script
+press ##source
+chord Command+A
+type x <
+press Save as...##script
+expect error no
+press Edit##script
+press ##script
+press Checker
+drop mistakes.vxscript
+frames 2
+shot broken_script.png
+press Run on object
+expect error no
+chord Command+Z
+expect voxels 0
+chord Command+LeftShift+Z
+
+# A stamp that is not chosen yet, and the brush still works afterwards.
+key T
+key P
+press 3D
+click 53% 60%
+expect error yes
+key Escape
+expect error no
+key V
+click 53% 60%
+expect error no
+move 50% 20%
+frames 40
+expect resting yes
+
+# Two questions at once come one after the other.
+dialog mistakes.png
+press File
+press Palette
+press Save PNG...
+click 49% 75%
+dialog mistakes.vox
+press File
+press Save as...
+expect error no
+click 60% 65%
+expect title mistakes.vox (edited) - Voxeler
+drop mistakes.vox
+drop mistakes.png
+frames 2
+shot two_questions.png
+press Cancel
+frames 2
+press Cancel
+expect error no
+expect title mistakes.vox (edited) - Voxeler

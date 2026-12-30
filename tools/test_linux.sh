@@ -12,6 +12,7 @@ docker run --rm -v "$root":/src:ro -v "$1":/build -v "$2":/out voxeler-linux sh 
   ctest -j3 --output-on-failure > /build/test.log 2>&1 || failed=1
   wait $dump || failed=1
   tail -40 /build/test.log
-  echo "validation messages: $(cat /build/dump.log /build/Testing/Temporary/LastTest.log | grep -c "VUID" || true)"
-  grep -h "VUID" /build/dump.log | cut -c1-400 | sort | uniq -c | head -10
+  cat /build/dump.log /build/Testing/Temporary/LastTest.log | grep "VUID" > /build/validation.log && failed=1
+  echo "validation messages: $(wc -l < /build/validation.log)"
+  cut -c1-400 /build/validation.log | sort | uniq -c | head -10
   exit ${failed:-0}'

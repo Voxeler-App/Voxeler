@@ -1,0 +1,56 @@
+# Fields keep what was typed, wherever the next click goes, and only real changes make undo steps.
+press Animation
+press Clear
+expect undo no
+key B
+drag 0 45% 65% 62% 65%
+chord Command+Z
+expect undo no
+chord Command+LeftShift+Z
+
+# The name belongs to the object it was typed for, although the click selects another.
+press Duplicate
+press ##name
+chord Command+A
+type tower
+press Object 1
+expect name
+press tower
+expect name tower
+press ##name
+chord Command+A
+type spire
+key Tab
+expect name spire
+# Tab went on to the next field.
+frames 3
+key Escape
+chord Command+Z
+expect name tower
+
+# A typed position moves the object it was typed for. This is the X field.
+expect bounds 16 -16 0 48 16 32
+hold Command
+click 1047 389
+release Command
+frames 2
+chord Command+A
+type 40
+press Object 1
+expect bounds -16 -16 0 16 16 32
+press tower
+expect bounds 24 -16 0 56 16 32
+
+# Tab hides the others instead of walking through the buttons.
+press Voxel
+key Tab
+frames 3
+expect alone yes
+key Tab
+expect alone no
+
+# The Edit menu reaches the selection too.
+press Edit
+press Select all
+expect voxels 238
+expect selected 238

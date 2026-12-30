@@ -9,6 +9,8 @@
 namespace vxl {
 namespace {
 
+constexpr ImVec4 kProblem{0.98f, 0.55f, 0.45f, 1.0f};
+
 bool edit_text(const char* label, std::string& text, ImVec2 size) {
     const auto grow = [](ImGuiInputTextCallbackData* data) {
         if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
@@ -22,39 +24,55 @@ bool edit_text(const char* label, std::string& text, ImVec2 size) {
 }
 
 // Seen from the front right and above, nearest voxels last.
-void draw_solid(const VoxelModel& pattern, const Palette& palette, ImVec2 area) {
+std::vector<StampFace> stamp_faces(const VoxelModel& pattern, const Palette& palette, ImVec2 area) {
     constexpr int kMostCells = 40;
     constexpr float kWide = 0.866f, kSlope = 0.5f;
     const Vec3i full = pattern.size();
     const int step = (std::max({full.x, full.y, full.z}) + kMostCells - 1) / kMostCells;
     const Vec3i size = (full + Vec3i{step - 1, step - 1, step - 1}) / step;
     const auto cell = [&](Vec3i p) { return pattern.get(p * step); };
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(area);
     const Vec3f s = to_float(size);
     const float scale = std::min({area.x / ((s.x + s.y) * kWide), area.y / ((s.x + s.y) * kSlope + s.z), 14.0f});
-    const ImVec2 corner{origin.x + (area.x - (s.x + s.y) * kWide * scale) * 0.5f, origin.y + (area.y + (s.y * kSlope + s.z - s.x * kSlope) * scale) * 0.5f};
+    const ImVec2 corner{(area.x - (s.x + s.y) * kWide * scale) * 0.5f, (area.y + (s.y * kSlope + s.z - s.x * kSlope) * scale) * 0.5f};
     const auto at = [&](Vec3i p) {
         const Vec3f v = to_float(p);
         return ImVec2{corner.x + (v.x + v.y) * kWide * scale, corner.y + ((v.x - v.y) * kSlope - v.z) * scale};
     };
-    ImDrawList* draw = ImGui::GetWindowDrawList();
+    std::vector<StampFace> out;
     const auto side = [&](Rgba c, float light, Vec3i p, Vec3i u, Vec3i v) {
         const auto channel = [&](uint8_t x) { return static_cast<int>(static_cast<float>(x) * light); };
-        draw->AddQuadFilled(at(p), at(p + u), at(p + u + v), at(p + v), IM_COL32(channel(c.r), channel(c.g), channel(c.b), 255));
+        out.push_back({{at(p), at(p + u), at(p + u + v), at(p + v)}, IM_COL32(channel(c.r), channel(c.g), channel(c.b), 255)});
     };
-    constexpr Vec3i x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+    constexpr Vec3i x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1}, toward{1, -1, 1};
+    const auto covered = [&](Vec3i p) {
+        for (Vec3i q = p + toward; q.x < size.x && q.y >= 0 && q.z < size.z; q = q + toward)
+            if (cell(q) != 0) return true;
+        return false;
+    };
     for (int i = 0; i < size.x; ++i)
         for (int j = size.y - 1; j >= 0; --j)
             for (int k = 0; k < size.z; ++k) {
                 const Vec3i p{i, j, k};
                 const uint8_t color = cell(p);
-                if (color == 0) continue;
+                if (color == 0 || covered(p)) continue;
                 const Rgba c = palette[color];
                 if (cell(p + z) == 0) side(c, 1.0f, p + z, x, y);
                 if (cell(p - y) == 0) side(c, 0.8f, p, x, z);
                 if (cell(p + x) == 0) side(c, 0.62f, p + x, y, z);
             }
+    return out;
+}
+
+void draw_faces(std::span<const StampFace> faces, ImVec2 area) {
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(area);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    for (const StampFace& f : faces) {
+        const auto& p = f.corners;
+        draw->PrimReserve(6, 4);
+        draw->PrimQuadUV({o.x + p[0].x, o.y + p[0].y}, {o.x + p[1].x, o.y + p[1].y}, {o.x + p[2].x, o.y + p[2].y}, {o.x + p[3].x, o.y + p[3].y}, uv, uv, uv, uv, f.color);
+    }
 }
 
 }  // namespace
@@ -124,7 +142,10 @@ void App::flat_stamp_controls() {
 void App::solid_stamp_controls() {
     BrushSettings& b = editor_.brush;
     if (b.pattern) {
-        draw_solid(*b.pattern, editor_.document().palette, {ImGui::GetContentRegionAvail().x, 130.0f});
+        const ImVec2 area{ImGui::GetContentRegionAvail().x, 130.0f};
+        const Palette& palette = editor_.document().palette;
+        if (stamp_picture_.pattern != b.pattern || stamp_picture_.palette != palette || stamp_picture_.width != area.x) stamp_picture_ = {b.pattern, palette, area.x, stamp_faces(*b.pattern, palette, area)};
+        draw_faces(stamp_picture_.faces, area);
         const Vec3i s = b.pattern->size();
         ImGui::TextDisabled("%d x %d x %d", s.x, s.y, s.z);
     } else {
@@ -157,13 +178,18 @@ void App::script_controls() {
     if (ImGui::Button("Edit##script", {half, 0.0f})) script_open_ = !script_open_;
     ImGui::SameLine();
     if (ImGui::Button("Open...##script", {half, 0.0f})) load_dialog({"Voxeler script", "vxscript"});
+    if (!script_error_.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kProblem, "%s", script_error_.c_str());
+        ImGui::PopTextWrapPos();
+    }
     if (!b.script) return;
     for (size_t i = 0; i < b.script->arguments.size(); ++i) {
         const ScriptArgument& a = b.script->arguments[i];
         ImGui::SetNextItemWidth(-60.0f);
         ImGui::SliderFloat(a.name.c_str(), &b.script_values[i], a.low, a.high, a.whole ? "%.0f" : "%.2f", ImGuiSliderFlags_AlwaysClamp);
     }
-    ImGui::BeginDisabled(editor_.active_node() < 0);
+    ImGui::BeginDisabled(editor_.active_node() < 0 || !script_error_.empty());
     if (ImGui::Button(editor_.has_selection() ? "Run on selection" : "Run on object", {-1.0f, 0.0f})) editor_.run_script_on_model();
     ImGui::SetNextItemWidth(half);
     ImGui::DragInt("##frames", &script_frames_, 0.2f, 1, 240, "%d frames", ImGuiSliderFlags_AlwaysClamp);
@@ -182,7 +208,7 @@ void App::script_window() {
         const float below = ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() * 5.0f;
         if (edit_text("##source", script_source_, {-1.0f, -below})) compile_current_script();
         if (script_error_.empty()) ImGui::TextDisabled("Ready");
-        else ImGui::TextColored({0.98f, 0.55f, 0.45f, 1.0f}, "%s", script_error_.c_str());
+        else ImGui::TextColored(kProblem, "%s", script_error_.c_str());
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("x y z  sx sy sz  color old frame pi  |  %s", kScriptFunctions);
         ImGui::PopTextWrapPos();

@@ -44,86 +44,53 @@ std::string color_text(Vec3f c) {
     return out;
 }
 
+// Where the file keeps each setting. Kinds that need more than reading and writing are handled below.
+template <typename T>
+struct Entry {
+    const char *object, *key;
+    T RenderSettings::*field;
+};
+constexpr Entry<float> kNumbers[]{
+    {"_inf", "_i", &RenderSettings::sun_intensity}, {"_inf", "_area", &RenderSettings::sun_size},
+    {"_uni", "_i", &RenderSettings::sky_intensity}, {"_ibl", "_i", &RenderSettings::image_intensity}, {"_ibl", "_rot", &RenderSettings::image_rotation},
+    {"_atm", "_ray_d", &RenderSettings::rayleigh}, {"_atm", "_mie_d", &RenderSettings::mie}, {"_atm", "_mie_g", &RenderSettings::mie_forward}, {"_atm", "_o3_d", &RenderSettings::ozone},
+    {"_fog_uni", "_d", &RenderSettings::fog}, {"_fog_uni", "_g", &RenderSettings::fog_forward}, {"_vxl_fog", "_height", &RenderSettings::fog_height},
+    {"_bloom", "_mix", &RenderSettings::bloom_mix}, {"_bloom", "_scale", &RenderSettings::bloom_size}, {"_bloom", "_aspect", &RenderSettings::bloom_stretch}, {"_bloom", "_threshold", &RenderSettings::bloom_threshold},
+    {"_grid", "_spacing", &RenderSettings::grid_spacing}, {"_grid", "_width", &RenderSettings::grid_width}, {"_edge", "_width", &RenderSettings::edge_width},
+    {"_lens", "_fov", &RenderSettings::field_of_view}, {"_lens", "_blade_r", &RenderSettings::blade_rotation}, {"_vxl_lens", "_radius", &RenderSettings::aperture},
+    {"_film", "_expo", &RenderSettings::exposure}, {"_film", "_gam", &RenderSettings::gamma}, {"_film", "_vig", &RenderSettings::vignette}};
+constexpr Entry<Vec3f> kColors[]{
+    {"_inf", "_k", &RenderSettings::sun_color}, {"_uni", "_k", &RenderSettings::sky_color},
+    {"_atm", "_ray_k", &RenderSettings::rayleigh_color}, {"_atm", "_mie_k", &RenderSettings::mie_color}, {"_atm", "_o3_k", &RenderSettings::ozone_color},
+    {"_fog_uni", "_k", &RenderSettings::fog_color}, {"_bg", "_color", &RenderSettings::backdrop_color}, {"_grid", "_color", &RenderSettings::grid_color},
+    {"_edge", "_color", &RenderSettings::edge_color}, {"_ground", "_color", &RenderSettings::ground_color}};
+constexpr Entry<bool> kFlags[]{
+    {"_inf", "_disk", &RenderSettings::sun_disk}, {"_film", "_aces", &RenderSettings::filmic},
+    {"_setting", "_ground", &RenderSettings::ground}, {"_setting", "_grid", &RenderSettings::show_grid}, {"_setting", "_edge", &RenderSettings::show_edges}};
+
 }  // namespace
 
 RenderSettings render_settings_from(const std::vector<Dict>& objects) {
     RenderSettings s;
-    if (const Dict* d = find_object(objects, "_inf")) {
-        s.sun_intensity = number_or(*d, "_i", s.sun_intensity);
-        s.sun_color = color_or(*d, "_k", s.sun_color);
-        const auto angles = numbers<2>(*d, "_angle", {s.sun_elevation, s.sun_azimuth});
-        s.sun_elevation = angles[0];
-        s.sun_azimuth = angles[1];
-        s.sun_size = number_or(*d, "_area", s.sun_size);
-        s.sun_disk = number_or(*d, "_disk", 0.0f) != 0.0f;
-    }
-    if (const Dict* d = find_object(objects, "_uni")) {
-        s.sky_intensity = number_or(*d, "_i", s.sky_intensity);
-        s.sky_color = color_or(*d, "_k", s.sky_color);
-    }
-    if (const Dict* d = find_object(objects, "_ibl")) {
-        s.image_intensity = number_or(*d, "_i", s.image_intensity);
-        s.image_rotation = number_or(*d, "_rot", s.image_rotation);
-    }
-    if (const Dict* d = find_object(objects, "_env")) {
-        const float mode = number_or(*d, "_mode", 0.0f);
-        s.sky = mode == 2.0f ? SkyKind::Atmosphere : (mode == 1.0f ? SkyKind::Image : SkyKind::Uniform);
-    }
-    if (const Dict* d = find_object(objects, "_atm")) {
-        s.rayleigh = number_or(*d, "_ray_d", s.rayleigh);
-        s.rayleigh_color = color_or(*d, "_ray_k", s.rayleigh_color);
-        s.mie = number_or(*d, "_mie_d", s.mie);
-        s.mie_color = color_or(*d, "_mie_k", s.mie_color);
-        s.mie_forward = number_or(*d, "_mie_g", s.mie_forward);
-        s.ozone = number_or(*d, "_o3_d", s.ozone);
-        s.ozone_color = color_or(*d, "_o3_k", s.ozone_color);
-    }
-    if (const Dict* d = find_object(objects, "_fog_uni")) {
-        s.fog = number_or(*d, "_d", s.fog);
-        s.fog_color = color_or(*d, "_k", s.fog_color);
-        s.fog_forward = number_or(*d, "_g", s.fog_forward);
-    }
-    if (const Dict* d = find_object(objects, "_vxl_fog")) s.fog_height = number_or(*d, "_height", s.fog_height);
-    if (const Dict* d = find_object(objects, "_bloom")) {
-        s.bloom_mix = number_or(*d, "_mix", s.bloom_mix);
-        s.bloom_size = number_or(*d, "_scale", s.bloom_size);
-        s.bloom_stretch = number_or(*d, "_aspect", s.bloom_stretch);
-        s.bloom_threshold = number_or(*d, "_threshold", s.bloom_threshold);
-    }
-    if (const Dict* d = find_object(objects, "_bg")) s.backdrop_color = color_or(*d, "_color", s.backdrop_color);
-    if (const Dict* d = find_object(objects, "_grid")) {
-        s.grid_color = color_or(*d, "_color", s.grid_color);
-        s.grid_spacing = number_or(*d, "_spacing", s.grid_spacing);
-        s.grid_width = number_or(*d, "_width", s.grid_width);
-    }
-    if (const Dict* d = find_object(objects, "_edge")) {
-        s.edge_color = color_or(*d, "_color", s.edge_color);
-        s.edge_width = number_or(*d, "_width", s.edge_width);
-    }
-    if (const Dict* d = find_object(objects, "_lens")) {
-        s.field_of_view = number_or(*d, "_fov", s.field_of_view);
-        s.blades = static_cast<int>(std::clamp(number_or(*d, "_blade_n", 0.0f), 0.0f, 16.0f));
-        s.blade_rotation = number_or(*d, "_blade_r", s.blade_rotation);
-    }
-    if (const Dict* d = find_object(objects, "_film")) {
-        s.exposure = number_or(*d, "_expo", s.exposure);
-        s.filmic = number_or(*d, "_aces", 1.0f) != 0.0f;
-        s.gamma = number_or(*d, "_gam", s.gamma);
-        s.vignette = number_or(*d, "_vig", s.vignette);
-    }
-    if (const Dict* d = find_object(objects, "_ground")) s.ground_color = color_or(*d, "_color", s.ground_color);
-    if (const Dict* d = find_object(objects, "_setting")) {
-        const auto on = [&](const char* key, float missing) { return number_or(*d, key, missing) != 0.0f; };
-        s.ground = on("_ground", 1.0f);
-        s.show_grid = on("_grid", 0.0f);
-        s.show_edges = on("_edge", 0.0f);
-        s.backdrop = on("_bg_a", 0.0f) ? Backdrop::Transparent : (on("_bg_c", 0.0f) ? Backdrop::Color : Backdrop::Sky);
-    }
-    if (const Dict* d = find_object(objects, "_bounce")) {
-        s.bounces = static_cast<int>(std::clamp(number_or(*d, "_specular", 5.0f), 1.0f, 16.0f));
-        s.scatter_bounces = static_cast<int>(std::clamp(number_or(*d, "_scatter", 5.0f), 1.0f, 64.0f));
-    }
-    if (const Dict* d = find_object(objects, "_vxl_lens")) s.aperture = number_or(*d, "_radius", s.aperture);
+    const Dict none;
+    const auto object = [&](const char* type) -> const Dict& {
+        const Dict* d = find_object(objects, type);
+        return d ? *d : none;
+    };
+    for (const auto& e : kNumbers) s.*e.field = number_or(object(e.object), e.key, s.*e.field);
+    for (const auto& e : kColors) s.*e.field = color_or(object(e.object), e.key, s.*e.field);
+    for (const auto& e : kFlags) s.*e.field = number_or(object(e.object), e.key, s.*e.field ? 1.0f : 0.0f) != 0.0f;
+    const auto angles = numbers<2>(object("_inf"), "_angle", {s.sun_elevation, s.sun_azimuth});
+    s.sun_elevation = angles[0];
+    s.sun_azimuth = angles[1];
+    const float mode = number_or(object("_env"), "_mode", 0.0f);
+    s.sky = mode == 2.0f ? SkyKind::Atmosphere : (mode == 1.0f ? SkyKind::Image : SkyKind::Uniform);
+    const auto on = [&](const char* key) { return number_or(object("_setting"), key, 0.0f) != 0.0f; };
+    s.backdrop = on("_bg_a") ? Backdrop::Transparent : (on("_bg_c") ? Backdrop::Color : Backdrop::Sky);
+    const auto whole = [&](const char* type, const char* key, int missing, float low, float high) { return static_cast<int>(std::clamp(number_or(object(type), key, static_cast<float>(missing)), low, high)); };
+    s.blades = whole("_lens", "_blade_n", s.blades, 0.0f, 16.0f);
+    s.bounces = whole("_bounce", "_specular", s.bounces, 1.0f, 16.0f);
+    s.scatter_bounces = whole("_bounce", "_scatter", s.scatter_bounces, 1.0f, 64.0f);
     s.fog = std::clamp(s.fog, 0.0f, 1.0f);
     s.fog_height = std::clamp(s.fog_height, 0.01f, 10.0f);
     s.grid_spacing = std::clamp(s.grid_spacing, 1.0f, 256.0f);
@@ -134,65 +101,17 @@ RenderSettings render_settings_from(const std::vector<Dict>& objects) {
 
 std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const RenderSettings& s) {
     std::vector<Dict> out = objects;
-    Dict& sun = object_ref(out, "_inf");
-    sun["_i"] = number_text(s.sun_intensity);
-    sun["_k"] = color_text(s.sun_color);
-    sun["_angle"] = number_text(s.sun_elevation) + " " + number_text(s.sun_azimuth);
-    sun["_area"] = number_text(s.sun_size);
-    sun["_disk"] = s.sun_disk ? "1" : "0";
-    Dict& sky = object_ref(out, "_uni");
-    sky["_i"] = number_text(s.sky_intensity);
-    sky["_k"] = color_text(s.sky_color);
-    Dict& image = object_ref(out, "_ibl");
-    image["_i"] = number_text(s.image_intensity);
-    image["_rot"] = number_text(s.image_rotation);
+    const auto flag = [](bool on) { return on ? "1" : "0"; };
+    for (const auto& e : kNumbers) object_ref(out, e.object)[e.key] = number_text(s.*e.field);
+    for (const auto& e : kColors) object_ref(out, e.object)[e.key] = color_text(s.*e.field);
+    for (const auto& e : kFlags) object_ref(out, e.object)[e.key] = flag(s.*e.field);
+    object_ref(out, "_inf")["_angle"] = number_text(s.sun_elevation) + " " + number_text(s.sun_azimuth);
     object_ref(out, "_env")["_mode"] = s.sky == SkyKind::Atmosphere ? "2" : (s.sky == SkyKind::Image ? "1" : "0");
-    Dict& air = object_ref(out, "_atm");
-    air["_ray_d"] = number_text(s.rayleigh);
-    air["_ray_k"] = color_text(s.rayleigh_color);
-    air["_mie_d"] = number_text(s.mie);
-    air["_mie_k"] = color_text(s.mie_color);
-    air["_mie_g"] = number_text(s.mie_forward);
-    air["_o3_d"] = number_text(s.ozone);
-    air["_o3_k"] = color_text(s.ozone_color);
-    Dict& fog = object_ref(out, "_fog_uni");
-    fog["_d"] = number_text(s.fog);
-    fog["_k"] = color_text(s.fog_color);
-    fog["_g"] = number_text(s.fog_forward);
-    object_ref(out, "_vxl_fog")["_height"] = number_text(s.fog_height);
-    Dict& bloom = object_ref(out, "_bloom");
-    bloom["_mix"] = number_text(s.bloom_mix);
-    bloom["_scale"] = number_text(s.bloom_size);
-    bloom["_aspect"] = number_text(s.bloom_stretch);
-    bloom["_threshold"] = number_text(s.bloom_threshold);
-    object_ref(out, "_bg")["_color"] = color_text(s.backdrop_color);
-    Dict& grid = object_ref(out, "_grid");
-    grid["_color"] = color_text(s.grid_color);
-    grid["_spacing"] = number_text(s.grid_spacing);
-    grid["_width"] = number_text(s.grid_width);
-    Dict& edge = object_ref(out, "_edge");
-    edge["_color"] = color_text(s.edge_color);
-    edge["_width"] = number_text(s.edge_width);
-    Dict& lens = object_ref(out, "_lens");
-    lens["_fov"] = number_text(s.field_of_view);
-    lens["_blade_n"] = std::to_string(s.blades);
-    lens["_blade_r"] = number_text(s.blade_rotation);
-    Dict& film = object_ref(out, "_film");
-    film["_expo"] = number_text(s.exposure);
-    film["_aces"] = s.filmic ? "1" : "0";
-    film["_gam"] = number_text(s.gamma);
-    film["_vig"] = number_text(s.vignette);
-    object_ref(out, "_ground")["_color"] = color_text(s.ground_color);
-    Dict& shown = object_ref(out, "_setting");
-    shown["_ground"] = s.ground ? "1" : "0";
-    shown["_grid"] = s.show_grid ? "1" : "0";
-    shown["_edge"] = s.show_edges ? "1" : "0";
-    shown["_bg_c"] = s.backdrop == Backdrop::Color ? "1" : "0";
-    shown["_bg_a"] = s.backdrop == Backdrop::Transparent ? "1" : "0";
-    Dict& paths = object_ref(out, "_bounce");
-    paths["_specular"] = std::to_string(s.bounces);
-    paths["_scatter"] = std::to_string(s.scatter_bounces);
-    object_ref(out, "_vxl_lens")["_radius"] = number_text(s.aperture);
+    object_ref(out, "_setting")["_bg_c"] = flag(s.backdrop == Backdrop::Color);
+    object_ref(out, "_setting")["_bg_a"] = flag(s.backdrop == Backdrop::Transparent);
+    object_ref(out, "_lens")["_blade_n"] = std::to_string(s.blades);
+    object_ref(out, "_bounce")["_specular"] = std::to_string(s.bounces);
+    object_ref(out, "_bounce")["_scatter"] = std::to_string(s.scatter_bounces);
     return out;
 }
 

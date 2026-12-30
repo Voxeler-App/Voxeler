@@ -81,12 +81,14 @@ struct RawChunk {
 
 inline constexpr int kRootNode = 0;
 
-// Value type. Models are shared and immutable, so copies are cheap and undo is a list of documents.
+using Materials = std::array<Dict, 256>;  // by color
+
+// Value type. Models and materials are shared and immutable, so copies are cheap and undo is a list of documents.
 struct Document {
     int version = 150;
     std::vector<ModelPtr> models;
     Palette palette{};
-    std::array<Dict, 256> materials{};
+    std::shared_ptr<const Materials> materials = std::make_shared<Materials>();
     std::map<int, SceneNode> nodes;
     std::vector<Layer> layers;
     std::vector<Dict> render_objects;

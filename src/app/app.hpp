@@ -5,13 +5,20 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <variant>
 
 #include "core/import.hpp"
 #include "editor.hpp"
 #include "render/renderer.hpp"
+#include "live_render.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
+
+struct StampFace {
+    std::array<ImVec2, 4> corners;
+    ImU32 color = 0;
+};
 
 class App {
 public:
@@ -23,7 +30,7 @@ public:
     bool finished() const { return finished_; }
     void open(const std::filesystem::path& path);
     const Editor& editor() const { return editor_; }
-    int render_samples() const { return renderer_.samples(); }
+    int render_samples() const { return exporting_ ? exporting_->picture.samples() : live_.samples(); }
     const std::string& error() const { return error_; }
     bool exporting() const { return exporting_.has_value(); }
     ImVec2 view_origin() const { return view_origin_; }
@@ -44,6 +51,7 @@ private:
         size_t done = 0;
         int frame_before = 0;
         Image sheet{};
+        Picture picture{};
     };
 
     static Document fresh_document();
@@ -52,6 +60,7 @@ private:
     void menu_bar();
     void sculpt_tools();
     void choose_tool(Tool tool);
+    void take_brush();
     void toggle_moving();
     void choose_action(Action action);
     void stamp_controls();
@@ -94,14 +103,22 @@ private:
     void object_overlay();
     void brush_overlay(const Ray& ray);
     void outline_box(Vec3f low, Vec3f high, unsigned color, float thickness);
-    const std::optional<WorldBounds>& selection_box();
-    int hovered_axis() const;
+    const std::optional<Box>& selection_box();
+    // The handles for moving objects, on screen.
+    struct Arrow {
+        ImVec2 from, to;
+        bool shown = false;
+    };
+    std::array<Arrow, 3> arrows_on(const Box& bounds) const;
+    int hovered_axis(const std::array<Arrow, 3>& arrows) const;
+    void set_mode(Mode mode);
     void draw_view();
+    void draw_sculpt();
+    void draw_render();
+    void sync_objects();
     void sync_scene();
-    void sync_whole_scene();
-    void sync_sculpt();
+    void continue_export(RenderSettings settings);
     void cancel_drag();
-    void sync_render();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
     ImVec2 to_view(ImVec2 screen) const;
     ImVec2 to_screen(const ScreenPoint& p) const;
@@ -127,18 +144,22 @@ private:
     void load_dialog(const platform::FileType& type);
     void import_voxels(std::span<const ColoredVoxel> voxels, const std::filesystem::path& path);
     void import_points(const std::filesystem::path& path);
+    void add_document(const Document& doc, const std::filesystem::path& path);
     void add_vox_dialog();
     void open_pattern(const std::filesystem::path& path);
     void open_palette(const platform::FileType& type);
     void apply_palette(const Palette& palette);
     void use_picture_palette(const Image& picture);
-    void save_palette(const std::string& extension);
-    void export_mesh(const std::string& extension);
+    void save_palette_image();
+    void save_palette_text();
+    void export_obj();
+    void export_ply();
+    void export_gltf();
     void export_layers();
     void use_script(const std::string& name, const std::string& source);
     void compile_current_script();
     void save_script();
-    std::optional<std::filesystem::path> choose_target(const platform::FileType& type, const std::string& fallback_stem);
+    std::optional<std::filesystem::path> choose_target(const platform::FileType& type, const std::string& fallback_stem, const std::string& suffix = {});
 
     // Rendering to files
     void export_image();
@@ -146,7 +167,7 @@ private:
     void export_animation();
     void export_sprites();
     void start_export(ImageExport job);
-    void finish_shot();
+    void finish_shot(const RenderSettings& settings);
     void stop_export();
     void update_title();
     void keep_layout();
@@ -176,32 +197,53 @@ private:
     float drag_offset_ = 0.0f;
     Combine combine_ = Combine::Replace;
 
-    BrickMap map_;
-    int synced_revision_ = -1;
-    Mode synced_mode_ = Mode::Sculpt;
     // What the GPU holds, to skip work when nothing visible changed.
     struct Placed {
         Instance instance;
         ModelPtr model;
         friend bool operator==(const Placed&, const Placed&) = default;
     };
-    std::vector<Placed> shown_, shown_others_;
-    bool shown_marked_ = false;
+    struct TracedScene {
+        std::vector<Placed> objects;
+        std::shared_ptr<const Materials> materials;
+        friend bool operator==(const TracedScene& a, const TracedScene& b) { return a.objects == b.objects && (a.materials == b.materials || *a.materials == *b.materials); }
+    };
     std::vector<Placed> placed(std::span<const Instance> instances) const;
-    Vec3i box_low_{}, box_high_{};
-    std::optional<WorldBounds> selection_box_;
+    void show_palette();
+    int objects_revision_ = -1, scene_revision_ = -1;
+    std::vector<Placed> shown_others_;
+    std::optional<TracedScene> shown_scene_;
+    std::optional<Palette> shown_palette_;
+    Placement placement_;
+    // What the view texture shows.
+    struct SculptShot {
+        const gpu::Texture* target;
+        int revision;
+        Camera camera;
+        EditViewOptions options;
+        friend bool operator==(const SculptShot&, const SculptShot&) = default;
+    };
+    std::optional<SculptShot> shown_;  // what the view texture holds, unless a render does
+    std::optional<Box> selection_box_;
     int selection_box_for_ = -1;
 
     Camera rendered_camera_;
-    RenderSettings rendered_settings_;
+    LiveRender live_{device_, renderer_};
+    bool refining_ = false;
     int max_samples_ = 512;
     bool denoise_ = true;
     int image_width_ = 1920, image_height_ = 1080;
     std::optional<ImageExport> exporting_;
-    int samples_per_frame_ = 1;
     int turntable_frames_ = 60;
     int sprite_size_ = 64, sprite_directions_ = 4;
 
+    struct StampPicture {
+        ModelPtr pattern;
+        Palette palette{};
+        float width = 0.0f;
+        std::vector<StampFace> faces;
+    };
+    StampPicture stamp_picture_;
     std::string script_name_, script_source_, script_error_;
     bool script_open_ = false;
     int script_frames_ = 8;

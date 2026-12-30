@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 
 #include "core/errors.hpp"
 #include "core/material.hpp"
@@ -11,24 +12,17 @@
 namespace vxl {
 namespace {
 
-using Vec4 = std::array<float, 4>;
-using Vec4i = std::array<int32_t, 4>;
-
 constexpr int kEmitterRow = 2048;
 
 Vec4 vec4(Vec3f v, float w) { return {v.x, v.y, v.z, w}; }
 
 struct EditUniforms {
     Vec4 eye, right, up, forward, resolution;
+    std::array<Vec4, 3> to_model;
     Vec4i bricks;
-    Vec4 box_low, box_high, background;
+    Vec4 box, background;
     Vec4i other_bricks;
     Vec4 other_shift;
-};
-struct TraceUniforms {
-    Vec4 eye, right, up, forward, resolution;
-    Vec4i bricks, counters;
-    Vec4 sun, sun_light, sky_light, ground, fog, fog_shape, backdrop, grid, edge, lens;
 };
 struct DenoiseUniforms {
     Vec4i step;
@@ -45,7 +39,7 @@ std::span<const std::byte> bytes(const std::vector<T>& v) {
     return std::as_bytes(std::span<const T>(v));
 }
 
-std::vector<Vec4> material_rows(const std::array<Dict, 256>& materials) {
+std::vector<Vec4> material_rows(const Materials& materials) {
     std::vector<Vec4> rows(512);
     for (size_t i = 0; i < 256; ++i) {
         const Material m = material_from(materials[i]);
@@ -56,7 +50,7 @@ std::vector<Vec4> material_rows(const std::array<Dict, 256>& materials) {
 }
 
 // Every emissive voxel with an open side, so light sampling and random hits agree on the light set.
-std::vector<Vec4> emitter_list(const BrickMap& map, const std::array<Dict, 256>& materials) {
+std::vector<Vec4> emitter_list(const BrickMap& map, const Materials& materials) {
     std::array<bool, 256> emits{}, clear{};
     clear[0] = true;
     for (size_t i = 1; i < 256; ++i) {
@@ -107,7 +101,10 @@ Renderer::Renderer(gpu::Device& device, gpu::Format output_format) : device_(dev
     film_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::film_frag, {output_format}, 2});
     upload_sky(picture_, {1, 1, {0.0f, 0.0f, 0.0f}});
     no_bloom_ = device.create_texture({{1, 1, 1}, Format::RGBA32F});
-    device.upload(no_bloom_, bytes(std::vector<Vec4>(1)));
+    device.upload_all(no_bloom_, bytes(std::vector<Vec4>(1)));
+    palette_ = device.create_texture({{256, 1, 1}, Format::RGBA8});
+    materials_ = device.create_texture({{256, 2, 1}, Format::RGBA32F});
+    set_model(nullptr, nullptr);
     set_surroundings(brickmap_of_instances({}, {}));
 }
 
@@ -115,34 +112,63 @@ void Renderer::ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc) {
     if (!texture || texture->desc().size != desc.size) texture = device_.create_texture(desc);
 }
 
-void Renderer::upload_voxels(VoxelTextures& voxels, const BrickMap& map) {
+void Renderer::upload_index(VoxelTextures& voxels, const BrickMap& map) {
     ensure(voxels.index, {map.bricks, gpu::Format::R32Uint, true});
-    ensure(voxels.atlas, {map.atlas_size, gpu::Format::RG8Uint, true});
-    device_.upload(voxels.index, bytes(map.index));
-    device_.upload(voxels.atlas, bytes(map.atlas));
+    device_.upload_all(voxels.index, bytes(map.index));
     voxels.origin = map.origin;
     voxels.bricks = map.bricks;
 }
 
-void Renderer::set_voxels(const BrickMap& map) {
-    upload_voxels(scene_, map);
-    restart_render();
+// Bricks next to each other in the atlas go as one block. `ids` are ascending.
+void Renderer::upload_bricks(const gpu::TexturePtr& atlas, const BrickMap& map, std::span<const uint32_t> ids) {
+    std::vector<gpu::TexelBlock> blocks;
+    for (size_t i = 0; i < ids.size();) {
+        const uint32_t first = ids[i];
+        uint32_t count = 1;
+        while (i + count < ids.size() && ids[i + count] == first + count && (first + count) % kAtlasDepth != 0) ++count;
+        blocks.push_back({atlas_cell(first), {kBrickSize, kBrickSize, kBrickSize * static_cast<int>(count)}, std::as_bytes(std::span(&map.atlas[first], count))});
+        i += count;
+    }
+    if (!blocks.empty()) device_.upload(atlas, blocks);
 }
 
-void Renderer::set_surroundings(const BrickMap& map) { upload_voxels(surroundings_, map); }
+void Renderer::upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t room) {
+    ensure(voxels.atlas, {atlas_size(room), gpu::Format::RG8Uint, true});
+    std::vector<uint32_t> all(map.atlas.size());
+    std::iota(all.begin(), all.end(), 0u);
+    upload_index(voxels, map);
+    upload_bricks(voxels.atlas, map, all);
+}
 
-void Renderer::set_colors(const BrickMap& map, const Palette& palette, const std::array<Dict, 256>& materials) {
-    ensure(scene_.palette, {{256, 1, 1}, gpu::Format::RGBA8});
-    ensure(scene_.materials, {{256, 2, 1}, gpu::Format::RGBA32F});
-    device_.upload(scene_.palette, std::as_bytes(std::span(palette)));
-    device_.upload(scene_.materials, bytes(material_rows(materials)));
+void Renderer::set_model(ModelPtr model, ModelPtr marks) {
+    const ModelBricks::Change change = model_bricks_.show(std::move(model), std::move(marks));
+    const BrickMap& map = model_bricks_.map();
+    if (!model_.atlas || model_.bricks != map.bricks) {
+        // Room for a full model, at most 32 MB, so strokes keep the texture.
+        upload_voxels(model_, map, static_cast<size_t>(volume(map.bricks)));
+        return;
+    }
+    if (change.index) upload_index(model_, map);
+    upload_bricks(model_.atlas, map, change.bricks);
+}
+
+void Renderer::set_surroundings(const BrickMap& map) { upload_voxels(surroundings_, map, map.atlas.size()); }
+
+void Renderer::set_palette(const Palette& palette) {
+    device_.upload_all(palette_, std::as_bytes(std::span(palette)));
+    ++scene_version_;
+}
+
+void Renderer::set_scene(const BrickMap& map, const Materials& materials) {
+    upload_voxels(scene_, map, map.atlas.size());
+    device_.upload_all(materials_, bytes(material_rows(materials)));
     std::vector<Vec4> emitters = emitter_list(map, materials);
-    scene_.emitter_count = static_cast<int>(emitters.size());
-    const int rows = std::max(1, (scene_.emitter_count + kEmitterRow - 1) / kEmitterRow);
+    emitter_count_ = static_cast<int>(emitters.size());
+    const int rows = std::max(1, (emitter_count_ + kEmitterRow - 1) / kEmitterRow);
     emitters.resize(static_cast<size_t>(rows) * kEmitterRow);
-    ensure(scene_.emitters, {{kEmitterRow, rows, 1}, gpu::Format::RGBA32F});
-    device_.upload(scene_.emitters, bytes(emitters));
-    restart_render();
+    ensure(emitters_, {{kEmitterRow, rows, 1}, gpu::Format::RGBA32F});
+    device_.upload_all(emitters_, bytes(emitters));
+    ++scene_version_;
 }
 
 void Renderer::upload_sky(Sky& sky, const SkyImage& image) {
@@ -178,152 +204,185 @@ void Renderer::upload_sky(Sky& sky, const SkyImage& image) {
     const Vec3i size{image.width, image.height, 1};
     ensure(sky.image, {size, gpu::Format::RGBA32F});
     ensure(sky.cdf, {size, gpu::Format::RGBA32F});
-    device_.upload(sky.image, bytes(texels));
-    device_.upload(sky.cdf, bytes(cdf));
+    device_.upload_all(sky.image, bytes(texels));
+    device_.upload_all(sky.cdf, bytes(cdf));
 }
 
 void Renderer::set_sky_image(const SkyImage& image) {
     upload_sky(picture_, image);
     has_sky_image_ = true;
-    restart_render();
+    ++scene_version_;
 }
 
-void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camera, Vec3i box_low, Vec3i box_high, const EditViewOptions& options) {
+void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camera, const Placement& placement, const EditViewOptions& options) {
     const Vec3i size = target->desc().size;
     const CameraFrame f = camera_frame(camera, static_cast<float>(size.x) / static_cast<float>(size.y));
-    const Vec3f origin = to_float(scene_.origin);
-    const EditUniforms u{vec4(f.eye - origin, f.orthographic ? 1.0f : 0.0f), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
-                         {static_cast<float>(size.x), static_cast<float>(size.y), 0.0f, 0.0f},
-                         {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, 0},
-                         vec4(to_float(box_low) - origin, options.show_walls ? 1.0f : 0.0f),
-                         vec4(to_float(box_high) - origin, options.show_edges ? 1.0f : 0.0f), vec4(options.background, 1.0f),
-                         {surroundings_.bricks.x, surroundings_.bricks.y, surroundings_.bricks.z, 0},
-                         vec4(origin - to_float(surroundings_.origin), options.fade_surroundings)};
-    device_.draw_fullscreen(std::array{target}, *edit_view_, std::array{scene_.index, scene_.atlas, scene_.palette, surroundings_.index, surroundings_.atlas}, gpu::bytes_of(u));
+    const Vec3f low = to_float(placement.bounds.lo), box = to_float(placement.bounds.hi - placement.bounds.lo);
+    const Rotation back = placement.rotation.transposed();
+    EditUniforms u{vec4(f.eye - low, f.orthographic ? 1.0f : 0.0f), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
+                   {static_cast<float>(size.x), static_cast<float>(size.y), 0.0f, 0.0f},
+                   {},
+                   {model_.bricks.x, model_.bricks.y, model_.bricks.z, 0},
+                   vec4(box, options.show_walls ? 1.0f : 0.0f), vec4(options.background, options.show_edges ? 1.0f : 0.0f),
+                   {surroundings_.bricks.x, surroundings_.bricks.y, surroundings_.bricks.z, 0},
+                   vec4(low - to_float(surroundings_.origin), options.fade_surroundings)};
+    for (size_t i = 0; i < 3; ++i) {
+        const Vec3f row = to_float(back.rows[i]);
+        u.to_model[i] = vec4(row, std::max(-dot(row, box), 0.0f));
+    }
+    device_.draw_fullscreen(std::array{target}, *edit_view_, std::array{model_.index, model_.atlas, palette_, surroundings_.index, surroundings_.atlas}, gpu::bytes_of(u));
 }
 
-void Renderer::resize_render(int width, int height) {
-    const Vec3i size{width, height, 1};
-    if (size == render_size_) return;
+Picture Renderer::create_picture(int width, int height) {
     if (width < 1 || height < 1 || width > 16384 || height > 16384) throw InvalidArgument("render size out of range: " + std::to_string(width) + "x" + std::to_string(height));
-    const gpu::TextureDesc d{size, gpu::Format::RGBA32F, false, true};
-    for (Accumulation& s : sums_) s = {device_.create_texture(d), device_.create_texture(d), device_.create_texture(d)};
-    for (gpu::TexturePtr& t : filtered_) t = device_.create_texture(d);
-    resolved_ = device_.create_texture(d);
-    bloom_levels_.clear();
-    bloom_sums_.clear();
+    Picture p;
+    p.size_ = {width, height, 1};
+    const auto target = [&](Vec3i size) { return device_.create_texture({size, gpu::Format::RGBA32F, false, true}); };
+    for (Picture::Sums& s : p.sums_) s = {target(p.size_), target(p.size_), target(p.size_)};
+    for (gpu::TexturePtr& t : p.filtered_) t = target(p.size_);
+    p.resolved_ = target(p.size_);
     for (Vec3i level{(width + 1) / 2, (height + 1) / 2, 1};; level = {(level.x + 1) / 2, (level.y + 1) / 2, 1}) {
-        const gpu::TextureDesc half{level, gpu::Format::RGBA32F, false, true};
-        bloom_levels_.push_back(device_.create_texture(half));
-        bloom_sums_.push_back(device_.create_texture(half));
+        p.bloom_levels_.push_back(target(level));
+        p.bloom_sums_.push_back(target(level));
         if (std::min(level.x, level.y) <= 4) break;
     }
-    render_size_ = size;
-    restart_render();
+    return p;
 }
 
-void Renderer::add_sample(const Camera& camera, const RenderSettings& s) {
+// Everything the traced light depends on, but for the voxels and colors.
+TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camera, const RenderSettings& s) const {
+    const float width = static_cast<float>(picture.size_.x), height = static_cast<float>(picture.size_.y);
     const bool panorama = camera.projection == Projection::Panorama;
-    const CameraFrame f = panorama ? panorama_frame(camera) : camera_frame(camera, static_cast<float>(render_size_.x) / static_cast<float>(render_size_.y));
+    const CameraFrame f = panorama ? panorama_frame(camera) : camera_frame(camera, width / height);
     const float focus = f.orthographic ? camera.distance + 4096.0f : camera.distance;
     const Vec3f extent = to_float(scene_.bricks * kBrickSize), eye = f.eye - to_float(scene_.origin);
     const float scene_size = length(extent);
     const float gap = std::max(dot(extent * 0.5f - eye, f.forward) - scene_size * 0.5f, 0.0f);
 
-    const Sky* sky = &picture_;
     Vec3f sunlight = s.sun_color * (s.sun_intensity * std::numbers::pi_v<float>), sky_light = s.sky_color * s.sky_intensity;
     float turn = 0.0f;
-    const bool picture = s.sky == SkyKind::Image && has_sky_image_, air = s.sky == SkyKind::Atmosphere;
-    if (picture) {
+    const bool image = s.sky == SkyKind::Image && has_sky_image_, air = s.sky == SkyKind::Atmosphere;
+    if (image) {
         sky_light = Vec3f{1.0f, 1.0f, 1.0f} * s.image_intensity;
         turn = s.image_rotation;
     }
     if (air) {
-        const Atmosphere a = atmosphere_of(s);
-        if (baked_air_ != a) {
-            upload_sky(air_, sky_of(a));
-            baked_air_ = a;
-        }
-        sky = &air_;
         sky_light = sunlight;
         turn = -s.sun_azimuth / 360.0f;
-        sunlight = sunlight * sun_tint(a);
+        sunlight = sunlight * sun_tint(atmosphere_of(s));
     }
     const float backdrop = s.backdrop == Backdrop::Sky ? 0.0f : (s.backdrop == Backdrop::Color ? 1.0f : 2.0f);
-    const TraceUniforms u{vec4(eye, panorama ? 2.0f : (f.orthographic ? 1.0f : 0.0f)), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
-                          {static_cast<float>(render_size_.x), static_cast<float>(render_size_.y), s.aperture, focus},
-                          {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
-                          {samples_, scene_.emitter_count, picture || air ? 1 : 0, s.ground ? 1 : 0},
-                          vec4(sun_direction(s), std::cos(0.005f + 0.45f * std::clamp(s.sun_size, 0.0f, 1.0f))),
-                          vec4(sunlight, s.sun_intensity > 0.0f ? 1.0f : 0.0f),
-                          vec4(sky_light, turn), vec4(s.ground_color, 0.0f),
-                          vec4(s.fog_color, 4.0f * s.fog * s.fog / scene_size),
-                          {s.fog_height * scene_size, std::clamp(s.fog_forward, -0.95f, 0.95f), static_cast<float>(s.scatter_bounces), s.sun_disk ? 1.0f : 0.0f},
-                          vec4(s.backdrop_color, backdrop),
-                          vec4(s.grid_color, s.show_grid ? s.grid_width : 0.0f), vec4(s.edge_color, s.show_edges ? s.edge_width : 0.0f),
-                          {static_cast<float>(s.blades), s.blade_rotation * 2.0f * std::numbers::pi_v<float>, s.grid_spacing, gap}};
-    const Accumulation& from = sums_[static_cast<size_t>(samples_ % 2)];
-    const Accumulation& to = sums_[static_cast<size_t>((samples_ + 1) % 2)];
-    device_.draw_fullscreen(std::array{to.color, to.albedo, to.normal}, *path_trace_,
-                            std::array{scene_.index, scene_.atlas, scene_.palette, scene_.materials, scene_.emitters, sky->image, sky->cdf, from.color, from.albedo, from.normal},
-                            gpu::bytes_of(u));
-    ++samples_;
+    return {vec4(eye, panorama ? 2.0f : (f.orthographic ? 1.0f : 0.0f)), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
+            {width, height, s.aperture, focus},
+            {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
+            {0, emitter_count_, image || air ? 1 : 0, s.ground ? 1 : 0},
+            vec4(sun_direction(s), std::cos(0.005f + 0.45f * std::clamp(s.sun_size, 0.0f, 1.0f))),
+            vec4(sunlight, s.sun_intensity > 0.0f ? 1.0f : 0.0f),
+            vec4(sky_light, turn), vec4(s.ground_color, 0.0f),
+            vec4(s.fog_color, 4.0f * s.fog * s.fog / scene_size),
+            {s.fog_height * scene_size, std::clamp(s.fog_forward, -0.95f, 0.95f), static_cast<float>(s.scatter_bounces), s.sun_disk ? 1.0f : 0.0f},
+            vec4(s.backdrop_color, backdrop),
+            vec4(s.grid_color, s.show_grid ? s.grid_width : 0.0f), vec4(s.edge_color, s.show_edges ? s.edge_width : 0.0f),
+            {static_cast<float>(s.blades), s.blade_rotation * 2.0f * std::numbers::pi_v<float>, s.grid_spacing, gap}};
 }
 
-float Renderer::draw_bloom(const RenderSettings& s) {
+bool Renderer::aim(Picture& picture, const Camera& camera, const RenderSettings& settings) {
+    const bool in_air = settings.sky == SkyKind::Atmosphere;
+    if (const Atmosphere air = atmosphere_of(settings); in_air && baked_air_ != air) {
+        upload_sky(air_, sky_of(air));
+        baked_air_ = air;
+        ++scene_version_;
+    }
+    const TraceUniforms shot = uniforms_for(picture, camera, settings);
+    if (picture.scene_version_ == scene_version_ && picture.shot_ == shot) return false;
+    picture.scene_version_ = scene_version_;
+    picture.shot_ = shot;
+    picture.in_air_ = in_air;
+    picture.samples_ = picture.rows_ = 0;
+    picture.take_ = ++takes_;
+    return true;
+}
+
+int Renderer::trace(Picture& picture, int rows) {
+    if (picture.take_ == 0) throw InvalidArgument("the picture has no view yet");
+    if (rows < 1) throw InvalidArgument("rows to trace must be positive");
+    TraceUniforms u = picture.shot_;
+    u.counters[0] = picture.samples_;
+    const Sky& sky = picture.in_air_ ? air_ : picture_;
+    const Picture::Sums& from = picture.sums_[static_cast<size_t>(picture.samples_ % 2)];
+    const Picture::Sums& to = picture.sums_[static_cast<size_t>((picture.samples_ + 1) % 2)];
+    const gpu::Rows part{picture.rows_, std::min(rows, picture.size_.y - picture.rows_)};
+    const bool whole = part.count == picture.size_.y;
+    device_.draw_fullscreen(std::array{to.color, to.albedo, to.normal}, *path_trace_,
+                            std::array{scene_.index, scene_.atlas, palette_, materials_, emitters_, sky.image, sky.cdf, from.color, from.albedo, from.normal},
+                            gpu::bytes_of(u), whole ? std::nullopt : std::optional(part));
+    picture.rows_ += part.count;
+    if (picture.rows_ == picture.size_.y) {
+        picture.rows_ = 0;
+        ++picture.samples_;
+    }
+    return part.count;
+}
+
+void Renderer::add_sample(Picture& picture, const Camera& camera, const RenderSettings& settings) {
+    aim(picture, camera, settings);
+    trace(picture, picture.size_.y);
+}
+
+float Renderer::draw_bloom(const Picture& p, const RenderSettings& s) {
     if (s.bloom_size <= 0.0f || s.bloom_mix <= 0.0f) return 0.0f;
-    const size_t levels = bloom_levels_.size();
+    const size_t levels = p.bloom_levels_.size();
     for (size_t i = 0; i < levels; ++i) {
         const PassUniforms u{{i == 0 ? s.bloom_threshold : 0.0f, s.bloom_stretch, 0.0f, 0.0f}};
-        device_.draw_fullscreen(std::array{bloom_levels_[i]}, *bloom_down_, std::array{i == 0 ? resolved_ : bloom_levels_[i - 1]}, gpu::bytes_of(u));
+        device_.draw_fullscreen(std::array{p.bloom_levels_[i]}, *bloom_down_, std::array{i == 0 ? p.resolved_ : p.bloom_levels_[i - 1]}, gpu::bytes_of(u));
     }
     // Each level blurs over a known share of the image height, so previews and large exports glow alike.
     const auto weight = [&](size_t i) {
-        const float radius = std::exp2(static_cast<float>(i + 1)) / static_cast<float>(render_size_.y);
+        const float radius = std::exp2(static_cast<float>(i + 1)) / static_cast<float>(p.size_.y);
         const float off = std::log2(radius / (0.25f * s.bloom_size)) / 1.2f;
         return std::exp(-0.5f * off * off) + 1e-4f;
     };
     float total = weight(levels - 1);
-    gpu::TexturePtr sum = bloom_levels_.back();
+    gpu::TexturePtr sum = p.bloom_levels_.back();
     for (size_t i = levels - 1; i-- > 0;) {
         const PassUniforms u{{weight(i), i + 2 == levels ? weight(levels - 1) : 1.0f, 0.0f, 0.0f}};
-        device_.draw_fullscreen(std::array{bloom_sums_[i]}, *bloom_up_, std::array{bloom_levels_[i], sum}, gpu::bytes_of(u));
-        sum = bloom_sums_[i];
+        device_.draw_fullscreen(std::array{p.bloom_sums_[i]}, *bloom_up_, std::array{p.bloom_levels_[i], sum}, gpu::bytes_of(u));
+        sum = p.bloom_sums_[i];
         total += weight(i);
     }
     return s.bloom_mix / (levels == 1 ? 1.0f : total);
 }
 
-void Renderer::draw_render(const gpu::TexturePtr& target, const RenderSettings& s, bool denoise, Transparency transparency) {
-    if (samples_ == 0) throw InvalidArgument("nothing rendered yet");
-    const Accumulation& sum = sums_[static_cast<size_t>(samples_ % 2)];
+void Renderer::draw_picture(const gpu::TexturePtr& target, const Picture& p, const RenderSettings& s, bool denoise, Transparency transparency) {
+    if (p.samples_ == 0) throw InvalidArgument("nothing rendered yet");
+    const Picture::Sums& sum = p.sums_[static_cast<size_t>(p.samples_ % 2)];
     gpu::TexturePtr light = sum.color;
     if (denoise) {
         for (int pass = 0; pass < 5; ++pass) {
-            const DenoiseUniforms u{{1 << pass, samples_, pass == 0 ? 1 : 0, 0}};
-            const gpu::TexturePtr& to = filtered_[static_cast<size_t>(pass % 2)];
+            const DenoiseUniforms u{{1 << pass, p.samples_, pass == 0 ? 1 : 0, 0}};
+            const gpu::TexturePtr& to = p.filtered_[static_cast<size_t>(pass % 2)];
             device_.draw_fullscreen(std::array{to}, *denoise_, std::array{light, sum.albedo, sum.normal}, gpu::bytes_of(u));
             light = to;
         }
     }
-    const PassUniforms resolve{{s.exposure, static_cast<float>(samples_), denoise ? 1.0f : 0.0f, 0.0f}};
-    device_.draw_fullscreen(std::array{resolved_}, *resolve_, std::array{light, sum.albedo}, gpu::bytes_of(resolve));
-    const float glow = draw_bloom(s);
-    const gpu::TexturePtr& bloom = glow <= 0.0f ? no_bloom_ : (bloom_levels_.size() == 1 ? bloom_levels_.front() : bloom_sums_.front());
+    const PassUniforms resolve{{s.exposure, static_cast<float>(p.samples_), denoise ? 1.0f : 0.0f, 0.0f}};
+    device_.draw_fullscreen(std::array{p.resolved_}, *resolve_, std::array{light, sum.albedo}, gpu::bytes_of(resolve));
+    const float glow = draw_bloom(p, s);
+    const gpu::TexturePtr& bloom = glow <= 0.0f ? no_bloom_ : (p.bloom_levels_.size() == 1 ? p.bloom_levels_.front() : p.bloom_sums_.front());
 
-    const Vec3f out = to_float(target->desc().size), in = to_float(render_size_);
+    const Vec3f out = to_float(target->desc().size), in = to_float(p.size_);
     const float scale = std::min(out.x / in.x, out.y / in.y);
     const FilmUniforms u{{glow, s.filmic ? 1.0f : 0.0f, s.gamma, s.vignette},
                          {std::floor((out.x - in.x * scale) * 0.5f), std::floor((out.y - in.y * scale) * 0.5f), scale, scale},
                          {transparency == Transparency::Checkerboard ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
-    device_.draw_fullscreen(std::array{target}, *film_, std::array{resolved_, bloom}, gpu::bytes_of(u));
+    device_.draw_fullscreen(std::array{target}, *film_, std::array{p.resolved_, bloom}, gpu::bytes_of(u));
 }
 
-std::vector<float> Renderer::read_mean_light() {
-    const std::vector<std::byte> raw = device_.read_back(sums_[static_cast<size_t>(samples_ % 2)].color);
+std::vector<float> Renderer::read_mean_light(const Picture& p) {
+    const std::vector<std::byte> raw = device_.read_back(p.sums_[static_cast<size_t>(p.samples_ % 2)].color);
     std::vector<float> out(raw.size() / sizeof(float));
     std::copy(raw.begin(), raw.end(), std::as_writable_bytes(std::span(out)).begin());
-    for (float& v : out) v /= static_cast<float>(samples_);
+    for (float& v : out) v /= static_cast<float>(p.samples_);
     return out;
 }
 

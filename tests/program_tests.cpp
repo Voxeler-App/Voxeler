@@ -1,0 +1,80 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest.h>
+
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#include "core/errors.hpp"
+#include "platform/program.hpp"
+
+using namespace vxl;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+struct Finished {
+    std::string output;
+    int code = -1;
+};
+Finished run(const std::vector<std::string>& arguments) {
+    const auto program = platform::start_program(arguments, {});
+    Finished out;
+    while (!program->exit_code()) {
+        out.output += program->take_output();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    out.output += program->take_output();
+    out.code = *program->exit_code();
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("arguments arrive as they are, whatever they hold") {
+    const Finished r = run({"/usr/bin/printf", "[%s]", "a b", "$HOME `date`", "\"quoted\" \\", "", "; rm x"});
+    CHECK(r.output == "[a b][$HOME `date`][\"quoted\" \\][][; rm x]");
+    CHECK(r.code == 0);
+}
+
+TEST_CASE("errors are part of the output, and the exit code is kept") {
+    const Finished r = run({"/bin/sh", "-c", "echo one; echo two >&2; exit 7"});
+    CHECK(r.output == "one\ntwo\n");
+    CHECK(r.code == 7);
+    CHECK(run({"/bin/sh", "-c", "kill -9 $$"}).code == 137);
+}
+
+TEST_CASE("a program that cannot start is reported") {
+    CHECK_THROWS_AS(platform::start_program({"/no/such/program"}, {}), ProgramError);
+    CHECK_THROWS_AS(platform::start_program({}, {}), InvalidArgument);
+}
+
+TEST_CASE("a program may close its output long before its end") {
+    CHECK(run({"/bin/sh", "-c", "exec >&- 2>&-; sleep 0.1; exit 3"}).code == 3);
+    const auto start = Clock::now();
+    {
+        const auto program = platform::start_program({"/bin/sh", "-c", "exec >&- 2>&-; sleep 30"}, {});
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    CHECK(Clock::now() - start < std::chrono::seconds(5));
+}
+
+TEST_CASE("dropping a program stops it and what it started") {
+    // Some rounds hit the program while it starts another one.
+    const auto start = Clock::now();
+    for (int round = 0; round < 40; ++round) {
+        const std::string mark = "3" + std::to_string(getpid() % 100000) + "." + std::to_string(round);
+        std::atomic<int> news = 0;
+        const auto program = platform::start_program({"/bin/sh", "-c", "echo ready; sleep " + mark + " & sleep " + mark}, [&] { ++news; });
+        std::string output;
+        while (output != "ready\n") output += program->take_output();
+        while (news == 0) std::this_thread::yield();
+        CHECK_FALSE(program->exit_code().has_value());
+        std::this_thread::sleep_for(std::chrono::microseconds(100 * round));
+    }
+    CHECK(run({"/bin/sh", "-c", "ps -axo args | grep \"^sleep 3" + std::to_string(getpid() % 100000) + "\\.\""}).output == "");
+    CHECK(Clock::now() - start < std::chrono::seconds(5));
+}

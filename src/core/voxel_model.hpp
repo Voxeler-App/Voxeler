@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstring>
 #include <span>
 #include <string>
 #include <vector>
@@ -31,6 +32,10 @@ public:
     size_t offset(Vec3i p) const {
         return static_cast<size_t>(p.x) + static_cast<size_t>(size_.x) * (static_cast<size_t>(p.y) + static_cast<size_t>(size_.y) * static_cast<size_t>(p.z));
     }
+    Box box() const { return {{}, size_}; }
+    // The cells along x from p on.
+    const uint8_t* row(Vec3i p) const { return cells_.data() + offset(p); }
+    uint8_t* row(Vec3i p) { return cells_.data() + offset(p); }
     uint8_t at(Vec3i p) const { return cells_[offset(p)]; }
     uint8_t get(Vec3i p) const { return contains(p) ? at(p) : uint8_t{0}; }
     void set(Vec3i p, uint8_t color) { cells_[offset(p)] = color; }
@@ -51,13 +56,26 @@ void for_each_cell(Vec3i size, F&& f) {
             for (int x = 0; x < size.x; ++x) f(Vec3i{x, y, z});
 }
 
+// Calls f(p, color) for every cell that is not empty.
 template <typename F>
 void for_each_voxel(const VoxelModel& m, F&& f) {
-    size_t i = 0;
-    const auto cells = m.cells();
-    for_each_cell(m.size(), [&](Vec3i p) {
-        if (const uint8_t c = cells[i++]) f(p, c);
-    });
+    const Vec3i size = m.size();
+    const uint8_t* row = m.cells().data();
+    for (int z = 0; z < size.z; ++z)
+        for (int y = 0; y < size.y; ++y, row += size.x)
+            for (int x = 0; x < size.x;) {
+                // Most cells are empty, so look at eight at a time.
+                if (uint64_t eight = 0; x + 8 <= size.x) {
+                    std::memcpy(&eight, row + x, 8);
+                    if (eight == 0) {
+                        x += 8;
+                        continue;
+                    }
+                }
+                const int end = std::min(x + 8, size.x);
+                for (; x < end; ++x)
+                    if (row[x]) f(Vec3i{x, y, z}, row[x]);
+            }
 }
 
 }  // namespace vxl

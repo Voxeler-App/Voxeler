@@ -3,12 +3,13 @@
 
 #include <numbers>
 
-#include "core/brush.hpp"
+#include "core/edit_ops.hpp"
 #include "core/material.hpp"
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
 #include "render/image_io.hpp"
 #include "render/renderer.hpp"
+#include "fixtures.hpp"
 
 using namespace vxl;
 
@@ -21,10 +22,15 @@ gpu::Device& device() {
     return *d;
 }
 
+Renderer& renderer() {
+    static Renderer r(device(), gpu::Format::RGBA8);
+    return r;
+}
+
 struct Scene {
     VoxelModel model{{8, 8, 8}};
     Palette palette = starter_palette();
-    std::array<Dict, 256> materials{};
+    Materials materials{};
     RenderSettings settings;
     Camera camera;
     SkyImage sky;
@@ -32,7 +38,7 @@ struct Scene {
 
 Scene white_cube(const Material& material) {
     Scene s;
-    s.model = attach(s.model, box_cells({2, 2, 2}, {5, 5, 5}), 1);
+    s.model = with_box(s.model, {2, 2, 2}, {5, 5, 5}, 1);
     s.palette[1] = {255, 255, 255, 255};
     s.materials[1] = with_material({}, material);
     s.settings.sun_intensity = 0.0f;
@@ -45,17 +51,16 @@ Scene white_cube(const Material& material) {
 
 // Mean radiance of a centered square of the image.
 Vec3f center_light(const Scene& s, int size, int half, int samples) {
-    Renderer r(device(), gpu::Format::RGBA8);
-    const BrickMap map = brickmap_of_model(s.model, {});
-    r.set_voxels(map);
-    r.set_colors(map, s.palette, s.materials);
+    Renderer& r = renderer();
+    r.set_palette(s.palette);
+    r.set_scene(brickmap_of_model(s.model), s.materials);
     if (!s.sky.rgb.empty()) r.set_sky_image(s.sky);
-    r.resize_render(size, size);
+    Picture picture = r.create_picture(size, size);
     for (int i = 0; i < samples; ++i) {
-        r.add_sample(s.camera, s.settings);
+        r.add_sample(picture, s.camera, s.settings);
         device().submit();
     }
-    const std::vector<float> light = r.read_mean_light();
+    const std::vector<float> light = r.read_mean_light(picture);
     Vec3f sum;
     for (int y = size / 2 - half; y < size / 2 + half; ++y)
         for (int x = size / 2 - half; x < size / 2 + half; ++x) {
@@ -81,38 +86,41 @@ Scene ground_scene(Vec3f target) {
 Document showcase() {
     Document d = new_document({24, 24, 12});
     VoxelModel m({24, 24, 12});
-    m = attach(m, box_cells({0, 0, 0}, {23, 23, 0}), 242);
-    m = attach(m, offset_cells(ball_cells({}, 9), {6, 6, 5}), 40);
-    m = attach(m, box_cells({14, 3, 1}, {20, 9, 7}), 60);
-    m = attach(m, offset_cells(ball_cells({}, 7), {6, 17, 4}), 90);
-    m = attach(m, box_cells({15, 15, 1}, {19, 19, 2}), 20);
+    m = with_box(m, {0, 0, 0}, {23, 23, 0}, 242);
+    m = with_ball(m, {6, 6, 5}, 9, 40);
+    m = with_box(m, {14, 3, 1}, {20, 9, 7}, 60);
+    m = with_ball(m, {6, 17, 4}, 7, 90);
+    m = with_box(m, {15, 15, 1}, {19, 19, 2}, 20);
     d = with_model(d, 0, m);
-    d.materials[40] = with_material({}, {MaterialKind::Metal, 0.15f, 1.0f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
-    d.materials[60] = with_material({}, {MaterialKind::Glass, 0.0f, 0.0f, 0.95f, 1.5f, 0.02f, 0.0f, 0.0f});
-    d.materials[20] = with_material({}, {MaterialKind::Emissive, 0.0f, 0.0f, 0.0f, 1.5f, 0.0f, 1.0f, 1.0f});
-    const Added copy = duplicate_linked(d, 2, {26, 0, 0});
+    Materials materials{};
+    materials[40] = with_material({}, {MaterialKind::Metal, 0.15f, 1.0f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
+    materials[60] = with_material({}, {MaterialKind::Glass, 0.0f, 0.0f, 0.95f, 1.5f, 0.02f, 0.0f, 0.0f});
+    materials[20] = with_material({}, {MaterialKind::Emissive, 0.0f, 0.0f, 0.0f, 1.5f, 0.0f, 1.0f, 1.0f});
+    d.materials = std::make_shared<Materials>(std::move(materials));
+    const Added copy = duplicate_linked(d, 2, 0, {26, 0, 0});
     return with_transform(copy.doc, copy.node, 0, {{{Vec3i{0, 1, 0}, Vec3i{-1, 0, 0}, Vec3i{0, 0, 1}}}, {26, 0, 6}});
 }
 
 void dump_showcase(const std::filesystem::path& folder) {
     const Document d = showcase();
-    const BrickMap map = brickmap_of_scene(d, 0);
+    const BrickMap map = brickmap_of_instances(d, flatten(d, 0));
     Renderer r(device(), gpu::Format::RGBA8);
-    r.set_voxels(map);
-    r.set_colors(map, d.palette, d.materials);
+    r.set_palette(d.palette);
+    r.set_surroundings(map);
+    r.set_scene(map, *d.materials);
     const Vec3i high = map.origin + map.bricks * kBrickSize;
     const Camera camera = framed({}, to_float(map.origin), to_float(high));
     const auto target = device().create_texture({{480, 320, 1}, gpu::Format::RGBA8, false, true});
-    r.draw_edit_view(target, camera, map.origin, high, {});
+    r.draw_edit_view(target, camera, {{map.origin, high}, {}}, {});
     write_file(folder / "edit.png", png_bytes(480, 320, device().read_back(target)));
     RenderSettings s;
     s.sky = SkyKind::Atmosphere;
-    r.resize_render(480, 320);
+    Picture picture = r.create_picture(480, 320);
     for (int i = 0; i < 64; ++i) {
-        r.add_sample(camera, s);
+        r.add_sample(picture, camera, s);
         device().submit();
     }
-    r.draw_render(target, s, true, Transparency::Keep);
+    r.draw_picture(target, picture, s, true, Transparency::Keep);
     write_file(folder / "render.png", png_bytes(480, 320, device().read_back(target)));
 }
 
@@ -169,7 +177,7 @@ TEST_CASE("sun on the ground follows the cosine law") {
 
 TEST_CASE("sun shadow falls away from the sun") {
     Scene s = ground_scene({12.0f, 4.5f, 0.0f});
-    s.model = attach(s.model, box_cells({4, 2, 0}, {4, 6, 7}), 1);
+    s.model = with_box(s.model, {4, 2, 0}, {4, 6, 7}, 1);
     s.settings.sun_intensity = 1.0f;
     s.settings.sun_elevation = 40.0f;
     s.settings.sun_azimuth = 180.0f;
@@ -253,15 +261,14 @@ namespace {
 
 // The finished image in linear light, before any curve.
 std::vector<float> finished(const Scene& s, int width, int height, int samples, bool denoise) {
-    Renderer r(device(), gpu::Format::RGBA32F);
-    const BrickMap map = brickmap_of_model(s.model, {});
-    r.set_voxels(map);
-    r.set_colors(map, s.palette, s.materials);
+    static Renderer r(device(), gpu::Format::RGBA32F);
+    r.set_palette(s.palette);
+    r.set_scene(brickmap_of_model(s.model), s.materials);
     if (!s.sky.rgb.empty()) r.set_sky_image(s.sky);
-    r.resize_render(width, height);
-    for (int i = 0; i < samples; ++i) r.add_sample(s.camera, s.settings);
+    Picture picture = r.create_picture(width, height);
+    for (int i = 0; i < samples; ++i) r.add_sample(picture, s.camera, s.settings);
     const auto target = device().create_texture({{width, height, 1}, gpu::Format::RGBA32F, false, true});
-    r.draw_render(target, s.settings, denoise, Transparency::Keep);
+    r.draw_picture(target, picture, s.settings, denoise, Transparency::Keep);
     const std::vector<std::byte> raw = device().read_back(target);
     std::vector<float> out(raw.size() / sizeof(float));
     std::copy(raw.begin(), raw.end(), std::as_writable_bytes(std::span(out)).begin());
@@ -443,31 +450,25 @@ TEST_CASE("camera slots") {
     CHECK_THROWS_AS(camera_from({{"_radius", "40"}, {"_focus", "a b c"}}), VoxFormatError);
 }
 
-int main(int argc, char** argv) {
-    if (argc == 3 && std::string_view(argv[1]) == "--dump") {
-        dump_showcase(argv[2]);
-        return 0;
-    }
-    return doctest::Context(argc, argv).run();
-}
-
 TEST_CASE("objects around the edited one are drawn as part of the same scene") {
     const Document d = showcase();
     const std::vector<Instance> all = flatten(d, 0);
     REQUIRE(all.size() == 2);
-    const BrickMap whole = brickmap_of_scene(d, 0), edited = brickmap_of_instance(d, all[0], {}), others = brickmap_of_instances(d, std::span(all).subspan(1));
-    const Vec3i high = whole.origin + whole.bricks * kBrickSize;
-    const Camera camera = framed({}, to_float(whole.origin), to_float(high));
-    const auto image = [&](const BrickMap& voxels, const BrickMap& around, float fade) {
-        Renderer r(device(), gpu::Format::RGBA8);
-        r.set_voxels(voxels);
+    const Instance& edited = all[0];
+    const ModelPtr model = d.models[static_cast<size_t>(edited.model)];
+    const Placement placement{instance_bounds(d, edited), edited.transform.rotation};
+    const BrickMap whole = brickmap_of_instances(d, all), others = brickmap_of_instances(d, std::span(all).subspan(1)), none = brickmap_of_instances(d, {});
+    const Camera camera = framed({}, to_float(whole.origin), to_float(whole.origin + whole.bricks * kBrickSize));
+    const auto image = [&](const ModelPtr& voxels, const BrickMap& around, float fade) {
+        Renderer& r = renderer();
+        r.set_palette(d.palette);
+        r.set_model(voxels, nullptr);
         r.set_surroundings(around);
-        r.set_colors(voxels, d.palette, d.materials);
         const auto target = device().create_texture({{240, 160, 1}, gpu::Format::RGBA8, false, true});
         EditViewOptions options;
         options.show_walls = false;
         options.fade_surroundings = fade;
-        r.draw_edit_view(target, camera, whole.origin, high, options);
+        r.draw_edit_view(target, camera, placement, options);
         return device().read_back(target);
     };
     const auto changed = [](const std::vector<std::byte>& a, const std::vector<std::byte>& b) {
@@ -479,8 +480,7 @@ TEST_CASE("objects around the edited one are drawn as part of the same scene") {
         }
         return n;
     };
-    const BrickMap none = brickmap_of_instances(d, {});
-    const auto together = image(whole, none, 0.0f), split = image(edited, others, 0.0f), faded = image(edited, others, 0.4f), alone = image(edited, none, 0.0f), others_only = image(none, others, 0.0f), empty = image(none, none, 0.0f);
+    const auto together = image(nullptr, whole, 0.0f), split = image(model, others, 0.0f), faded = image(model, others, 0.4f), alone = image(model, none, 0.0f), others_only = image(nullptr, others, 0.0f), empty = image(nullptr, none, 0.0f);
     // A few edge pixels may round differently.
     CHECK(changed(together, split) <= 20);
     const int seen = changed(split, alone);
@@ -489,4 +489,58 @@ TEST_CASE("objects around the edited one are drawn as part of the same scene") {
     CHECK(changed(split, faded) > seen / 2);
     CHECK(changed(split, faded) <= seen);
     CHECK(changed(others_only, empty) >= seen);
+}
+
+TEST_CASE("an edited object looks the same however its model is turned") {
+    VoxelModel seen({12, 9, 7});
+    seen = with_box(seen, {1, 1, 0}, {9, 6, 2}, 40);
+    seen = with_box(seen, {2, 3, 3}, {3, 7, 6}, 60);
+    seen.set({11, 0, 5}, 90);
+    const VoxelModel marks = color_marks(seen, 60);
+    const Box bounds{{-5, 3, 2}, Vec3i{-5, 3, 2} + seen.size()};
+    const Camera camera = framed({}, to_float(bounds.lo), to_float(bounds.hi));
+    const auto image = [&](const Rotation& turn) {
+        Renderer& r = renderer();
+        r.set_palette(starter_palette());
+        // The model lies the other way, so the turn brings it back.
+        r.set_model(std::make_shared<VoxelModel>(transformed(seen, turn.transposed())), std::make_shared<VoxelModel>(transformed(marks, turn.transposed())));
+        r.set_surroundings({{}, {1, 1, 1}, {1}, {}});
+        const auto target = device().create_texture({{160, 120, 1}, gpu::Format::RGBA8, false, true});
+        r.draw_edit_view(target, camera, {bounds, turn}, {});
+        return device().read_back(target);
+    };
+    const auto upright = image({});
+    for (const Rotation& turn : {quarter_turn(0), quarter_turn(1), quarter_turn(2) * quarter_turn(0), reflection(1), reflection(0) * quarter_turn(2)}) {
+        const auto other = image(turn);
+        int different = 0;
+        for (size_t i = 0; i < upright.size(); ++i) different += std::abs(std::to_integer<int>(upright[i]) - std::to_integer<int>(other[i])) > 2 ? 1 : 0;
+        CHECK(different <= 40);
+    }
+}
+
+TEST_CASE("a picture traced in bands is the one traced at once") {
+    Scene s = white_cube({MaterialKind::Metal, 0.3f, 1.0f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
+    s.settings.sun_intensity = 1.0f;
+    s.settings.ground = true;
+    Renderer& r = renderer();
+    r.set_palette(s.palette);
+    r.set_scene(brickmap_of_model(s.model), s.materials);
+    const auto light = [&](int rows) {
+        Picture picture = r.create_picture(70, 90);
+        CHECK(r.aim(picture, s.camera, s.settings));
+        while (picture.samples() < 3) r.trace(picture, rows);
+        CHECK_FALSE(r.aim(picture, s.camera, s.settings));
+        return r.read_mean_light(picture);
+    };
+    const std::vector<float> whole = light(90);
+    CHECK(light(32) == whole);
+    CHECK(light(7) == whole);
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--dump") {
+        dump_showcase(argv[2]);
+        return 0;
+    }
+    return doctest::Context(argc, argv).run();
 }

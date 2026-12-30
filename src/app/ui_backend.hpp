@@ -34,6 +34,7 @@ private:
     std::map<ImTextureID, gpu::TexturePtr> shown_;
     std::string clipboard_;
     float scale_ = 1.0f;
+    gpu::UiDraw draw_;  // kept to reuse its memory
 };
 
 }  // namespace vxl

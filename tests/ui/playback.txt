@@ -1,0 +1,37 @@
+# Playing stops when there is nothing to play, and saving stops with the page it was started from.
+key B
+drag 0 45% 65% 62% 65%
+press Animation
+expect frames 1
+press Play
+frames 30
+expect resting yes
+set ##frame = 6
+press Key position
+key PageUp
+expect frames 7
+set ##frame = 0
+press Play
+frames 40
+expect resting no
+# Tall enough to show every setting.
+size 1280 1600
+press Render
+set Samples = 2
+frames 30
+expect resting yes
+press Sculpt
+frames 30
+expect resting yes
+
+press Render
+set Samples = 3000
+set Width##image = 64
+set Height##image = 64
+dialog playback_frames.png
+press Animation...
+frames 3
+expect exporting yes
+press Sculpt
+expect exporting no
+expect error no

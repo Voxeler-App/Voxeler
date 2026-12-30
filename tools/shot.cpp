@@ -34,9 +34,8 @@ int main(int argc, char** argv) {
         }
         const auto device = vxl::gpu::create_offscreen_device();
         vxl::Renderer renderer(*device, vxl::gpu::Format::RGBA8);
-        const vxl::BrickMap map = vxl::brickmap_of_scene(doc, 0);
-        renderer.set_voxels(map);
-        renderer.set_colors(map, doc.palette, doc.materials);
+        const vxl::BrickMap map = vxl::brickmap_of_instances(doc, vxl::flatten(doc, 0));
+        renderer.set_palette(doc.palette);
         vxl::Vec3i low = map.origin, high = map.origin + map.bricks * vxl::kBrickSize;
         const vxl::RenderSettings settings = vxl::render_settings_from(doc.render_objects);
         vxl::Camera camera = vxl::framed({}, vxl::to_float(low), vxl::to_float(high));
@@ -44,17 +43,19 @@ int main(int argc, char** argv) {
         if (!sky.empty()) renderer.set_sky_image(vxl::read_hdr(sky));
         const auto start = std::chrono::steady_clock::now();
         if (mode == "edit") {
+            renderer.set_surroundings(map);
             for (int i = 0; i < samples; ++i) {
-                renderer.draw_edit_view(target, camera, low, high, {});
+                renderer.draw_edit_view(target, camera, {{low, high}, {}}, {});
                 device->submit();
             }
         } else {
-            renderer.resize_render(width, height);
+            renderer.set_scene(map, *doc.materials);
+            vxl::Picture picture = renderer.create_picture(width, height);
             for (int i = 0; i < samples; ++i) {
-                renderer.add_sample(camera, settings);
+                renderer.add_sample(picture, camera, settings);
                 device->submit();
             }
-            renderer.draw_render(target, settings, true, vxl::Transparency::Keep);
+            renderer.draw_picture(target, picture, settings, true, vxl::Transparency::Keep);
         }
         const auto pixels = device->read_back(target);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

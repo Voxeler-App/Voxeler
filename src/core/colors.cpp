@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <sstream>
+#include <unordered_map>
 
 namespace vxl {
 namespace {
@@ -21,14 +21,14 @@ struct Weighted {
     int64_t count = 0;
 };
 
-struct Box {
+struct ColorBox {
     std::vector<Weighted> colors;
     int widest = 0, spread = 0;
     int64_t count = 0;
 };
 
-Box box_of(std::vector<Weighted> colors) {
-    Box b{std::move(colors)};
+ColorBox box_of(std::vector<Weighted> colors) {
+    ColorBox b{std::move(colors)};
     for (int a = 0; a < 3; ++a) {
         const auto i = static_cast<size_t>(a);
         const auto [low, high] = std::minmax_element(b.colors.begin(), b.colors.end(), [&](const Weighted& l, const Weighted& r) { return l.channel[i] < r.channel[i]; });
@@ -39,10 +39,10 @@ Box box_of(std::vector<Weighted> colors) {
     return b;
 }
 
-std::vector<Box> median_cut(std::vector<Weighted> colors, size_t limit) {
-    std::vector<Box> boxes{box_of(std::move(colors))};
+std::vector<ColorBox> median_cut(std::vector<Weighted> colors, size_t limit) {
+    std::vector<ColorBox> boxes{box_of(std::move(colors))};
     while (boxes.size() < limit) {
-        const auto worst = std::max_element(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return static_cast<double>(a.spread) * std::sqrt(static_cast<double>(a.count)) < static_cast<double>(b.spread) * std::sqrt(static_cast<double>(b.count)); });
+        const auto worst = std::max_element(boxes.begin(), boxes.end(), [](const ColorBox& a, const ColorBox& b) { return static_cast<double>(a.spread) * std::sqrt(static_cast<double>(a.count)) < static_cast<double>(b.spread) * std::sqrt(static_cast<double>(b.count)); });
         if (worst->spread == 0) break;
         const auto axis = static_cast<size_t>(worst->widest);
         std::vector<Weighted> all = std::move(worst->colors);
@@ -52,7 +52,7 @@ std::vector<Box> median_cut(std::vector<Weighted> colors, size_t limit) {
         for (int64_t seen = 0; cut < all.size() && seen < half; ++cut) seen += all[cut].count;
         cut = std::clamp(cut, size_t{1}, all.size() - 1);
         const auto middle = all.begin() + static_cast<std::ptrdiff_t>(cut);
-        Box low = box_of({all.begin(), middle}), high = box_of({middle, all.end()});
+        ColorBox low = box_of({all.begin(), middle}), high = box_of({middle, all.end()});
         *worst = std::move(low);
         boxes.push_back(std::move(high));
     }
@@ -68,26 +68,28 @@ uint8_t nearest_color(const Palette& palette, Rgba color) {
     return static_cast<uint8_t>(best);
 }
 
-Quantized quantize(std::span<const Rgba> colors) {
-    std::map<uint32_t, int64_t> counts;
-    for (const Rgba c : colors) ++counts[key_of(c)];
+Quantized quantize(std::span<const Rgba> colors, const Palette& old) {
+    Quantized out{old, {}};
+    if (colors.empty()) return out;
+    // By color: how often it occurs, and later its palette entry.
+    std::unordered_map<uint32_t, uint32_t> table;
+    for (const Rgba c : colors) ++table[key_of(c)];
+    std::vector<std::pair<uint32_t, uint32_t>> counts(table.begin(), table.end());
+    // The table's own order differs between systems.
+    std::sort(counts.begin(), counts.end());
     std::vector<Weighted> list;
     for (const auto& [key, count] : counts) list.push_back({{static_cast<uint8_t>(key >> 16), static_cast<uint8_t>(key >> 8), static_cast<uint8_t>(key)}, count});
-    Quantized out;
-    out.palette = vox_fallback_palette();
-    if (list.empty()) return out;
-    std::map<uint32_t, uint8_t> index;
-    const std::vector<Box> boxes = median_cut(std::move(list), 255);
+    const std::vector<ColorBox> boxes = median_cut(std::move(list), 255);
     for (size_t i = 0; i < boxes.size(); ++i) {
         std::array<double, 3> mean{};
         for (const Weighted& w : boxes[i].colors)
             for (size_t a = 0; a < 3; ++a) mean[a] += static_cast<double>(w.channel[a]) * static_cast<double>(w.count) / static_cast<double>(boxes[i].count);
         const auto channel = [&](size_t a) { return static_cast<uint8_t>(std::lround(mean[a])); };
         out.palette[i + 1] = {channel(0), channel(1), channel(2), 255};
-        for (const Weighted& w : boxes[i].colors) index[key_of({w.channel[0], w.channel[1], w.channel[2], 255})] = static_cast<uint8_t>(i + 1);
+        for (const Weighted& w : boxes[i].colors) table[key_of({w.channel[0], w.channel[1], w.channel[2], 255})] = static_cast<uint32_t>(i + 1);
     }
     out.indices.reserve(colors.size());
-    for (const Rgba c : colors) out.indices.push_back(index.at(key_of(c)));
+    for (const Rgba c : colors) out.indices.push_back(static_cast<uint8_t>(table[key_of(c)]));
     return out;
 }
 
@@ -161,7 +163,9 @@ Document with_swapped_colors(const Document& doc, uint8_t a, uint8_t b) {
     if (a == 0 || b == 0) throw InvalidArgument("color 0 is empty space");
     Document out = doc;
     std::swap(out.palette[a], out.palette[b]);
-    std::swap(out.materials[a], out.materials[b]);
+    Materials materials = *doc.materials;
+    std::swap(materials[a], materials[b]);
+    out.materials = std::make_shared<Materials>(std::move(materials));
     for (ModelPtr& m : out.models) {
         const auto cells = m->cells();
         if (std::none_of(cells.begin(), cells.end(), [&](uint8_t c) { return c == a || c == b; })) continue;

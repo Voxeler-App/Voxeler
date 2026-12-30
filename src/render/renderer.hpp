@@ -18,71 +18,106 @@ struct EditViewOptions {
     bool show_edges = true;
     Vec3f background{0.11f, 0.12f, 0.14f};
     float fade_surroundings = 0.0f;  // 0..1
+    friend bool operator==(const EditViewOptions&, const EditViewOptions&) = default;
+};
+// Where the edited model stands in the scene.
+struct Placement {
+    Box bounds;
+    Rotation rotation;
+    friend bool operator==(const Placement&, const Placement&) = default;
 };
 
-struct VoxelTextures {
-    gpu::TexturePtr index, atlas;
-    Vec3i origin, bricks;
+using Vec4 = std::array<float, 4>;
+using Vec4i = std::array<int32_t, 4>;
+struct TraceUniforms {
+    Vec4 eye, right, up, forward, resolution;
+    Vec4i bricks, counters;
+    Vec4 sun, sun_light, sky_light, ground, fog, fog_shape, backdrop, grid, edge, lens;
+    friend bool operator==(const TraceUniforms&, const TraceUniforms&) = default;
 };
-// Voxels and colors on the GPU, shared by the edit view and the path tracer.
-struct SceneTextures : VoxelTextures {
-    gpu::TexturePtr palette, materials, emitters;
-    int emitter_count = 0;
+
+// A path traced image in progress. Light adds up over samples until the view, scene or lighting change.
+class Picture {
+public:
+    Picture() = default;
+    Picture(Picture&&) = default;
+    Picture& operator=(Picture&&) = default;
+
+    Vec3i size() const { return size_; }
+    int samples() const { return samples_; }
+    // Differs between pictures and changes when the light starts over.
+    int take() const { return take_; }
+
+private:
+    friend class Renderer;
+    struct Sums {
+        gpu::TexturePtr color, albedo, normal;
+    };
+    Vec3i size_{};
+    int samples_ = 0;
+    int rows_ = 0;  // done of the next sample
+    int take_ = 0;
+    TraceUniforms shot_{};
+    int scene_version_ = -1;
+    bool in_air_ = false;  // lit by the computed atmosphere
+    std::array<Sums, 2> sums_;
+    std::array<gpu::TexturePtr, 2> filtered_;
+    gpu::TexturePtr resolved_;
+    std::vector<gpu::TexturePtr> bloom_levels_, bloom_sums_;
 };
 
 class Renderer {
 public:
     Renderer(gpu::Device& device, gpu::Format output_format);
 
-    void set_voxels(const BrickMap& map);
-    // For objects that only moved.
-    void set_origin(Vec3i origin) { scene_.origin = origin; }
-    // Extra voxels drawn by the edit view, around the ones being edited.
+    // Edit view
+    void set_palette(const Palette& palette);
+    // `marks` is not 0 on highlighted voxels. Both may be null.
+    void set_model(ModelPtr model, ModelPtr marks);
     void set_surroundings(const BrickMap& map);
-    // Needs the voxels too, to find the light-emitting ones.
-    void set_colors(const BrickMap& map, const Palette& palette, const std::array<Dict, 256>& materials);
+    void draw_edit_view(const gpu::TexturePtr& target, const Camera& camera, const Placement& placement, const EditViewOptions& options);
+
+    // Path tracing, with the same palette
+    void set_scene(const BrickMap& map, const Materials& materials);
     void set_sky_image(const SkyImage& image);
     bool has_sky_image() const { return has_sky_image_; }
-
-    void draw_edit_view(const gpu::TexturePtr& target, const Camera& camera, Vec3i box_low, Vec3i box_high, const EditViewOptions& options);
-
-    // Path tracing accumulates until the view, scene, settings or size change.
-    void resize_render(int width, int height);
-    void restart_render() { samples_ = 0; }
-    void add_sample(const Camera& camera, const RenderSettings& settings);
-    int samples() const { return samples_; }
-    void draw_render(const gpu::TexturePtr& target, const RenderSettings& settings, bool denoise, Transparency transparency);
-    Vec3i render_size() const { return render_size_; }
-    std::vector<float> read_mean_light();
+    Picture create_picture(int width, int height);
+    // Sets what the picture shows. True when that is new, so the light starts over.
+    bool aim(Picture& picture, const Camera& camera, const RenderSettings& settings);
+    // Traces the next rows, at most to the end of a sample. Returns how many.
+    int trace(Picture& picture, int rows);
+    void add_sample(Picture& picture, const Camera& camera, const RenderSettings& settings);
+    void draw_picture(const gpu::TexturePtr& target, const Picture& picture, const RenderSettings& settings, bool denoise, Transparency transparency);
+    std::vector<float> read_mean_light(const Picture& picture);
 
 private:
-    struct Accumulation {
-        gpu::TexturePtr color, albedo, normal;
+    struct VoxelTextures {
+        gpu::TexturePtr index, atlas;
+        Vec3i origin, bricks;
     };
-
     struct Sky {
         gpu::TexturePtr image, cdf;
     };
 
     void ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc);
-    void upload_voxels(VoxelTextures& voxels, const BrickMap& map);
+    void upload_index(VoxelTextures& voxels, const BrickMap& map);
+    void upload_bricks(const gpu::TexturePtr& atlas, const BrickMap& map, std::span<const uint32_t> ids);
+    void upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t room);  // room for this many bricks
     void upload_sky(Sky& sky, const SkyImage& image);
-    float draw_bloom(const RenderSettings& settings);  // returns its strength
+    TraceUniforms uniforms_for(const Picture& picture, const Camera& camera, const RenderSettings& settings) const;
+    float draw_bloom(const Picture& picture, const RenderSettings& settings);  // returns its strength
 
     gpu::Device& device_;
     gpu::PipelinePtr edit_view_, path_trace_, denoise_, resolve_, bloom_down_, bloom_up_, film_;
-    SceneTextures scene_;
-    VoxelTextures surroundings_;
+    gpu::TexturePtr palette_, materials_, emitters_, no_bloom_;
+    int emitter_count_ = 0;
+    ModelBricks model_bricks_;
+    VoxelTextures model_, surroundings_, scene_;
     Sky picture_, air_;
     bool has_sky_image_ = false;
     std::optional<Atmosphere> baked_air_;
-    gpu::TexturePtr no_bloom_;
-    std::array<Accumulation, 2> sums_;
-    std::array<gpu::TexturePtr, 2> filtered_;
-    gpu::TexturePtr resolved_;
-    std::vector<gpu::TexturePtr> bloom_levels_, bloom_sums_;
-    Vec3i render_size_{};
-    int samples_ = 0;
+    int scene_version_ = 0;  // grows with every change to what is traced
+    int takes_ = 0;
 };
 
 }  // namespace vxl

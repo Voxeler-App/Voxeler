@@ -37,6 +37,8 @@ void main() {
         }
     float tolerance = 3.0 * sqrt(local_variance / local_weight) + 1e-4;
 
+    float depth_tolerance = 0.02 * middle_guide.w + 0.25 * float(step_info.x);
+
     const float kernel[3] = float[3](0.375, 0.25, 0.0625);
     vec4 total = vec4(0.0);
     float weights = 0.0;
@@ -47,10 +49,13 @@ void main() {
             vec4 other = light_at(p);
             if (other.a < 0.0) continue;
             vec4 other_guide = texelFetch(guide, p, 0) / float(step_info.y);
-            float same_normal = pow(clamp(dot(middle_guide.xyz, other_guide.xyz) + step(dot(middle_guide.xyz, middle_guide.xyz) + dot(other_guide.xyz, other_guide.xyz), 0.02), 0.0, 1.0), 48.0);
-            float same_depth = exp(-abs(middle_guide.w - other_guide.w) / (0.02 * middle_guide.w + 0.25 * float(step_info.x)));
-            float same_light = exp(-abs(middle_luminance - dot(other.rgb, vec3(0.2126, 0.7152, 0.0722))) / tolerance);
-            float w = kernel[abs(x)] * kernel[abs(y)] * same_normal * same_depth * same_light;
+            float facing = clamp(dot(middle_guide.xyz, other_guide.xyz) + step(dot(middle_guide.xyz, middle_guide.xyz) + dot(other_guide.xyz, other_guide.xyz), 0.02), 0.0, 1.0);
+            facing *= facing;
+            facing *= facing;
+            facing *= facing;
+            facing *= facing;
+            float depth = abs(middle_guide.w - other_guide.w) / depth_tolerance, bright = abs(middle_luminance - dot(other.rgb, vec3(0.2126, 0.7152, 0.0722))) / tolerance;
+            float w = kernel[abs(x)] * kernel[abs(y)] * facing * facing * facing * exp(-depth - bright);
             total += vec4(other.rgb * w, other.a * w * w);
             weights += w;
         }
