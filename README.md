@@ -3,6 +3,8 @@
 Palette-based voxel editor with a GPU path tracer. Reads and writes MagicaVoxel `.vox` files.
 C++20, native Metal on Apple, native Vulkan on Windows and Linux, Dear ImGui.
 
+In development, macOS first. There is no release yet. What works and what is missing: `docs/STATUS.md`.
+
 ## Build
 
 Needs CMake 3.24+ and Ninja. Dependencies are fetched at pinned commits.
@@ -74,13 +76,18 @@ There are no loops, so every script ends.
 Six ready materials next to the palette: matte, plastic, metal, glass, wax, light. Each color has its own.
 
 The live view is Voxeler's own path tracer. Final images can also come from Cycles, LuxCore or Mitsuba, chosen in the
-Render page. A release contains them, and Voxeler runs them as separate programs. On a Mac, Cycles needs macOS 13 and LuxCore macOS 14.
+Render page. They are downloaded when first wanted, straight from their makers, and can be removed there again.
 
-    cmake --build build --target renderers    # adds them to your own build: about 430 MB to download, 1 GB on disk
-    cmake --build build --target release      # build/release/Voxeler.dmg, with everything inside
+| | Download | On disk | Needs |
+|---|---|---|---|
+| Cycles | 255 MB | 640 MB | macOS 13 |
+| LuxCore | 84 MB | 110 MB | macOS 14 |
+| Mitsuba | 60 MB | 180 MB | |
+| Python, once for all | 34 MB | 110 MB | |
 
-Both work on Apple silicon only so far. Versions and checksums: `packaging/renderers.txt`. Licences: `packaging/licenses`.
-Each renderer is driven by one script in `src/render/scripts`.
+They go to `~/Library/Application Support/Voxeler/renderers`, for Apple silicon only so far. `packaging/renderers.txt` lists
+every file with its checksum, and `tools/fetch_renderers.sh` downloads them. Voxeler runs them as separate programs, each driven
+by one script in `src/render/scripts`. Licences: `packaging/licenses`.
 
 ## Export for games
 
@@ -101,4 +108,4 @@ Levels are nodes named `_LOD0`, `_LOD1` and so on. How they are grouped depends 
 `tests/ui/*.txt` replay mouse and keyboard input through the real UI, offscreen. Commands: `src/platform/headless/replay.cpp`.
 Sanitizers: configure with `-DCMAKE_BUILD_TYPE=Debug -DVOXELER_SANITIZE=ON`.
 
-Design and feature list: `docs/SPEC.md`.
+Design and features: `docs/SPEC.md`. Progress, open work and known problems: `docs/STATUS.md`.

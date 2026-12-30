@@ -1,7 +1,7 @@
 # Software that comes with Voxeler
 
-Voxeler starts the renderers below as separate programs. They are unmodified, except that files they do not need
-to make a picture were left out. `tools/fetch_renderers.sh` lists them.
+Voxeler starts the renderers below as separate programs. They are either inside the offline release or downloaded from
+their makers when the user asks for one. They are unmodified, except that files they do not need to make a picture are left out.
 
 | Software | Version | Licence | Source |
 |---|---|---|---|
@@ -13,8 +13,8 @@ to make a picture were left out. `tools/fetch_renderers.sh` lists them.
 | NumPy | 2.6.0 | BSD 3-Clause | https://github.com/numpy/numpy |
 | Python | 3.13.18 | PSF 2.0 | https://www.python.org/downloads/source/ |
 
-Blender's licence and those of the libraries inside it are in `blender/`. The others are next to each package, in
-`renderers/lib/python3.13/`: `LICENSE.txt` for Python, `site-packages/*.dist-info/licenses` for the rest. nanobind's is here.
+Blender's licence and those of the libraries inside it are in `blender/`. The others are in the
+`renderers` folder: `python/lib/python3.13/LICENSE.txt` for Python, `*.dist-info/licenses` for the rest. nanobind's is here.
 The scripts Voxeler gives to the renderers are under the MIT licence.
 
 Inside Voxeler itself: Dear ImGui (MIT), GLFW (zlib), stb (MIT or public domain). Their licences are here too.
