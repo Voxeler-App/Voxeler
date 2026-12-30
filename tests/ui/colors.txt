@@ -1,0 +1,33 @@
+# Palette files and the swatch menu.
+dialog palette.png
+press File
+press Palette
+press Save PNG...
+exists palette.png
+dialog palette.gpl
+press File
+press Palette
+press Save GPL...
+exists palette.gpl
+key V
+click 49.0% 75.0%
+click_in swatches 1% 4%
+expect color 1
+menu_in swatches 15% 4%
+press Blend between
+expect undo yes
+menu_in swatches 15% 4%
+press Swap places
+expect error no
+menu_in swatches 15% 4%
+shot swatch_menu.png
+press Select voxels
+dialog palette.gpl
+press File
+press Palette
+press Open GPL...
+expect error no
+drop palette.png
+shot add_png.png
+press Palette
+expect error no

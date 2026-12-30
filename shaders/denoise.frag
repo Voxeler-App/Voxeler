@@ -1,7 +1,7 @@
 #version 450
 
 // One step of an edge-stopping filter with growing holes. Works on light divided by surface color.
-layout(set = 0, binding = 0) uniform sampler2D light;   // rgb mean, a: variance of the mean. Sums on the first pass.
+layout(set = 0, binding = 0) uniform sampler2D light;   // rgb mean, a: variance of the mean, negative where the image is empty. Sums on the first pass.
 layout(set = 0, binding = 1) uniform sampler2D albedo;  // sums
 layout(set = 0, binding = 2) uniform sampler2D guide;   // sums: normal, distance
 layout(set = 1, binding = 0, std140) uniform Step { ivec4 step_info; };  // x: spacing, y: samples, z: 1 on the first pass
@@ -11,14 +11,20 @@ vec4 light_at(ivec2 p) {
     vec4 v = texelFetch(light, p, 0);
     if (step_info.z == 0) return v;
     float n = float(step_info.y);
-    vec3 mean = v.rgb / max(texelFetch(albedo, p, 0).rgb, vec3(1e-4));
+    vec4 surface = texelFetch(albedo, p, 0);
+    if (surface.a < 1e-3 * n) return vec4(0.0, 0.0, 0.0, -1.0);
+    vec3 mean = v.rgb / max(surface.rgb, vec3(1e-4));
     float luminance = dot(mean, vec3(0.2126, 0.7152, 0.0722));
-    return vec4(mean, max(v.a / n - luminance * luminance, 0.0) / n);
+    return vec4(mean, max(v.a / surface.a - luminance * luminance, 0.0) / n);
 }
 
 void main() {
     ivec2 center = ivec2(gl_FragCoord.xy), size = textureSize(light, 0);
     vec4 middle = light_at(center);
+    if (middle.a < 0.0) {
+        result = middle;
+        return;
+    }
     vec4 middle_guide = texelFetch(guide, center, 0) / float(step_info.y);
     float middle_luminance = dot(middle.rgb, vec3(0.2126, 0.7152, 0.0722));
 
@@ -26,7 +32,7 @@ void main() {
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             float w = float((2 - abs(x)) * (2 - abs(y)));
-            local_variance += w * light_at(clamp(center + ivec2(x, y), ivec2(0), size - 1)).a;
+            local_variance += w * max(light_at(clamp(center + ivec2(x, y), ivec2(0), size - 1)).a, 0.0);
             local_weight += w;
         }
     float tolerance = 3.0 * sqrt(local_variance / local_weight) + 1e-4;
@@ -39,6 +45,7 @@ void main() {
             ivec2 p = center + ivec2(x, y) * step_info.x;
             if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size))) continue;
             vec4 other = light_at(p);
+            if (other.a < 0.0) continue;
             vec4 other_guide = texelFetch(guide, p, 0) / float(step_info.y);
             float same_normal = pow(clamp(dot(middle_guide.xyz, other_guide.xyz) + step(dot(middle_guide.xyz, middle_guide.xyz) + dot(other_guide.xyz, other_guide.xyz), 0.02), 0.0, 1.0), 48.0);
             float same_depth = exp(-abs(middle_guide.w - other_guide.w) / (0.02 * middle_guide.w + 0.25 * float(step_info.x)));

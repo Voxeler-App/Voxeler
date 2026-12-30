@@ -26,7 +26,13 @@ Cells stamp_along(std::span<const Vec3i> centers, std::span<const Vec3i> stamp);
 Cells mirror_cells(std::span<const Vec3i> cells, Vec3i size, std::array<bool, 3> axes);
 
 VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color);
+// Colors repeat when there are fewer than cells. Color 0 leaves a cell alone.
+VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, std::span<const uint8_t> colors);
+VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, std::span<const uint8_t> colors);
 VoxelModel erase(const VoxelModel& model, std::span<const Vec3i> cells);
 VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color);
+
+// Color of a pattern that repeats in every direction.
+uint8_t tiled_color(const VoxelModel& pattern, Vec3i cell);
 
 }  // namespace vxl

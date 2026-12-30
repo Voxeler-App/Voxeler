@@ -1,0 +1,45 @@
+# The flat stamp is drawn in the panel: the first cell of a drag decides between white and black.
+key P
+expect stamp 20
+click_in ##drawing 6% 6%
+expect stamp 21
+click_in ##drawing 6% 6%
+expect stamp 20
+press Clear##stamp
+expect stamp 0
+click 50% 60%
+expect voxels 0
+press Invert
+click 50% 60%
+expect voxels 64
+shot full.png
+chord Command+Z
+press Clear##stamp
+click_in ##drawing 6% 6%
+click_in ##drawing 31% 6%
+click_in ##drawing 6% 31%
+expect stamp 3
+press Turn##stamp
+click 50% 60%
+expect voxels 3
+set ##stamp depth = 3
+chord Command+Z
+click 50% 60%
+expect voxels 9
+set ##stamp size = 4
+chord Command+Z
+set ##stamp size = 8
+move 50% 60%
+shot cursor.png
+# The drawing also fills other brushes.
+press Box
+press Fill with stamp
+drag 0 45% 65% 62% 65%
+expect error no
+shot filled.png
+# 3D stamps come from the scene.
+press Stamp
+press 3D
+press Take
+expect error no
+shot solid.png

@@ -4,7 +4,8 @@
 
 namespace vxl {
 
-enum class SkyKind { Uniform, Gradient, Image };
+enum class SkyKind { Uniform, Atmosphere, Image };
+enum class Backdrop { Sky, Color, Transparent };
 
 struct RenderSettings {
     Vec3f sun_color{1.0f, 1.0f, 1.0f};
@@ -25,6 +26,35 @@ struct RenderSettings {
     bool filmic = true;
     float gamma = 2.2f;
     int bounces = 5;
+    int scatter_bounces = 5;  // inside fog
+    bool sun_disk = false;
+    float rayleigh = 0.4f;  // air
+    Vec3f rayleigh_color{0.176f, 0.408f, 1.0f};
+    float mie = 0.4f;  // haze
+    Vec3f mie_color{1.0f, 1.0f, 1.0f};
+    float mie_forward = 0.85f;
+    float ozone = 0.0f;
+    Vec3f ozone_color{0.412f, 1.0f, 0.431f};
+    float fog = 0.0f;  // 0..1
+    Vec3f fog_color{1.0f, 1.0f, 1.0f};
+    float fog_forward = 0.0f;  // -1..1, scattering toward the light's direction of travel
+    float fog_height = 0.5f;   // in scene sizes
+    int blades = 0;            // lens opening: 0 is round
+    float blade_rotation = 0.0f;  // turns
+    float vignette = 0.0f;
+    float bloom_mix = 0.5f;
+    float bloom_size = 0.0f;  // 0 is off
+    float bloom_stretch = 0.0f;
+    float bloom_threshold = 1.0f;
+    Backdrop backdrop = Backdrop::Sky;
+    Vec3f backdrop_color{};
+    bool show_grid = false;
+    Vec3f grid_color{};
+    float grid_spacing = 1.0f;
+    float grid_width = 0.02f;
+    bool show_edges = false;
+    Vec3f edge_color{};
+    float edge_width = 0.2f;
 
     friend bool operator==(const RenderSettings&, const RenderSettings&) = default;
 };

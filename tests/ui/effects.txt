@@ -1,0 +1,53 @@
+# Every render effect, switched on through the panel.
+# A narrow window keeps this quick on a software GPU.
+size 1100 1000
+key B
+drag 0 42.5% 66.4% 70.6% 66.4%
+expect undo yes
+size 460 2200
+press Render
+press Type
+press Atmosphere
+expect error no
+set Height##sun = 8
+press Show disk
+set Amount##fog = 0.4
+set Height##fog = 0.3
+set Glow##fog = 0.6
+set Size##bloom = 0.5
+set Strength##bloom = 0.6
+set Threshold = 0.5
+press Edges
+press Grid
+set Blur = 2
+set Blades = 6
+set Vignette = 0.4
+frames 8
+shot effects.png
+press Behind
+press Transparent
+frames 4
+shot transparent.png
+press Projection
+press Panorama
+frames 4
+press Projection
+press Isometric
+frames 4
+shot isometric.png
+# Stored views come back.
+press 1##view
+press Projection
+press Perspective
+press 1##view
+frames 2
+expect error no
+press 2##view
+key 1
+dialog effects.vox
+chord Command+S
+open effects.vox
+expect error no
+key 2
+frames 2
+expect error no

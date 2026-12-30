@@ -3,10 +3,12 @@
 
 #include <cstdio>
 #include <map>
+#include <span>
 #include <utility>
 
 #include "app/app.hpp"
 #include "core/paths.hpp"
+#include "core/vox_io.hpp"
 #include "desktop.hpp"
 
 namespace {
@@ -49,6 +51,20 @@ std::optional<Key> translated_key(int key, int scancode) {
     return it == key_map().end() ? std::nullopt : std::optional(it->second);
 }
 
+int standard_cursor(platform::Cursor cursor) {
+    switch (cursor) {
+        case platform::Cursor::Arrow: return GLFW_ARROW_CURSOR;
+        case platform::Cursor::Text: return GLFW_IBEAM_CURSOR;
+        case platform::Cursor::Hand: return GLFW_POINTING_HAND_CURSOR;
+        case platform::Cursor::Move: return GLFW_RESIZE_ALL_CURSOR;
+        case platform::Cursor::ResizeVertical: return GLFW_RESIZE_NS_CURSOR;
+        case platform::Cursor::ResizeHorizontal: return GLFW_RESIZE_EW_CURSOR;
+        case platform::Cursor::ResizeRising: return GLFW_RESIZE_NESW_CURSOR;
+        case platform::Cursor::ResizeFalling: return GLFW_RESIZE_NWSE_CURSOR;
+    }
+    return GLFW_ARROW_CURSOR;
+}
+
 class DesktopHost final : public platform::Host {
 public:
     explicit DesktopHost(GLFWwindow* window) : window_(window) {}
@@ -60,9 +76,28 @@ public:
         const char* text = glfwGetClipboardString(window_);
         return text ? text : "";
     }
+    void set_cursor(platform::Cursor cursor) override {
+        GLFWcursor*& shape = cursors_[cursor];
+        if (!shape) shape = glfwCreateStandardCursor(standard_cursor(cursor));
+        glfwSetCursor(window_, shape);
+    }
+    std::string load_layout() override {
+        const std::filesystem::path path = layout_path();
+        if (!std::filesystem::exists(path)) return {};
+        const std::vector<std::byte> bytes = read_file(path);
+        return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    }
+    void save_layout(const std::string& layout) override {
+        const std::filesystem::path path = layout_path();
+        std::filesystem::create_directories(path.parent_path());
+        write_file(path, std::as_bytes(std::span(layout)));
+    }
 
 private:
+    static std::filesystem::path layout_path() { return platform::settings_folder() / "Voxeler" / "layout.ini"; }
+
     GLFWwindow* window_;
+    std::map<platform::Cursor, GLFWcursor*> cursors_;
 };
 
 class Desktop {

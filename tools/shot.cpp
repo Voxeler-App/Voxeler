@@ -1,4 +1,5 @@
-// voxeler_shot <file.vox> <out.png> <edit|render> [samples] [width] [height] [sky.hdr]
+// voxeler_shot <file.vox> <out.png> <edit|render> [samples] [width] [height] [sky.hdr] [_type._key=value ...]
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -11,24 +12,36 @@
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: voxeler_shot <file.vox> <out.png> <edit|render> [samples] [width] [height] [sky.hdr]\n");
+        std::fprintf(stderr, "usage: voxeler_shot <file.vox> <out.png> <edit|render> [samples] [width] [height] [sky.hdr] [_type._key=value ...]\n");
         return 2;
     }
     const auto number = [&](int i, int missing) { return argc > i ? std::atoi(argv[i]) : missing; };
     const std::string mode = argv[3];
     const int samples = number(4, 64), width = number(5, 960), height = number(6, 640);
     try {
-        const vxl::Document doc = vxl::read_vox(vxl::read_file(argv[1]));
+        vxl::Document doc = vxl::read_vox(vxl::read_file(argv[1]));
+        std::string sky;
+        for (int i = 7; i < argc; ++i) {
+            const std::string word = argv[i];
+            const size_t dot = word.find('.'), equals = word.find('=');
+            if (equals == std::string::npos) sky = word;
+            else if (dot < equals) {
+                const std::string type = word.substr(0, dot);
+                auto it = std::find_if(doc.render_objects.begin(), doc.render_objects.end(), [&](const vxl::Dict& d) { return d.contains("_type") && d.at("_type") == type; });
+                if (it == doc.render_objects.end()) it = doc.render_objects.insert(it, {{"_type", type}});
+                (*it)[word.substr(dot + 1, equals - dot - 1)] = word.substr(equals + 1);
+            }
+        }
         const auto device = vxl::gpu::create_offscreen_device();
         vxl::Renderer renderer(*device, vxl::gpu::Format::RGBA8);
-        const vxl::BrickMap map = vxl::brickmap_of_scene(doc, 0, {});
+        const vxl::BrickMap map = vxl::brickmap_of_scene(doc, 0);
         renderer.set_voxels(map);
         renderer.set_colors(map, doc.palette, doc.materials);
         vxl::Vec3i low = map.origin, high = map.origin + map.bricks * vxl::kBrickSize;
         const vxl::RenderSettings settings = vxl::render_settings_from(doc.render_objects);
         vxl::Camera camera = vxl::framed({}, vxl::to_float(low), vxl::to_float(high));
         const auto target = device->create_texture({{width, height, 1}, vxl::gpu::Format::RGBA8, false, true});
-        if (argc > 7) renderer.set_sky_image(vxl::read_hdr(argv[7]));
+        if (!sky.empty()) renderer.set_sky_image(vxl::read_hdr(sky));
         const auto start = std::chrono::steady_clock::now();
         if (mode == "edit") {
             for (int i = 0; i < samples; ++i) {
@@ -41,7 +54,7 @@ int main(int argc, char** argv) {
                 renderer.add_sample(camera, settings);
                 device->submit();
             }
-            renderer.draw_render(target, settings, true);
+            renderer.draw_render(target, settings, true, vxl::Transparency::Keep);
         }
         const auto pixels = device->read_back(target);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

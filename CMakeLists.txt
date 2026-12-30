@@ -19,7 +19,7 @@ FetchContent_Declare(doctest GIT_REPOSITORY https://github.com/doctest/doctest.g
 FetchContent_Declare(stb GIT_REPOSITORY https://github.com/nothings/stb.git
   GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7 SOURCE_SUBDIR unused)
 FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git
-  GIT_TAG 1ddd7ee13d12cf2663ca175141e38398fab39711 SOURCE_SUBDIR unused)
+  GIT_TAG 144727fad6ded3055d388dadc4072c9c25ee1891 SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(doctest stb imgui)
 
 add_library(voxeler_options INTERFACE)
@@ -36,7 +36,8 @@ endif()
 file(GLOB core_sources CONFIGURE_DEPENDS src/core/*.cpp)
 add_library(voxeler_core STATIC ${core_sources})
 target_include_directories(voxeler_core PUBLIC src)
-target_link_libraries(voxeler_core PRIVATE voxeler_options)
+find_package(Threads REQUIRED)
+target_link_libraries(voxeler_core PUBLIC Threads::Threads PRIVATE voxeler_options)
 
 add_library(voxeler_gpu STATIC src/gpu/gpu.cpp)
 target_link_libraries(voxeler_gpu PUBLIC voxeler_core PRIVATE voxeler_options)
@@ -57,7 +58,7 @@ else()
   target_link_libraries(voxeler_gpu PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-add_library(voxeler_render STATIC src/render/camera.cpp src/render/renderer.cpp src/render/image_io.cpp src/render/stb.cpp)
+add_library(voxeler_render STATIC src/render/atmosphere.cpp src/render/camera.cpp src/render/renderer.cpp src/render/image_io.cpp src/render/stb.cpp)
 target_include_directories(voxeler_render PRIVATE shaders)
 target_include_directories(voxeler_render SYSTEM PRIVATE ${stb_SOURCE_DIR})
 set_source_files_properties(src/render/stb.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
@@ -67,10 +68,13 @@ add_library(voxeler_editor STATIC src/app/editor.cpp)
 target_link_libraries(voxeler_editor PUBLIC voxeler_render PRIVATE voxeler_options)
 
 add_library(imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp
-  ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp ${imgui_SOURCE_DIR}/imgui_widgets.cpp src/app/ui_names.cpp)
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
+# Lets scripted runs find widgets by label. See src/app/ui_names.cpp.
+target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
-add_library(voxeler_app STATIC src/app/app.cpp src/app/panels.cpp src/app/ui_backend.cpp)
+add_library(voxeler_app STATIC src/app/app.cpp src/app/files.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
+  src/app/objects_panel.cpp src/app/render_panel.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
 
@@ -115,6 +119,11 @@ target_include_directories(core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/docte
 target_link_libraries(core_tests PRIVATE voxeler_core voxeler_options)
 add_test(NAME core COMMAND core_tests)
 
+add_executable(import_tests tests/import_tests.cpp)
+target_link_libraries(import_tests PRIVATE voxeler_core voxeler_options)
+target_include_directories(import_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+add_test(NAME import COMMAND import_tests)
+
 add_executable(vox_fuzz tests/vox_fuzz.cpp)
 target_link_libraries(vox_fuzz PRIVATE voxeler_core voxeler_options)
 foreach(seed RANGE 1 6)
@@ -143,8 +152,8 @@ add_test(NAME editor COMMAND editor_tests)
 file(GLOB ui_scripts CONFIGURE_DEPENDS tests/ui/*.txt)
 foreach(script ${ui_scripts})
   get_filename_component(name ${script} NAME_WE)
-  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/ui/${name})
-  add_test(NAME ui_${name} COMMAND voxeler_replay ${script} WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/ui/${name})
+  add_test(NAME ui_${name} COMMAND ${CMAKE_COMMAND} -DREPLAY=$<TARGET_FILE:voxeler_replay> -DSCRIPT=${script}
+    -DFOLDER=${CMAKE_BINARY_DIR}/ui/${name} -P ${CMAKE_SOURCE_DIR}/tests/ui.cmake)
 endforeach()
 
 find_program(GLSLANG glslangValidator)

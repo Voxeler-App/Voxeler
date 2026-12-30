@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 
 #include "core/errors.hpp"
 #include "core/paths.hpp"
@@ -56,5 +57,14 @@ std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type
 
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run(CLSID_FileOpenDialog, type, {}); }
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) { return run(CLSID_FileSaveDialog, type, suggested_name); }
+
+std::filesystem::path settings_folder() {
+    PWSTR text = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &text);
+    const std::filesystem::path folder = SUCCEEDED(result) ? std::filesystem::path(text) : std::filesystem::path();
+    CoTaskMemFree(text);
+    if (folder.empty()) throw FileError("cannot find the settings folder");
+    return folder;
+}
 
 }  // namespace vxl::platform

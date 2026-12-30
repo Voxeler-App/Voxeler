@@ -1,8 +1,13 @@
 #pragma once
 
+#include <optional>
+
+#include "core/document.hpp"
 #include "core/raycast.hpp"
 
 namespace vxl {
+
+enum class Projection { Perspective, Orthographic, Isometric, Panorama };
 
 // Orbits a target. Z is up.
 struct Camera {
@@ -11,7 +16,7 @@ struct Camera {
     float pitch = 0.45f;
     float distance = 60.0f;
     float field_of_view = 45.0f;  // vertical, degrees
-    bool orthographic = false;
+    Projection projection = Projection::Perspective;
 
     friend bool operator==(const Camera&, const Camera&) = default;
 };
@@ -21,7 +26,9 @@ struct CameraFrame {
     bool orthographic = false;
 };
 
+// Panoramas need rays in every direction, so here they count as perspective. The path tracer handles them.
 CameraFrame camera_frame(const Camera& camera, float aspect);
+CameraFrame panorama_frame(const Camera& camera);
 // Screen position in -1..1, y up.
 Ray camera_ray(const CameraFrame& frame, float x, float y);
 struct ScreenPoint {
@@ -30,5 +37,8 @@ struct ScreenPoint {
 };
 ScreenPoint project(const CameraFrame& frame, Vec3f point);
 Camera framed(const Camera& camera, Vec3f low, Vec3f high);
+
+std::optional<Camera> camera_from(const Dict& attributes);  // empty for an unused slot
+Dict with_camera(const Dict& attributes, const Camera& camera);
 
 }  // namespace vxl

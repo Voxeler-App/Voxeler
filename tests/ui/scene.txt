@@ -1,0 +1,48 @@
+# Several objects on one page: click one to work on it.
+key B
+drag 0 45% 65% 62% 65%
+press New object
+expect instances 2
+expect voxels 0
+expect tool brush
+drag 0 45% 65% 62% 65%
+expect mode sculpt
+shot two.png
+# Alone hides the other one, and a click where it was no longer finds it.
+key Tab
+shot alone.png
+key Tab
+key Home
+frames 2
+shot both.png
+press Duplicate
+expect instances 3
+press Group
+press Ungroup
+press Merge into one
+press Delete object
+expect instances 2
+press Delete object
+press Delete object
+expect instances 0
+expect error no
+shot empty.png
+key V
+click 50% 60%
+key Delete
+key Tab
+expect error no
+press New object
+expect instances 1
+click 50% 60%
+expect voxels 1
+# The Move button in the Objects panel switches on and off.
+press Move##object
+expect tool object
+shot move.png
+press Move##object
+expect tool brush
+key Q
+expect tool object
+key Q
+expect tool brush

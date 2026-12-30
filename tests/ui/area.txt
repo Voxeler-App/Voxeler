@@ -1,0 +1,46 @@
+# The rectangle shows whichever way it is dragged, and a box stays around what it caught.
+key B
+drag 0 45% 65% 62% 65%
+key S
+move 38% 55%
+frames 2
+shot none.png
+down 0
+move 55% 72%
+frames 2
+shot down_right.png
+key Escape
+up 0
+different none.png down_right.png
+move 55% 72%
+down 0
+move 38% 55%
+frames 2
+shot up_left.png
+key Escape
+up 0
+move 38% 72%
+down 0
+move 55% 55%
+frames 2
+shot up_right.png
+key Escape
+up 0
+move 55% 55%
+down 0
+move 38% 72%
+frames 2
+shot down_left.png
+key Escape
+up 0
+same down_right.png up_left.png
+same down_right.png up_right.png
+same down_right.png down_left.png
+expect selected 0
+frames 2
+shot before.png
+drag 0 55% 72% 38% 55%
+move 5% 95%
+frames 2
+shot caught.png
+different before.png caught.png

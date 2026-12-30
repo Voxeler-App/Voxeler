@@ -57,6 +57,8 @@ struct FileType {
     std::string extension;  // "vox"
 };
 
+enum class Cursor { Arrow, Text, Hand, Move, ResizeVertical, ResizeHorizontal, ResizeRising, ResizeFalling };
+
 class Host {
 public:
     Host() = default;
@@ -69,6 +71,10 @@ public:
     virtual void set_title(const std::string& title) = 0;
     virtual void set_clipboard(const std::string& text) = 0;
     virtual std::string clipboard() = 0;
+    virtual void set_cursor(Cursor cursor) = 0;
+    // Where the user put the panels. Empty before the first save.
+    virtual std::string load_layout() = 0;
+    virtual void save_layout(const std::string& layout) = 0;
 };
 
 struct FrameInfo {

@@ -1,9 +1,7 @@
 #include "brickmap.hpp"
 
 #include <algorithm>
-#include <limits>
-
-#include "scene.hpp"
+#include <optional>
 
 namespace vxl {
 namespace {
@@ -96,28 +94,40 @@ BrickMap brickmap_of_model(const VoxelModel& model, const std::vector<uint8_t>& 
     return std::move(b).finish();
 }
 
-BrickMap brickmap_of_scene(const Document& doc, int frame, const std::vector<int>& highlighted_nodes) {
-    constexpr int kFar = std::numeric_limits<int>::max();
-    Vec3i lo{kFar, kFar, kFar}, hi{-kFar, -kFar, -kFar};
-    const std::vector<Instance> instances = flatten(doc, frame);
+BrickMap brickmap_of_instance(const Document& doc, const Instance& instance, const std::vector<uint8_t>& highlight_mask) {
+    const VoxelModel& model = *doc.models[static_cast<size_t>(instance.model)];
+    const WorldBounds bounds = instance_bounds(doc, instance);
+    if (instance.transform.rotation == Rotation{}) {
+        BrickMap map = brickmap_of_model(model, highlight_mask);
+        map.origin = bounds.lo;
+        return map;
+    }
+    if (!highlight_mask.empty() && highlight_mask.size() != model.cells().size()) throw InvalidArgument("highlight mask does not match the model");
+    Builder b(bounds.lo, bounds.hi - bounds.lo);
+    for_each_voxel(model, [&](Vec3i p, uint8_t c) {
+        b.set(world_cell(instance, model.size(), p) - bounds.lo, {c, highlight_mask.empty() ? uint8_t{0} : highlight_mask[model.offset(p)]});
+    });
+    return std::move(b).finish();
+}
+
+BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> instances) {
+    std::optional<WorldBounds> all;
     for (const Instance& i : instances) {
         if (!i.visible) continue;
         const WorldBounds b = instance_bounds(doc, i);
-        lo = min(lo, b.lo);
-        hi = max(hi, b.hi);
+        all = all ? WorldBounds{min(all->lo, b.lo), max(all->hi, b.hi)} : b;
     }
-    if (hi.x < lo.x) return Builder({}, {1, 1, 1}).finish();
-    Builder builder(lo, hi - lo);
+    if (!all) return Builder({}, {1, 1, 1}).finish();
+    Builder builder(all->lo, all->hi - all->lo);
     for (const Instance& i : instances) {
         if (!i.visible) continue;
         const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
-        const bool marked = std::find(highlighted_nodes.begin(), highlighted_nodes.end(), i.node) != highlighted_nodes.end();
-        for_each_voxel(model, [&](Vec3i p, uint8_t c) {
-            builder.set(world_cell(i, model.size(), p) - lo, {c, marked ? uint8_t{1} : uint8_t{0}});
-        });
+        for_each_voxel(model, [&](Vec3i p, uint8_t c) { builder.set(world_cell(i, model.size(), p) - all->lo, {c, 0}); });
     }
     return std::move(builder).finish();
 }
+
+BrickMap brickmap_of_scene(const Document& doc, int frame) { return brickmap_of_instances(doc, flatten(doc, frame)); }
 
 Texel texel_at(const BrickMap& map, Vec3i p) {
     const Vec3i b = p / kBrickSize;

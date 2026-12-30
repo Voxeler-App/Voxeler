@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <cstdlib>
 
 #include "core/errors.hpp"
 #include "desktop.hpp"
@@ -53,6 +54,12 @@ std::optional<std::filesystem::path> show_save_dialog(const FileType& type, cons
     auto path = run_zenity({"zenity", "--file-selection", "--save", "--confirm-overwrite", "--filename=" + suggested_name, filter(type)});
     if (path && !path->has_extension()) path->replace_extension(type.extension);
     return path;
+}
+
+std::filesystem::path settings_folder() {
+    if (const char* folder = std::getenv("XDG_CONFIG_HOME"); folder && *folder) return folder;
+    if (const char* home = std::getenv("HOME"); home && *home) return std::filesystem::path(home) / ".config";
+    throw FileError("cannot find the settings folder");
 }
 
 }  // namespace vxl::platform

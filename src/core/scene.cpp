@@ -158,21 +158,29 @@ Vec3i world_cell(const Instance& instance, Vec3i model_size, Vec3i cell) {
     return {(world.x - 1) / 2, (world.y - 1) / 2, (world.z - 1) / 2};
 }
 
+Vec3i model_cell(const Instance& instance, Vec3i model_size, Vec3i world) {
+    const Vec3i centered = instance.transform.rotation.transposed() * (world * 2 + Vec3i{1, 1, 1} - instance.transform.translation * 2);
+    return (centered + (model_size / 2) * 2 - Vec3i{1, 1, 1}) / 2;
+}
+
+Ray model_ray(const Instance& instance, Vec3i model_size, const Ray& world) {
+    const Rotation inverse = instance.transform.rotation.transposed();
+    return {inverse * (world.origin - to_float(instance.transform.translation)) + to_float(model_size / 2), inverse * world.direction};
+}
+
 WorldBounds instance_bounds(const Document& doc, const Instance& instance) {
     const Vec3i size = doc.models[static_cast<size_t>(instance.model)]->size();
     const Vec3i a = world_cell(instance, size, {0, 0, 0}), b = world_cell(instance, size, size - Vec3i{1, 1, 1});
     return {min(a, b), max(a, b) + Vec3i{1, 1, 1}};
 }
 
-std::optional<InstanceHit> pick_instance(const Document& doc, int frame, const Ray& ray) {
+std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const Instance> instances, const Ray& ray) {
     std::optional<InstanceHit> best;
-    for (const Instance& i : flatten(doc, frame)) {
+    for (const Instance& i : instances) {
         if (!i.visible) continue;
         const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
-        const Rotation inverse = i.transform.rotation.transposed();
-        const Ray local{inverse * (ray.origin - to_float(i.transform.translation)) + to_float(model.size() / 2), inverse * ray.direction};
-        const auto hit = raycast(model, local);
-        if (hit && (!best || hit->distance < best->distance)) best = InstanceHit{i.node, hit->distance};
+        const auto hit = raycast(model, model_ray(i, model.size(), ray));
+        if (hit && (!best || hit->distance < best->voxel.distance)) best = InstanceHit{i, *hit};
     }
     return best;
 }
@@ -234,6 +242,19 @@ std::string node_name(const Document& doc, int id) {
 Document with_model(const Document& doc, int model, VoxelModel voxels) {
     Document d = doc;
     d.models.at(static_cast<size_t>(model)) = std::make_shared<VoxelModel>(std::move(voxels));
+    return d;
+}
+
+Document with_resized_model(const Document& doc, int model, VoxelModel voxels, Vec3i old_cell, Vec3i new_cell) {
+    const Vec3i old_pivot = doc.models.at(static_cast<size_t>(model))->size() / 2;
+    const Vec3i shift = (old_cell - old_pivot) - (new_cell - voxels.size() / 2);
+    Document d = with_model(doc, model, std::move(voxels));
+    for (auto& [id, node] : d.nodes) {
+        auto* t = std::get_if<TransformNode>(&node);
+        const auto* shape = t ? std::get_if<ShapeNode>(&d.nodes.at(t->child)) : nullptr;
+        if (!shape || std::any_of(shape->keys.begin(), shape->keys.end(), [&](const ModelKey& k) { return k.model != model; })) continue;
+        for (TransformKey& k : t->keys) k.transform.translation = k.transform.translation + k.transform.rotation * shift;
+    }
     return d;
 }
 
@@ -375,6 +396,66 @@ Document ungroup(const Document& doc, int node) {
     d.nodes.erase(group_transform.child);
     d.nodes.erase(node);
     return d;
+}
+
+std::optional<WorldBounds> node_bounds(const Document& doc, int transform_node, int frame) {
+    const std::vector<int> leaves = leaf_nodes(doc, transform_node);
+    std::optional<WorldBounds> out;
+    for (const Instance& i : flatten(doc, frame)) {
+        if (std::find(leaves.begin(), leaves.end(), i.node) == leaves.end()) continue;
+        const WorldBounds b = instance_bounds(doc, i);
+        out = out ? WorldBounds{min(out->lo, b.lo), max(out->hi, b.hi)} : b;
+    }
+    return out;
+}
+
+Document aligned_nodes(const Document& doc, std::span<const int> nodes, int frame, int axis, Edge edge) {
+    std::optional<WorldBounds> all;
+    for (const int n : nodes)
+        if (const auto b = node_bounds(doc, n, frame)) all = all ? WorldBounds{min(all->lo, b->lo), max(all->hi, b->hi)} : *b;
+    Document out = doc;
+    for (const int n : nodes) {
+        const auto b = node_bounds(doc, n, frame);
+        if (!b) continue;
+        int delta = 0;
+        if (edge == Edge::Low) delta = all->lo[axis] - b->lo[axis];
+        if (edge == Edge::High) delta = all->hi[axis] - b->hi[axis];
+        if (edge == Edge::Center) delta = static_cast<int>(std::floor(static_cast<float>(all->lo[axis] + all->hi[axis] - b->lo[axis] - b->hi[axis]) * 0.5f));
+        out = moved_node(out, n, frame, unit_axis(axis) * delta);
+    }
+    return out;
+}
+
+Document grounded_nodes(const Document& doc, std::span<const int> nodes, int frame) {
+    Document out = doc;
+    for (const int n : nodes)
+        if (const auto b = node_bounds(doc, n, frame)) out = moved_node(out, n, frame, {0, 0, -b->lo.z});
+    return out;
+}
+
+Added merge_nodes(const Document& doc, std::span<const int> nodes, int frame) {
+    std::vector<int> leaves;
+    for (const int n : nodes)
+        for (const int leaf : leaf_nodes(doc, n)) leaves.push_back(leaf);
+    std::vector<Instance> parts;
+    std::optional<WorldBounds> all;
+    for (const Instance& i : flatten(doc, frame)) {
+        if (!i.visible || std::find(leaves.begin(), leaves.end(), i.node) == leaves.end()) continue;
+        const WorldBounds b = instance_bounds(doc, i);
+        all = all ? WorldBounds{min(all->lo, b.lo), max(all->hi, b.hi)} : b;
+        parts.push_back(i);
+    }
+    if (!all) throw SceneError("there is nothing visible to merge");
+    const Vec3i size = all->hi - all->lo;
+    if (std::max({size.x, size.y, size.z}) > kMaxModelSize) throw SceneError("the merged model would be larger than " + std::to_string(kMaxModelSize) + " voxels");
+    VoxelModel merged(size);
+    for (const Instance& i : parts) {
+        const VoxelModel& m = *doc.models[static_cast<size_t>(i.model)];
+        for_each_voxel(m, [&](Vec3i p, uint8_t c) { merged.set(world_cell(i, m.size(), p) - all->lo, c); });
+    }
+    Added r = add_instance(doc, std::move(merged), all->lo + size / 2);
+    r.doc = remove_nodes(r.doc, nodes);
+    return r;
 }
 
 }  // namespace vxl

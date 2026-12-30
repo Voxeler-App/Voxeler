@@ -2,6 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 #include "traverse.glsl"
 
+layout(set = 0, binding = 0) uniform usampler3D brick_index;
+layout(set = 0, binding = 1) uniform usampler3D brick_atlas;
+
 layout(set = 0, binding = 2) uniform sampler2D palette;
 layout(set = 0, binding = 3) uniform sampler2D materials;  // row 0: kind, roughness, metalness, refraction; row 1: transparency, density, radiance
 layout(set = 0, binding = 4) uniform sampler2D emitters;   // xyz: cell of a light-emitting voxel
@@ -11,20 +14,26 @@ layout(set = 0, binding = 7) uniform sampler2D previous_color;
 layout(set = 0, binding = 8) uniform sampler2D previous_albedo;
 layout(set = 0, binding = 9) uniform sampler2D previous_normal;
 layout(set = 1, binding = 0, std140) uniform Frame {
-    vec4 eye;          // w: 1 for orthographic
+    vec4 eye;          // w: 0 perspective, 1 parallel, 2 panorama
     vec4 right;
     vec4 up;
     vec4 forward;
     vec4 resolution;   // xy pixels, z: lens radius, w: focus distance
     ivec4 bricks;      // w: bounces
-    ivec4 counters;    // x: sample index, y: emitter count, z: sky kind, w: 1 for ground
+    ivec4 counters;    // x: sample index, y: emitter count, z: 1 for a sky image, w: 1 for ground
     vec4 sun;          // xyz direction, w: cosine of the angular radius
     vec4 sun_light;    // rgb irradiance
     vec4 sky_light;    // rgb, w: image rotation in turns
     vec4 ground;       // rgb
+    vec4 fog;          // rgb: share scattered, w: density at the ground
+    vec4 fog_shape;    // x: height over which it thins out, y: forward scattering, z: scatter limit, w: 1 to show the sun's disk
+    vec4 backdrop;     // rgb, w: 0 sky, 1 color, 2 transparent
+    vec4 grid;         // rgb, w: line width, 0 for none
+    vec4 edge;         // rgb, w: line width, 0 for none
+    vec4 lens;         // x: blades, y: blade rotation in radians, z: grid spacing, w: empty distance in front of a parallel camera
 };
 layout(location = 0) out vec4 sum_color;   // a: squared luminance
-layout(location = 1) out vec4 sum_albedo;
+layout(location = 1) out vec4 sum_albedo;  // a: coverage
 layout(location = 2) out vec4 sum_normal;  // a: distance
 
 const float PI = 3.14159265;
@@ -84,14 +93,65 @@ int search_cdf(int row, int count, float target) {
     return low;
 }
 
-vec3 sky_radiance(vec3 d) {
-    if (counters.z == 1) return image_texel(d).rgb * sky_light.rgb;
-    if (counters.z == 0) return sky_light.rgb;
-    float height = clamp(d.z, -1.0, 1.0);
-    vec3 horizon = vec3(1.0, 0.93, 0.84), zenith = vec3(0.22, 0.42, 0.86), below = vec3(0.36, 0.33, 0.31);
-    vec3 base = height > 0.0 ? mix(horizon, zenith, 1.0 - pow(1.0 - height, 3.0)) : mix(horizon, below, clamp(-height * 6.0, 0.0, 1.0));
-    float toward_sun = max(dot(d, sun.xyz), 0.0);
-    return base * sky_light.rgb + sun_light.rgb * 0.12 * pow(toward_sun, 24.0);
+vec3 smooth_image(vec3 d) {
+    ivec2 size = textureSize(sky_image, 0);
+    vec2 at = image_uv(d) * vec2(size) - 0.5;
+    ivec2 low = ivec2(floor(at));
+    vec2 f = at - vec2(low);
+    vec3 total = vec3(0.0);
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1), p = low + corner;
+        vec2 share = mix(1.0 - f, f, vec2(corner));
+        total += share.x * share.y * texelFetch(sky_image, ivec2((p.x + size.x) % size.x, clamp(p.y, 0, size.y - 1)), 0).rgb;
+    }
+    return total;
+}
+
+// Light sampling assumes flat texels, so only rays it does not cover may blend them.
+vec3 sky_radiance(vec3 d, bool blended) {
+    if (counters.z != 1) return sky_light.rgb;
+    return (blended ? smooth_image(d) : image_texel(d).rgb) * sky_light.rgb;
+}
+
+// Fog thins out exponentially with height and ends at the ground.
+struct FogSpan {
+    float start, end;  // part of the ray inside
+    float density;     // at the start
+};
+
+FogSpan fog_span(vec3 origin, vec3 direction, float reach) {
+    float start = origin.z < 0.0 ? (direction.z > 0.0 ? -origin.z / direction.z : reach) : 0.0;
+    float end = direction.z < 0.0 ? min(reach, -origin.z / direction.z) : reach;
+    return FogSpan(start, max(end, start), fog.w * exp(-(origin.z + direction.z * start) / fog_shape.x));
+}
+
+float fog_depth(vec3 origin, vec3 direction, float reach) {
+    if (fog.w <= 0.0) return 0.0;
+    FogSpan f = fog_span(origin, direction, reach);
+    float slope = direction.z / fog_shape.x, bend = slope * (f.end - f.start);
+    if (abs(bend) < 1e-3) return f.density * (f.end - f.start) * (1.0 - 0.5 * bend);
+    return (f.density - fog.w * exp(-(origin.z + direction.z * f.end) / fog_shape.x)) / slope;
+}
+
+// Distance at which the ray has passed the given optical depth. Only valid below fog_depth.
+float fog_distance(vec3 origin, vec3 direction, float reach, float depth) {
+    FogSpan f = fog_span(origin, direction, reach);
+    float slope = direction.z / fog_shape.x, bend = depth * slope / max(f.density, 1e-30);
+    if (abs(bend) < 1e-3) return f.start + depth / max(f.density, 1e-30) * (1.0 + 0.5 * bend);
+    float height = -fog_shape.x * log(max(f.density - depth * slope, 1e-30) / fog.w);
+    return clamp((height - origin.z) / direction.z, f.start, f.end);
+}
+
+// Share of light turned by an angle, over the sphere. Positive `g` keeps it going forward.
+float phase(float cosine, float g) {
+    float d = 1.0 + g * g - 2.0 * g * cosine;
+    return (1.0 - g * g) / (4.0 * PI * d * sqrt(d));
+}
+
+float phase_cosine(float g, float u) {
+    if (abs(g) < 1e-3) return 1.0 - 2.0 * u;
+    float s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u);
+    return clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0);
 }
 
 struct Surface {
@@ -112,7 +172,7 @@ bool march_inside(vec3 origin, vec3 direction, ivec3 cell, uint medium, out Surf
         int axis = smallest_axis(exits);
         ivec3 next = cell;
         next[axis] += forward_axis[axis] ? 1 : -1;
-        uint color = voxel_at(next, bricks.xyz).x;
+        uint color = voxel_at(brick_index, brick_atlas, next, bricks.xyz).x;
         if (color != medium) {
             float t = max(exits[axis], 0.0);
             vec3 normal = vec3(0.0);
@@ -127,7 +187,7 @@ bool march_inside(vec3 origin, vec3 direction, ivec3 cell, uint medium, out Surf
 
 bool find_surface(vec3 origin, vec3 direction, ivec3 cell, bool has_cell, out Surface s) {
     Hit hit;
-    bool found = has_cell ? march(origin, direction, cell, vec3(0.0), 0.0, bricks.xyz, hit) : trace(origin, direction, bricks.xyz, hit);
+    bool found = has_cell ? march(brick_index, brick_atlas, origin, direction, cell, vec3(0.0), 0.0, bricks.xyz, hit) : trace(brick_index, brick_atlas, origin, direction, bricks.xyz, hit);
     if (found) s = Surface(origin + direction * hit.t, hit.normal, hit.cell + ivec3(hit.normal), hit.cell, hit.color, hit.t, true);
     if (counters.w == 1 && direction.z < 0.0 && origin.z > 0.0) {
         float t = -origin.z / direction.z;
@@ -168,16 +228,18 @@ float masking(float cosine, float alpha) {
     return 2.0 * cosine / (cosine + sqrt(a2 + (1.0 - a2) * cosine * cosine));
 }
 
+const int DIFFUSE_LOBE = 0, GLOSSY_LOBE = 1, FOG_LOBE = 2;
 struct Lobe {
-    bool glossy;
+    int kind;
     vec3 color;
     float alpha;
 };
 
 // Reflected fraction times cosine in rgb, sampling density in a.
 vec4 evaluate(Lobe lobe, vec3 view, vec3 light) {
+    if (lobe.kind == FOG_LOBE) return vec4(phase(-dot(view, light), lobe.alpha));
     if (light.z <= 0.0 || view.z <= 0.0) return vec4(0.0);
-    if (!lobe.glossy) return vec4(lobe.color * light.z / PI, light.z / PI);
+    if (lobe.kind == DIFFUSE_LOBE) return vec4(lobe.color * light.z / PI, light.z / PI);
     vec3 h = normalize(view + light);
     float density = facet_density(h.z, lobe.alpha);
     float g_view = masking(view.z, lobe.alpha), g_light = masking(light.z, lobe.alpha);
@@ -187,7 +249,7 @@ vec4 evaluate(Lobe lobe, vec3 view, vec3 light) {
 
 int light_kinds() { return int(sun_light.w > 0.5) + int(counters.y > 0) + int(counters.z == 1); }
 
-vec3 direct_light(Surface s, mat3 frame, vec3 view, Lobe lobe) {
+vec3 direct_light(vec3 point, ivec3 cell, bool has_cell, mat3 frame, vec3 view, Lobe lobe) {
     int kinds = light_kinds();
     if (kinds == 0) return vec3(0.0);
     vec4 u = random();
@@ -207,8 +269,8 @@ vec3 direct_light(Surface s, mat3 frame, vec3 view, Lobe lobe) {
         int width = textureSize(emitters, 0).x;
         vec4 emitter = texelFetch(emitters, ivec2(index % width, index / width), 0);
         target = ivec3(emitter.xyz);
-        vec3 center = emitter.xyz + 0.5, away = s.point - center;
-        int faces = visible_faces(s.point, emitter.xyz);
+        vec3 center = emitter.xyz + 0.5, away = point - center;
+        int faces = visible_faces(point, emitter.xyz);
         if (faces == 0) return vec3(0.0);
         int skip = min(int(random().x * float(faces)), faces - 1), axis = 0;
         for (int a = 0; a < 3; ++a)
@@ -218,10 +280,10 @@ vec3 direct_light(Surface s, mat3 frame, vec3 view, Lobe lobe) {
         vec3 spot = center + normal * 0.5;
         spot[(axis + 1) % 3] += u.z - 0.5;
         spot[(axis + 2) % 3] += u.w - 0.5;
-        vec3 path = spot - s.point;
+        vec3 path = spot - point;
         reach = length(path);
         direction = path / reach;
-        pdf = emitter_pdf(s.point, target, normal, reach, direction);
+        pdf = emitter_pdf(point, target, normal, reach, direction);
         uint color = uint(emitter.w);
         light = linear_color(color) * material(color, 1).z;
     } else {
@@ -241,9 +303,9 @@ vec3 direct_light(Surface s, mat3 frame, vec3 view, Lobe lobe) {
     if (reflected.a <= 0.0 || pdf <= 0.0) return vec3(0.0);
     if (pick != 1 && counters.w == 1 && direction.z < 0.0) return vec3(0.0);
     Surface blocker;
-    bool blocked = find_surface(s.point, direction, s.outside, s.in_grid, blocker);
+    bool blocked = find_surface(point, direction, cell, has_cell, blocker);
     if (pick == 1 ? (!blocked || !blocker.in_grid || blocker.inside != target) : blocked) return vec3(0.0);
-    return reflected.rgb * light / pdf * power_weight(pdf, reflected.a);
+    return reflected.rgb * light / pdf * power_weight(pdf, reflected.a) * exp(-fog_depth(point, direction, reach));
 }
 
 vec3 limited(vec3 light, int depth) {
@@ -251,26 +313,76 @@ vec3 limited(vec3 light, int depth) {
     return depth == 0 || peak <= 24.0 ? light : light * (24.0 / peak);
 }
 
-vec3 path_light(vec3 origin, vec3 direction, out vec3 albedo, out vec4 guide) {
+// Lines between voxels, and where the surface bends.
+vec3 with_lines(Surface s, vec3 color) {
+    if (!s.in_grid) return color;
+    for (int a = 0; a < 3; ++a) {
+        if (abs(s.normal[a]) > 0.5) continue;
+        float across = s.point[a];
+        if (grid.w > 0.0 && abs(across - lens.z * floor(across / lens.z + 0.5)) < grid.w * lens.z) color = pow(grid.rgb, vec3(2.2));
+        if (edge.w <= 0.0) continue;
+        float inside = across - float(s.inside[a]);
+        ivec3 side = ivec3(0);
+        side[a] = inside < 0.5 ? -1 : 1;
+        if (min(inside, 1.0 - inside) < edge.w && (voxel_at(brick_index, brick_atlas, s.inside + side, bricks.xyz).x == 0u || voxel_at(brick_index, brick_atlas, s.outside + side, bricks.xyz).x != 0u)) return pow(edge.rgb, vec3(2.2));
+    }
+    return color;
+}
+
+vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
     vec3 total = vec3(0.0), weight = vec3(1.0);
     uint medium = 0u;
     ivec3 cell = ivec3(0);
     bool has_cell = false, guided = false;
     float pdf = SPECULAR;  // density of the last bounce, or SPECULAR when lights were not sampled directly
-    albedo = vec3(1.0);
+    albedo = vec4(1.0);
     guide = vec4(0.0, 0.0, 0.0, 1e4);
     int kinds = light_kinds();
-    for (int depth = 0; depth <= bricks.w; ++depth) {
+    int depth = 0, scatters = 0;
+    while (depth <= bricks.w) {
+        bool from_camera = depth + scatters == 0;
         Surface s;
         bool found = medium != 0u ? march_inside(origin, direction, cell, medium, s) : find_surface(origin, direction, cell, has_cell, s);
+        if (from_camera && found) guide = vec4(s.normal, s.distance);
+
+        if (fog.w > 0.0 && medium == 0u) {
+            float reach = found ? s.distance : 1e6, passed = -log(1.0 - random().x);
+            if (passed < fog_depth(origin, direction, reach)) {
+                if (scatters >= int(fog_shape.z)) break;
+                origin += direction * fog_distance(origin, direction, reach, passed);
+                has_cell = false;
+                guided = true;
+                weight *= fog.rgb;
+                Lobe lobe = Lobe(FOG_LOBE, vec3(1.0), fog_shape.y);
+                total += limited(weight * direct_light(origin, ivec3(0), false, mat3(1.0), -direction, lobe), depth + scatters);
+                vec4 u = random();
+                float cosine = phase_cosine(fog_shape.y, u.x), sine = sqrt(max(1.0 - cosine * cosine, 0.0)), turn = 2.0 * PI * u.y;
+                direction = safe_direction(basis(direction) * vec3(sine * cos(turn), sine * sin(turn), cosine));
+                pdf = phase(cosine, fog_shape.y);
+                ++scatters;
+                float survive = clamp(max(weight.r, max(weight.g, weight.b)), 0.05, 1.0);
+                if (scatters > 3 && random().x > survive) break;
+                if (scatters > 3) weight /= survive;
+                continue;
+            }
+        }
+
+        if (from_camera && backdrop.w > 1.5 && !(found && s.in_grid)) {
+            albedo = vec4(0.0);
+            break;
+        }
         if (!found) {
-            vec3 light = sky_radiance(direction);
+            if (from_camera && backdrop.w > 0.5) {
+                total = pow(backdrop.rgb, vec3(2.2));
+                break;
+            }
+            vec3 light = sky_radiance(direction, pdf < 0.0);
             if (counters.z == 1 && pdf > 0.0) light *= power_weight(pdf, image_pdf(direction, image_texel(direction).a) / float(kinds));
-            if (sun_light.w > 0.5 && depth > 0 && dot(direction, sun.xyz) >= sun.w) {
+            if (sun_light.w > 0.5 && (!from_camera || fog_shape.w > 0.5) && dot(direction, sun.xyz) >= sun.w) {
                 float sun_pdf = 1.0 / (2.0 * PI * (1.0 - sun.w));
                 light += sun_light.rgb * sun_pdf * (pdf > 0.0 ? power_weight(pdf, sun_pdf / float(kinds)) : 1.0);
             }
-            total += limited(weight * light, depth);
+            total += limited(weight * light, depth + scatters);
             break;
         }
         if (medium != 0u) weight *= exp(-(1.0 - linear_color(medium)) * material(medium, 1).y * 4.0 * s.distance);
@@ -278,17 +390,16 @@ vec3 path_light(vec3 origin, vec3 direction, out vec3 albedo, out vec4 guide) {
         bool air = s.color == 0u, plane = s.color == GROUND;
         vec4 look = air || plane ? vec4(0.0) : material(s.color, 0);
         uint kind = uint(look.x);
-        vec3 color = plane ? pow(ground.rgb, vec3(2.2)) : (air ? vec3(1.0) : linear_color(s.color));
+        vec3 color = plane ? pow(ground.rgb, vec3(2.2)) : (air ? vec3(1.0) : with_lines(s, linear_color(s.color)));
         if (!guided && !air && kind != GLASS) {
             guided = true;
-            albedo = kind == METAL || kind == EMISSIVE ? vec3(1.0) : max(color, vec3(0.02));
-            guide = vec4(s.normal, depth == 0 ? s.distance : guide.w);
+            albedo.rgb = kind == METAL || kind == EMISSIVE ? vec3(1.0) : max(color, vec3(0.02));
+            guide = vec4(s.normal, guide.w);
         }
-        if (depth == 0) guide = vec4(s.normal, s.distance);
 
         if (kind == EMISSIVE) {
             float share = pdf > 0.0 && s.in_grid ? power_weight(pdf, emitter_pdf(origin, s.inside, s.normal, s.distance, direction) / float(kinds)) : 1.0;
-            total += limited(weight * color * material(s.color, 1).z * share, depth);
+            total += limited(weight * color * material(s.color, 1).z * share, depth + scatters);
             break;
         }
 
@@ -320,16 +431,16 @@ vec3 path_light(vec3 origin, vec3 direction, out vec3 albedo, out vec4 guide) {
             if (!reflects) medium = s.color;
             pdf = SPECULAR;
         } else {
-            Lobe lobe = Lobe(kind == METAL && u.w < look.z, color, max(look.y * look.y, 1e-3));
-            bool mirror = lobe.glossy && look.y < 0.03;
-            if (!mirror && medium == 0u) total += limited(weight * direct_light(s, frame, view, lobe), depth);
+            Lobe lobe = Lobe(kind == METAL && u.w < look.z ? GLOSSY_LOBE : DIFFUSE_LOBE, color, max(look.y * look.y, 1e-3));
+            bool mirror = lobe.kind == GLOSSY_LOBE && look.y < 0.03;
+            if (!mirror && medium == 0u) total += limited(weight * direct_light(s.point, s.outside, s.in_grid, frame, view, lobe), depth + scatters);
             vec3 local;
             if (mirror) {
                 local = vec3(-view.xy, view.z);
                 weight *= color + (1.0 - color) * pow(1.0 - clamp(view.z, 0.0, 1.0), 5.0);
                 pdf = SPECULAR;
             } else {
-                if (lobe.glossy) {
+                if (lobe.kind == GLOSSY_LOBE) {
                     local = reflect(-view, visible_normal(view, lobe.alpha, u.xy));
                 } else {
                     float radius = sqrt(u.x), phi = 2.0 * PI * u.y;
@@ -348,8 +459,17 @@ vec3 path_light(vec3 origin, vec3 direction, out vec3 albedo, out vec4 guide) {
             if (random().x > survive) break;
             weight /= survive;
         }
+        ++depth;
     }
     return total;
+}
+
+// Point on the lens opening: a disk, or a regular polygon of the same radius.
+vec2 lens_point(vec2 u) {
+    if (lens.x < 2.5) return sqrt(u.x) * vec2(cos(2.0 * PI * u.y), sin(2.0 * PI * u.y));
+    float blade = floor(u.y * lens.x), along = fract(u.y * lens.x), wide = 2.0 * PI / lens.x;
+    vec2 a = vec2(cos(blade * wide + lens.y), sin(blade * wide + lens.y)), b = vec2(cos((blade + 1.0) * wide + lens.y), sin((blade + 1.0) * wide + lens.y));
+    return sqrt(u.x) * mix(a, b, along);
 }
 
 void main() {
@@ -359,22 +479,32 @@ void main() {
     vec4 u = random();
     vec2 screen = ((gl_FragCoord.xy + u.xy - 0.5) / resolution.xy * 2.0 - 1.0) * vec2(1.0, -1.0);
     vec3 offset = right.xyz * screen.x + up.xyz * screen.y;
-    vec3 origin = eye.w > 0.5 ? eye.xyz + offset : eye.xyz;
-    vec3 direction = eye.w > 0.5 ? forward.xyz : forward.xyz + offset;
-    if (resolution.z > 0.0) {
-        float radius = resolution.z * sqrt(u.z), phi = 2.0 * PI * u.w;
-        vec3 shift = normalize(right.xyz) * radius * cos(phi) + normalize(up.xyz) * radius * sin(phi);
+    bool parallel = eye.w > 0.5 && eye.w < 1.5, panorama = eye.w > 1.5;
+    vec3 origin = parallel ? eye.xyz + offset : eye.xyz;
+    vec3 direction = parallel ? forward.xyz : forward.xyz + offset;
+    if (panorama) {
+        float turn = screen.x * PI, tilt = screen.y * PI * 0.5;
+        direction = cos(tilt) * (cos(turn) * forward.xyz + sin(turn) * right.xyz) + sin(tilt) * up.xyz;
+    } else if (resolution.z > 0.0) {
+        vec2 spot = lens_point(u.zw) * resolution.z;
+        vec3 shift = normalize(right.xyz) * spot.x + normalize(up.xyz) * spot.y;
         vec3 focus = origin + direction * resolution.w;
         origin += shift;
         direction = focus - origin;
     }
-    vec3 albedo;
+    direction = safe_direction(normalize(direction));
+    // A parallel camera starts far away. Fog should not fill that gap.
+    float skipped = parallel ? lens.w : 0.0;
+    if (direction.z < 0.0) skipped = max(min(skipped, -origin.z / direction.z - 1.0), 0.0);
+    origin += direction * skipped;
+    vec4 albedo;
     vec4 guide;
-    vec3 light = path_light(origin, safe_direction(normalize(direction)), albedo, guide);
+    vec3 light = path_light(origin, direction, albedo, guide);
+    guide.w += skipped;
     if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
-    float luminance = dot(light / albedo, vec3(0.2126, 0.7152, 0.0722));
+    float luminance = dot(light / max(albedo.rgb, vec3(1e-4)), vec3(0.2126, 0.7152, 0.0722));
     sum_color = vec4(light, luminance * luminance);
-    sum_albedo = vec4(albedo, 1.0);
+    sum_albedo = albedo;
     sum_normal = guide;
     if (counters.x > 0) {
         sum_color += texelFetch(previous_color, pixel, 0);

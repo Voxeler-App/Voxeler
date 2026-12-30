@@ -1,18 +1,23 @@
 // Runs the real app offscreen from a script of input events. One command per line:
 //   size W H | open PATH | drop PATH | dialog PATH | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y
-//   key NAME | chord NAME+NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1
-//   exists PATH | click X Y
-//   expect voxels|models|instances|selected|nodes|undo|mode|title|samples|bounds|size|color|error VALUE
+//   press LABEL | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
+//   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1
+//   exists PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | restart (with the saved layout) | save_layout PATH | layout PATH (restart with that one)
+//   expect voxels|models|instances|selected|nodes|undo|mode|tool|title|samples|bounds|size|color|view|error VALUE
+// X and Y are window units, or percentages of the view ("50% 40%") or of the widget.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
 #include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <numeric>
+#include <span>
 #include <sstream>
 #include <utility>
 
 #include "app/app.hpp"
+#include "app/ui_names.hpp"
 #include "core/vox_io.hpp"
 #include "render/image_io.hpp"
 
@@ -36,14 +41,20 @@ public:
     void set_title(const std::string& t) override { title = t; }
     void set_clipboard(const std::string& text) override { clipboard_text = text; }
     std::string clipboard() override { return clipboard_text; }
+    void set_cursor(platform::Cursor) override {}
+    std::string load_layout() override { return layout; }
+    void save_layout(const std::string& text) override { layout = text; }
 
     std::optional<std::filesystem::path> next_path;
-    std::string title, clipboard_text;
+    std::string title, clipboard_text, layout;
 };
 
 class Replay {
 public:
-    Replay() : device_(gpu::create_offscreen_device()), app_(*device_, host_) { resize(1280, 800); }
+    Replay() : device_(gpu::create_offscreen_device()) {
+        resize(1280, 800);
+        start();
+    }
 
     void run(const std::string& line) {
         std::istringstream in(line);
@@ -53,16 +64,26 @@ public:
             const int w = read<int>(in), h = read<int>(in);
             resize(w, h);
         } else if (command == "open") {
-            app_.open(read<std::string>(in));
+            app_->open(read<std::string>(in));
         } else if (command == "drop") {
-            app_.handle(platform::FileDrop{read<std::string>(in)});
+            app_->handle(platform::FileDrop{read<std::string>(in)});
         } else if (command == "dialog") {
             host_.next_path = read<std::string>(in);
+        } else if (command == "restart") {
+            settle_layout();
+            start();
+        } else if (command == "save_layout") {
+            settle_layout();
+            write_file(read<std::string>(in), std::as_bytes(std::span(host_.layout)));
+        } else if (command == "layout") {
+            const std::vector<std::byte> bytes = read_file(read<std::string>(in));
+            host_.layout.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            start();
         } else if (command == "move") {
-            const float x = read<float>(in), y = read<float>(in);
-            app_.handle(platform::PointerMove{x, y});
+            const ImVec2 at = read_point(in, view());
+            app_->handle(platform::PointerMove{at.x, at.y});
         } else if (command == "down" || command == "up") {
-            app_.handle(platform::PointerButton{read<int>(in), command == "down"});
+            app_->handle(platform::PointerButton{read<int>(in), command == "down"});
         } else if (command == "drag") {
             drag(in);
             return;
@@ -77,19 +98,41 @@ public:
             const std::string path = read<std::string>(in);
             if (!std::filesystem::exists(path) || std::filesystem::file_size(path) == 0) throw std::runtime_error("missing or empty " + path);
             return;
+        } else if (command == "same" || command == "different") {
+            const std::string a = read<std::string>(in), b = read<std::string>(in);
+            if ((read_file(a) == read_file(b)) != (command == "same")) throw std::runtime_error(a + " and " + b + " are not " + command);
+            return;
         } else if (command == "click") {
-            const float x = read<float>(in), y = read<float>(in);
-            for (const platform::Event& e : {platform::Event{platform::PointerMove{x, y}}, platform::Event{platform::PointerButton{0, true}}, platform::Event{platform::PointerButton{0, false}}}) {
-                app_.handle(e);
-                draw();
-            }
+            const ImVec2 at = read_point(in, view());
+            click(at.x, at.y);
+        } else if (command == "click_in" || command == "menu_in") {
+            const std::string label = read<std::string>(in);
+            const ImVec2 at = read_point(in, box_of(label));
+            click(at.x, at.y, command == "click_in" ? 0 : 1);
+        } else if (command == "press") {
+            const ImVec2 at = center_of(rest_of(in));
+            click(at.x, at.y);
+        } else if (command == "panel") {
+            const ImVec2 at = tab_of(read<std::string>(in));
+            click(at.x, at.y);
+        } else if (command == "move_panel") {
+            const ImVec2 from = tab_of(read<std::string>(in));
+            drag(0, from, read_point(in, view()));
+            return;
+        } else if (command == "set") {
+            const std::string text = rest_of(in);
+            const size_t split = text.rfind(" = ");
+            if (split == std::string::npos) throw std::runtime_error("use: set LABEL = VALUE");
+            set_value(center_of(text.substr(0, split)), text.substr(split + 3));
         } else if (command == "wheel") {
-            app_.handle(platform::Wheel{0.0f, read<float>(in)});
+            app_->handle(platform::Wheel{0.0f, read<float>(in)});
         } else if (command == "key" || command == "chord") {
             chord(read<std::string>(in));
             return;
+        } else if (command == "hold" || command == "release") {
+            app_->handle(platform::KeyChange{key_named(read<std::string>(in)), command == "hold"});
         } else if (command == "type") {
-            for (const char c : read<std::string>(in)) app_.handle(platform::TextInput{static_cast<uint32_t>(static_cast<unsigned char>(c))});
+            type(rest_of(in));
         } else if (command == "frames") {
             for (int i = read<int>(in); i > 1; --i) draw();
         } else if (command == "shot") {
@@ -100,8 +143,7 @@ public:
             return;
         } else if (command == "expect") {
             const std::string what = read<std::string>(in);
-            std::string wanted;
-            std::getline(in >> std::ws, wanted);
+            const std::string wanted = rest_of(in);
             const std::string got = value_of(what);
             if (got != wanted) throw std::runtime_error("expected " + what + " " + wanted + ", got " + got);
             return;
@@ -119,54 +161,130 @@ private:
         return value;
     }
 
+    static std::string rest_of(std::istringstream& in) {
+        std::string text;
+        std::getline(in >> std::ws, text);
+        return text;
+    }
+
+    WidgetBox view() const {
+        const ImVec2 origin = app_->view_origin(), size = app_->view_size();
+        return {origin, {origin.x + size.x, origin.y + size.y}};
+    }
+    // Two numbers in window units, or two percentages of the area.
+    static ImVec2 read_point(std::istringstream& in, const WidgetBox& area) {
+        const auto along = [&](float low, float high) {
+            const std::string text = read<std::string>(in);
+            const float value = std::stof(text);
+            return text.back() == '%' ? low + (high - low) * value / 100.0f : value;
+        };
+        const float x = along(area.low.x, area.high.x);
+        return {x, along(area.low.y, area.high.y)};
+    }
+
+    void click(float x, float y, int button = 0) {
+        for (const platform::Event& e : {platform::Event{platform::PointerMove{x, y}}, platform::Event{platform::PointerButton{button, true}}, platform::Event{platform::PointerButton{button, false}}}) {
+            app_->handle(e);
+            draw();
+        }
+    }
+    void type(const std::string& text) {
+        for (const char c : text) app_->handle(platform::TextInput{static_cast<uint32_t>(static_cast<unsigned char>(c))});
+        draw();
+    }
+    WidgetBox box_of(const std::string& label) {
+        forget_widgets();
+        draw();
+        const auto box = find_widget(label);
+        if (!box) throw std::runtime_error("nothing on screen is called " + label);
+        return *box;
+    }
+    static ImVec2 middle(const WidgetBox& box) { return {(box.low.x + box.high.x) * 0.5f, (box.low.y + box.high.y) * 0.5f}; }
+    ImVec2 center_of(const std::string& label) { return middle(box_of(label)); }
+    static ImVec2 tab_of(const std::string& panel) {
+        const auto tab = find_panel_tab(panel);
+        if (!tab) throw std::runtime_error("no docked panel is called " + panel);
+        return middle(*tab);
+    }
+    void set_value(ImVec2 at, const std::string& value) {
+        app_->handle(platform::KeyChange{key_named("Command"), true});
+        click(at.x, at.y);
+        app_->handle(platform::KeyChange{key_named("Command"), false});
+        draw();
+        chord("Command+A");
+        type(value);
+        chord("Enter");
+    }
+
+    void start() {
+        app_.emplace(*device_, host_);
+        track_widgets(true);
+        // Docked panels take a few frames to appear.
+        for (int i = 0; i < 3; ++i) draw();
+    }
+    // Long enough for the panel layout to be saved.
+    void settle_layout() {
+        platform::FrameInfo later = info_;
+        later.seconds = 10.0;
+        app_->frame(target_, later);
+        device_->submit();
+    }
+
     void resize(int w, int h) {
         info_ = {static_cast<float>(w), static_cast<float>(h), 2.0f, 1.0 / 60.0};
         target_ = device_->create_texture({{w * 2, h * 2, 1}, device_->backbuffer_format(), false, true});
     }
     void draw() {
-        app_.frame(target_, info_);
+        app_->frame(target_, info_);
         ++frames_;
         device_->submit();
     }
 
     void drag(std::istringstream& in) {
         const int button = read<int>(in);
-        const float x0 = read<float>(in), y0 = read<float>(in), x1 = read<float>(in), y1 = read<float>(in);
+        const ImVec2 from = read_point(in, view()), to = read_point(in, view());
+        drag(button, from, to);
+    }
+    void drag(int button, ImVec2 from, ImVec2 to) {
         const auto step = [&](const platform::Event& e) {
-            app_.handle(e);
+            app_->handle(e);
             draw();
         };
-        step(platform::PointerMove{x0, y0});
+        step(platform::PointerMove{from.x, from.y});
         step(platform::PointerButton{button, true});
         for (int i = 1; i <= 8; ++i) {
             const float t = static_cast<float>(i) / 8.0f;
-            step(platform::PointerMove{x0 + (x1 - x0) * t, y0 + (y1 - y0) * t});
+            step(platform::PointerMove{from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t});
         }
         step(platform::PointerButton{button, false});
         draw();
+    }
+
+    static platform::Key key_named(const std::string& name) {
+#ifdef __APPLE__
+        constexpr const char* kCommand = "LeftSuper";
+#else
+        constexpr const char* kCommand = "LeftCtrl";
+#endif
+        const auto it = key_names().find(name == "Command" ? kCommand : name);
+        if (it == key_names().end()) throw std::runtime_error("unknown key " + name);
+        return it->second;
     }
 
     void chord(const std::string& text) {
         std::vector<platform::Key> keys;
         std::istringstream parts(text);
         for (std::string part; std::getline(parts, part, '+');) {
-#ifdef __APPLE__
-            if (part == "Command") part = "LeftSuper";
-#else
-            if (part == "Command") part = "LeftCtrl";
-#endif
-            const auto it = key_names().find(part);
-            if (it == key_names().end()) throw std::runtime_error("unknown key " + part);
-            keys.push_back(it->second);
+            keys.push_back(key_named(part));
         }
-        for (const platform::Key k : keys) app_.handle(platform::KeyChange{k, true});
+        for (const platform::Key k : keys) app_->handle(platform::KeyChange{k, true});
         draw();
-        for (const platform::Key k : keys) app_.handle(platform::KeyChange{k, false});
+        for (const platform::Key k : keys) app_->handle(platform::KeyChange{k, false});
         draw();
     }
 
     std::string value_of(const std::string& what) const {
-        const Editor& e = app_.editor();
+        const Editor& e = app_->editor();
         if (what == "voxels") {
             int n = 0;
             if (e.active_node() >= 0) for_each_voxel(e.model(), [&](Vec3i, uint8_t) { ++n; });
@@ -177,20 +295,30 @@ private:
         if (what == "selected") return std::to_string(e.selected_cells().size());
         if (what == "nodes") return std::to_string(e.selected_nodes().size());
         if (what == "undo") return e.can_undo() ? "yes" : "no";
-        if (what == "mode") return e.mode == Mode::Sculpt ? "sculpt" : (e.mode == Mode::Stage ? "stage" : "render");
+        if (what == "tool") return e.brush.tool == Tool::Object ? "object" : (is_brush(e.brush.tool) ? "brush" : "selector");
+        if (what == "mode") return e.mode == Mode::Sculpt ? "sculpt" : "render";
         if (what == "title") return host_.title;
         const auto text = [](Vec3i v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); };
         if (what == "color") return std::to_string(e.brush.color);
-        if (what == "size") return text(e.model().size());
+        if (what == "size") return text(e.size());
+        if (what == "view") return text({static_cast<int>(app_->view_origin().x), static_cast<int>(app_->view_origin().y), 0}) + "  " + text({static_cast<int>(app_->view_size().x), static_cast<int>(app_->view_size().y), 0});
         if (what == "bounds") return e.selected_bounds() ? text(e.selected_bounds()->lo) + " " + text(e.selected_bounds()->hi) : "none";
-        if (what == "error") return app_.error().empty() ? "no" : "yes";
-        if (what == "samples") return std::to_string(app_.render_samples());
+        if (what == "error") return app_->error().empty() ? "no" : "yes";
+        if (what == "stamp") return std::to_string(std::accumulate(e.brush.flat.cells.begin(), e.brush.flat.cells.end(), 0));
+        if (what == "patterned") return e.brush.pattern ? text(e.brush.pattern->size()) : "none";
+        if (what == "frames") return std::to_string(last_frame(e.document()) + 1);
+        if (what == "exporting") return app_->exporting() ? "yes" : "no";
+        if (what == "swatch") {
+            const Rgba c = e.document().palette[e.brush.color];
+            return std::to_string(c.r) + " " + std::to_string(c.g) + " " + std::to_string(c.b);
+        }
+        if (what == "samples") return std::to_string(app_->render_samples());
         throw std::runtime_error("unknown value " + what);
     }
 
     ScriptedHost host_;
     std::unique_ptr<gpu::Device> device_;
-    App app_;
+    std::optional<App> app_;
     gpu::TexturePtr target_;
     platform::FrameInfo info_;
     int frames_ = 0;

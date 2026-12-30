@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#include "core/errors.hpp"
 #include "desktop.hpp"
 
 namespace vxl::platform {
@@ -32,6 +33,12 @@ std::optional<std::filesystem::path> show_save_dialog(const FileType& type, cons
     panel.allowedContentTypes = content_types(type);
     panel.nameFieldStringValue = @(suggested_name.c_str());
     return run(panel);
+}
+
+std::filesystem::path settings_folder() {
+    NSURL* folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!folder) throw FileError("cannot find the settings folder");
+    return folder.fileSystemRepresentation;
 }
 
 }  // namespace vxl::platform

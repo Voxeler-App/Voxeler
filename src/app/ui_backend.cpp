@@ -43,6 +43,9 @@ UiBackend::UiBackend(gpu::Device& device, platform::Host& host) : device_(device
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
     io.Fonts->AddFontDefaultVector();
     ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();

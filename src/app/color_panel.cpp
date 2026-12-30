@@ -1,0 +1,129 @@
+#include <algorithm>
+#include <cmath>
+
+#include "app.hpp"
+#include "core/material.hpp"
+#include "widgets.hpp"
+
+namespace vxl {
+
+// The picker fills the height of a flat panel and the width of a tall one. Details take the rest.
+void App::color_panel() {
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    const float hue_bar = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+    if (area.x > area.y) {
+        color_picker(std::min(area.y + hue_bar, area.x * 0.6f));
+        ImGui::SameLine(0.0f, 14.0f);
+        if (ImGui::BeginChild("color details", {std::min(ImGui::GetContentRegionAvail().x, 260.0f), area.y})) guarded_ui([&] { color_details(); });
+        ImGui::EndChild();
+    } else {
+        color_picker(std::min(area.x, area.y * 0.7f + hue_bar));
+        color_details();
+    }
+}
+
+void App::edit_color(const ImVec4& rgb) {
+    const auto channel = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    Document doc = editor_.document();
+    Rgba& c = doc.palette[editor_.brush.color];
+    c = {channel(rgb.x), channel(rgb.y), channel(rgb.z), c.a == 0 ? uint8_t{255} : c.a};
+    editor_.set_draft(std::move(doc));
+}
+
+void App::color_picker(float width) {
+    ImVec4 rgb = to_imgui(editor_.document().palette[editor_.brush.color]);
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::ColorPicker3("##color", &rgb.x, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoInputs)) edit_color(rgb);
+    if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
+}
+
+void App::color_details() {
+    const uint8_t index = editor_.brush.color;
+    ImGui::TextDisabled("Color %d", index);
+    ImVec4 rgb = to_imgui(editor_.document().palette[index]);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::ColorEdit3("##hex", &rgb.x, ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoPicker)) edit_color(rgb);
+    if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
+
+    Document doc = editor_.document();
+    Dict& stored = doc.materials[index];
+    Material m = material_from(stored);
+    int kind = static_cast<int>(m.kind);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::Combo("##material", &kind, "Matte\0Metal\0Glass\0Light\0")) {
+        m.kind = static_cast<MaterialKind>(kind);
+        stored = with_material(stored, m);
+        editor_.apply(doc);
+    }
+    const auto slider = [&](const char* label, float& value, float low, float high) {
+        ImGui::SetNextItemWidth(-76.0f);
+        if (ImGui::SliderFloat(label, &value, low, high, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+            stored = with_material(stored, m);
+            editor_.set_draft(doc);
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
+    };
+    if (m.kind == MaterialKind::Metal || m.kind == MaterialKind::Glass) slider("Roughness", m.roughness, 0.0f, 1.0f);
+    if (m.kind == MaterialKind::Metal) slider("Metallic", m.metalness, 0.0f, 1.0f);
+    if (m.kind == MaterialKind::Glass) {
+        slider("Clarity", m.transparency, 0.0f, 1.0f);
+        slider("Refraction", m.refraction, 1.0f, 3.0f);
+        slider("Tint", m.density, 0.0f, 1.0f);
+    }
+    if (m.kind == MaterialKind::Emissive) {
+        slider("Strength", m.emission, 0.0f, 1.0f);
+        slider("Power", m.power, 0.0f, 4.0f);
+    }
+}
+
+void App::palette_panel() {
+    // Ramps come in eights, so rows hold whole ramps, as many as make the squares largest.
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    int columns = 8;
+    float cell = 0.0f;
+    for (int c = 8; c <= 64; c += 8) {
+        const float fit = std::floor(std::min(area.x / static_cast<float>(c), area.y / static_cast<float>((255 + c - 1) / c)));
+        if (fit > cell) cell = fit, columns = c;
+    }
+    if (cell < 4.0f) return;
+    const int rows = (255 + columns - 1) / columns;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const auto pointed = [&] {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const int column = std::clamp(static_cast<int>((mouse.x - origin.x) / cell), 0, columns - 1), row = std::clamp(static_cast<int>((mouse.y - origin.y) / cell), 0, rows - 1);
+        return static_cast<uint8_t>(std::min(row * columns + column + 1, 255));
+    };
+    ImGui::InvisibleButton("swatches", {cell * static_cast<float>(columns), cell * static_cast<float>(rows)});
+    if (ImGui::IsItemActive() && ImGui::IsItemHovered()) editor_.brush.color = pointed();
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        swatch_ = pointed();
+        ImGui::OpenPopup("swatch menu");
+    }
+    swatch_menu();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const auto corner = [&](int i) { return ImVec2{origin.x + static_cast<float>((i - 1) % columns) * cell, origin.y + static_cast<float>((i - 1) / columns) * cell}; };
+    for (int i = 1; i < 256; ++i) {
+        const ImVec2 p = corner(i);
+        draw->AddRectFilled(p, {p.x + cell - 1.0f, p.y + cell - 1.0f}, ImGui::ColorConvertFloat4ToU32(to_imgui(editor_.document().palette[static_cast<size_t>(i)])), 2.0f);
+        const Dict& material = editor_.document().materials[static_cast<size_t>(i)];
+        if (const auto type = material.find("_type"); type != material.end() && type->second != "_diffuse") draw->AddCircleFilled({p.x + cell - 5.0f, p.y + 4.5f}, 2.2f, IM_COL32(255, 255, 255, 220));
+    }
+    const ImVec2 p = corner(editor_.brush.color);
+    draw->AddRect({p.x - 1.0f, p.y - 1.0f}, {p.x + cell, p.y + cell}, IM_COL32(20, 20, 24, 255), 3.0f, 4.0f);
+    draw->AddRect({p.x - 1.0f, p.y - 1.0f}, {p.x + cell, p.y + cell}, IM_COL32(255, 214, 140, 255), 3.0f, 2.0f);
+}
+
+void App::swatch_menu() {
+    if (!ImGui::BeginPopup("swatch menu")) return;
+    const uint8_t color = editor_.brush.color;
+    ImGui::TextDisabled("Color %d with color %d", swatch_, color);
+    ImGui::BeginDisabled(swatch_ == color);
+    if (ImGui::MenuItem("Blend between")) apply_palette(with_ramp(editor_.document().palette, color, swatch_));
+    if (ImGui::MenuItem("Swap places")) editor_.apply(with_swapped_colors(editor_.document(), color, swatch_));
+    if (ImGui::MenuItem("Replace in object", nullptr, false, editor_.active_node() >= 0)) editor_.edit_model(recolored(editor_.model(), swatch_, color));
+    ImGui::EndDisabled();
+    if (ImGui::MenuItem("Select voxels", nullptr, false, editor_.active_node() >= 0)) editor_.select(color_cells(editor_.model(), swatch_), Combine::Replace);
+    ImGui::EndPopup();
+}
+
+}  // namespace vxl

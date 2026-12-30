@@ -1,6 +1,4 @@
 // Two-level grid walk over a brickmap. Rays are in grid space, where one unit is one voxel.
-layout(set = 0, binding = 0) uniform usampler3D brick_index;
-layout(set = 0, binding = 1) uniform usampler3D brick_atlas;
 
 const uint OCCUPIED = 0x80000000u;
 const int MAX_STEPS = 1024;
@@ -18,7 +16,7 @@ ivec3 atlas_origin(uint entry) {
     return ivec3(id % 64u, (id / 64u) % 64u, id / 4096u) * 8;
 }
 
-uvec2 voxel_at(ivec3 cell, ivec3 bricks) {
+uvec2 voxel_at(usampler3D brick_index, usampler3D brick_atlas, ivec3 cell, ivec3 bricks) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, bricks * 8))) return uvec2(0u);
     uint entry = texelFetch(brick_index, cell >> 3, 0).r;
     if ((entry & OCCUPIED) == 0u) return uvec2(0u);
@@ -32,7 +30,7 @@ vec3 safe_direction(vec3 d) {
 int smallest_axis(vec3 v) { return v.x < v.y ? (v.x < v.z ? 0 : 2) : (v.y < v.z ? 1 : 2); }
 
 // Starts in a known cell, so rays leaving a surface cannot hit it again.
-bool march(vec3 origin, vec3 direction, ivec3 cell, vec3 normal, float t, ivec3 bricks, out Hit hit) {
+bool march(usampler3D brick_index, usampler3D brick_atlas, vec3 origin, vec3 direction, ivec3 cell, vec3 normal, float t, ivec3 bricks, out Hit hit) {
     ivec3 size = bricks * 8;
     vec3 inverse = 1.0 / direction;
     bvec3 forward = greaterThan(direction, vec3(0.0));
@@ -64,7 +62,7 @@ bool march(vec3 origin, vec3 direction, ivec3 cell, vec3 normal, float t, ivec3 
     return false;
 }
 
-bool trace(vec3 origin, vec3 direction, ivec3 bricks, out Hit hit) {
+bool trace(usampler3D brick_index, usampler3D brick_atlas, vec3 origin, vec3 direction, ivec3 bricks, out Hit hit) {
     vec3 size = vec3(bricks * 8);
     vec3 a = -origin / direction;
     vec3 b = (size - origin) / direction;
@@ -77,5 +75,5 @@ bool trace(vec3 origin, vec3 direction, ivec3 bricks, out Hit hit) {
         normal[axis] = direction[axis] > 0.0 ? -1.0 : 1.0;
     }
     ivec3 cell = clamp(ivec3(floor(origin + direction * enter)), ivec3(0), bricks * 8 - 1);
-    return march(origin, direction, cell, normal, enter, bricks, hit);
+    return march(brick_index, brick_atlas, origin, direction, cell, normal, enter, bricks, hit);
 }

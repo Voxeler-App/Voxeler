@@ -41,6 +41,19 @@ VoxelModel transformed(const VoxelModel& model, const Rotation& rotation) {
     return out;
 }
 
+Rotation turn_from_up(Vec3i normal) {
+    const Rotation x = quarter_turn(0), y = quarter_turn(1);
+    for (const Rotation& r : {Rotation{}, x, x * x, x * x * x, y, y * y * y})
+        if (r * Vec3i{0, 0, 1} == normal) return r;
+    throw InvalidArgument("not a face normal");
+}
+
+Rotation turn_onto_face(Vec3i normal) {
+    if (dot(normal, normal) != 1) throw InvalidArgument("not a face normal");
+    const Vec3i up = normal.z != 0 ? Vec3i{0, 1, 0} : Vec3i{0, 0, 1};
+    return Rotation{{cross(up, normal), up, normal}}.transposed();
+}
+
 VoxelModel shifted_wrapping(const VoxelModel& model, Vec3i delta) {
     const Vec3i size = model.size();
     VoxelModel out(size);
@@ -79,6 +92,26 @@ VoxelModel upscaled(const VoxelModel& model, int factor) {
     if (factor < 1 || factor > kMaxModelSize) throw InvalidArgument("scale factor out of range: " + std::to_string(factor));
     VoxelModel out(model.size() * factor);
     for_each_cell(out.size(), [&](Vec3i p) { out.set(p, model.at(p / factor)); });
+    return out;
+}
+
+VoxelModel scaled(const VoxelModel& model, Vec3i size) {
+    VoxelModel out(size);
+    const Vec3i from = model.size();
+    size_t i = 0;
+    for_each_cell(size, [&](Vec3i p) {
+        Vec3i source;
+        for (int a = 0; a < 3; ++a) source[a] = (2 * p[a] + 1) * from[a] / (2 * size[a]);
+        out.cells()[i++] = model.at(source);
+    });
+    return out;
+}
+
+VoxelModel repeated(const VoxelModel& model, Vec3i counts) {
+    const Vec3i size = model.size();
+    if (std::min({counts.x, counts.y, counts.z}) < 1 || std::max({counts.x, counts.y, counts.z}) > kMaxModelSize) throw InvalidArgument("repeat counts must be 1 to " + std::to_string(kMaxModelSize));
+    VoxelModel out(size * counts);
+    for_each_cell(counts, [&](Vec3i n) { for_each_voxel(model, [&](Vec3i p, uint8_t c) { out.set(p + n * size, c); }); });
     return out;
 }
 

@@ -66,6 +66,12 @@ struct Layer {
     friend bool operator==(const Layer&, const Layer&) = default;
 };
 
+struct CameraSlot {
+    int id = 0;
+    Dict attributes;
+    friend bool operator==(const CameraSlot&, const CameraSlot&) = default;
+};
+
 struct RawChunk {
     std::string id;
     std::vector<std::byte> content;
@@ -84,6 +90,7 @@ struct Document {
     std::map<int, SceneNode> nodes;
     std::vector<Layer> layers;
     std::vector<Dict> render_objects;
+    std::vector<CameraSlot> cameras;
     std::vector<RawChunk> extra_chunks;
 };
 

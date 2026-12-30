@@ -11,6 +11,7 @@
 #include "core/mesh.hpp"
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
+#include "core/stamp.hpp"
 #include "core/vox_io.hpp"
 
 using namespace vxl;
@@ -253,7 +254,7 @@ TEST_CASE("baked scene matches every instance under every rotation") {
     for (const Rotation& r : all_rotations()) {
         Document d = with_model(new_document(m.size()), 0, m);
         d = with_transform(d, 2, 0, {r, {-13, 4, 9}});
-        const BrickMap map = brickmap_of_scene(d, 0, {});
+        const BrickMap map = brickmap_of_scene(d, 0);
         const Instance i = flatten(d, 0)[0];
         std::set<std::array<int, 3>> cells;
         for_each_voxel(m, [&](Vec3i p, uint8_t c) {
@@ -264,7 +265,7 @@ TEST_CASE("baked scene matches every instance under every rotation") {
         CHECK(static_cast<int>(cells.size()) == count(m));
         const Vec3i probe = world_cell(i, m.size(), {1, 1, 1});
         const Vec3f center = to_float(probe) + Vec3f{0.5f, 0.5f, 0.5f};
-        if (m.at({1, 1, 1}) != 0) CHECK(pick_instance(d, 0, {center, {0.0f, 0.0f, 1.0f}}).has_value());
+        if (m.at({1, 1, 1}) != 0) CHECK(pick_instance(d, flatten(d, 0), {center, {0.0f, 0.0f, 1.0f}}).has_value());
     }
 }
 
@@ -313,14 +314,79 @@ TEST_CASE("materials and render settings keep unknown keys") {
 
     RenderSettings s;
     s.sun_elevation = 12.5f;
-    s.sky = SkyKind::Gradient;
+    s.sky = SkyKind::Atmosphere;
     s.ground = false;
     s.aperture = 0.25f;
-    const auto objects = with_render_settings({{{"_type", "_fog_uni"}, {"_d", "0.3"}}}, s);
+    const auto objects = with_render_settings({{{"_type", "_unknown"}, {"_d", "0.3"}}, {{"_type", "_fog_uni"}, {"_other", "x"}}}, s);
     CHECK(objects[0].at("_d") == "0.3");
+    CHECK(objects[1].at("_other") == "x");
     const RenderSettings r = render_settings_from(objects);
     CHECK(r.sun_elevation == doctest::Approx(12.5f));
-    CHECK(r.sky == SkyKind::Gradient);
+    CHECK(r.sky == SkyKind::Atmosphere);
     CHECK_FALSE(r.ground);
     CHECK(r.aperture == doctest::Approx(0.25f));
+}
+
+TEST_CASE("every render setting survives a round trip") {
+    RenderSettings s;
+    s.fog = 0.25f;
+    s.fog_color = {0.2f, 0.4f, 0.6f};
+    s.fog_forward = -0.5f;
+    s.fog_height = 2.0f;
+    s.scatter_bounces = 9;
+    s.sun_disk = true;
+    s.rayleigh = 0.75f;
+    s.mie_forward = 0.5f;
+    s.ozone = 0.125f;
+    s.blades = 6;
+    s.blade_rotation = 0.25f;
+    s.vignette = 0.5f;
+    s.bloom_mix = 0.25f;
+    s.bloom_size = 0.75f;
+    s.bloom_stretch = 0.5f;
+    s.bloom_threshold = 2.0f;
+    s.backdrop = Backdrop::Transparent;
+    s.backdrop_color = {1.0f, 0.0f, 0.2f};
+    s.show_grid = true;
+    s.grid_spacing = 4.0f;
+    s.show_edges = true;
+    s.edge_width = 0.125f;
+    const RenderSettings r = render_settings_from(with_render_settings({}, s));
+    CHECK(with_render_settings({}, r) == with_render_settings({}, s));
+    CHECK(r.fog_color.y == doctest::Approx(0.4f).epsilon(0.01));
+    CHECK(r.backdrop == Backdrop::Transparent);
+    CHECK(r.scatter_bounces == 9);
+    CHECK(r.blades == 6);
+    CHECK(r.show_edges);
+}
+
+TEST_CASE("flat stamps") {
+    FlatStamp s = starter_stamp();
+    CHECK(count(stamp_model(s, 3)) == 20);
+    s.cells[FlatStamp::index(0, 0)] = 1;
+    const VoxelModel m = stamp_model(s, 3);
+    CHECK(m.size() == Vec3i{8, 8, 1});
+    CHECK(m.at({0, 7, 0}) == 3);
+    CHECK(count(stamp_model(inverted(s), 3)) == 64 - 21);
+    CHECK(turned_clockwise(s).cells[FlatStamp::index(7, 0)] == 1);
+    CHECK(turned_clockwise(turned_clockwise(turned_clockwise(turned_clockwise(s)))) == s);
+    // Cells outside the size are kept for later.
+    s.size = 2;
+    CHECK(count(stamp_model(inverted(s), 3)) == 3);
+    s.size = 8;
+    CHECK(stamp_model(s, 3) == m);
+    s.size = 0;
+    CHECK_THROWS_AS(stamp_model(s, 3), InvalidArgument);
+}
+
+TEST_CASE("drawings lie on faces without mirroring") {
+    for (int axis = 0; axis < 3; ++axis)
+        for (const int sign : {-1, 1}) {
+            const Vec3i n = unit_axis(axis) * sign;
+            const Rotation r = turn_onto_face(n);
+            CHECK(r * Vec3i{0, 0, 1} == n);
+            CHECK(cross(r * Vec3i{1, 0, 0}, r * Vec3i{0, 1, 0}) == n);
+            if (axis != 2) CHECK(r * Vec3i{0, 1, 0} == Vec3i{0, 0, 1});
+        }
+    CHECK_THROWS_AS(turn_onto_face({1, 1, 0}), InvalidArgument);
 }

@@ -1,19 +1,20 @@
-# A position key at a later frame moves the model during playback.
+# A position key at a later frame moves the object during playback.
 key B
-drag 0 560 420 700 420
-key Tab
+drag 0 45.4% 65.2% 62.4% 65.2%
+key Q
 frames 2
-click 640 480
 expect bounds -16 -16 0 16 16 32
-click 1079 346
-click 700 757
-click 1079 346
+press Animation
+press Key position
+click_in ##frame 40% 50%
+press Key position
 key PageUp
 key PageUp
 shot keyed.png
-click 420 757
+expect bounds -16 -16 2 16 16 34
+click_in ##frame 1% 50%
 expect bounds -16 -16 0 16 16 32
-click 230 757
+press Play
 frames 30
-click 230 757
+press Stop
 expect error no

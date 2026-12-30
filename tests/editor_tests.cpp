@@ -1,6 +1,9 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+#include <set>
+#include <tuple>
+
 #include "app/editor.hpp"
 #include "core/vox_io.hpp"
 
@@ -14,8 +17,9 @@ int count(const VoxelModel& m) {
     return n;
 }
 
-Ray down(float x, float y) { return {{x, y, 50.0f}, {0.0f, 0.0f, -1.0f}}; }
-Ray along_y(float x, float z) { return {{x, -50.0f, z}, {0.0f, 1.0f, 0.0f}}; }
+// Counted from the low corner of the first object, which is centered on the origin.
+Ray down(float x, float y) { return {{x - 8.0f, y - 8.0f, 50.0f}, {0.0f, 0.0f, -1.0f}}; }
+Ray along_y(float x, float z) { return {{x - 8.0f, -50.0f, z}, {0.0f, 1.0f, 0.0f}}; }
 
 void stroke(Editor& e, std::initializer_list<Ray> rays) {
     bool first = true;
@@ -78,7 +82,7 @@ TEST_CASE("box, depth, erase, paint and mirror") {
 TEST_CASE("face extrudes by dragging and digs when erasing") {
     Editor e = slab_editor();
     e.brush.tool = Tool::Face;
-    stroke(e, {{{5.5f, -20.0f, 21.0f}, normalize(Vec3f{0.0f, 1.0f, -0.8f})}});
+    stroke(e, {{{-2.5f, -28.0f, 21.0f}, normalize(Vec3f{0.0f, 1.0f, -0.8f})}});
     CHECK(count(e.model()) == 96);
     e.begin_stroke(down(5.5f, 5.5f));
     e.continue_stroke(along_y(5.5f, 5.5f));
@@ -146,16 +150,14 @@ TEST_CASE("copy, paste, cut, delete and color picking") {
     e.cut();
     CHECK(count(e.model()) == 48);
     CHECK_FALSE(e.has_selection());
-    e.brush.color = 1;
-    e.brush.tool = Tool::PickColor;
-    e.begin_stroke(down(4.5f, 4.5f));
-    CHECK(e.brush.color == 5);
+    CHECK(e.color_at(down(4.5f, 4.5f)) == 5);
+    CHECK_FALSE(e.color_at(down(0.5f, 0.5f)).has_value());
 }
 
 TEST_CASE("screen area selection respects add and subtract") {
     Editor e = slab_editor();
     Camera c;
-    c.target = {8.0f, 8.0f, 0.0f};
+    c.target = {};
     c.pitch = 1.5f;
     const CameraFrame view = camera_frame(c, 1.0f);
     e.select_area(view, {-1.0f, -1.0f, 1.0f, 1.0f}, Combine::Replace);
@@ -175,9 +177,8 @@ TEST_CASE("resizing drops a stale selection") {
     CHECK(e.model().size() == Vec3i{16, 16, 16});
 }
 
-TEST_CASE("stage: move, turn, duplicate, group, delete") {
+TEST_CASE("objects: move, turn, duplicate, group, delete") {
     Editor e = slab_editor();
-    e.mode = Mode::Stage;
     const int node = e.active_node();
     e.select_node(node, false);
     e.duplicate_nodes(true);
@@ -231,4 +232,394 @@ TEST_CASE("new models become active and drafts make one undo step") {
     e.undo();
     CHECK(e.document().palette[3] == starter_palette()[3]);
     CHECK(e.model().size() == Vec3i{5, 6, 7});
+}
+
+namespace {
+
+ModelPtr two_tone() {
+    VoxelModel m({2, 1, 3});
+    for_each_cell({2, 1, 3}, [&](Vec3i p) { m.set(p, p.z == 2 ? 30 : 20); });
+    return std::make_shared<VoxelModel>(std::move(m));
+}
+
+void set_script(Editor& e, const std::string& source) {
+    e.brush.action = Action::Script;
+    e.brush.script = std::make_shared<Script>(compile_script(source));
+    e.brush.script_values.clear();
+    for (const ScriptArgument& a : e.brush.script->arguments) e.brush.script_values.push_back(a.value);
+}
+
+}  // namespace
+
+TEST_CASE("stamps stand on the floor and on walls, and tile while dragging") {
+    Editor e = empty_editor();
+    e.brush.tool = Tool::Stamp;
+    e.brush.stamp_kind = StampKind::Solid;
+    e.brush.pattern = two_tone();
+    CHECK(e.stamp_bounds(down(8.5f, 8.5f))->lo.z == 0);
+    stroke(e, {down(8.5f, 8.5f)});
+    CHECK(count(e.model()) == 6);
+    CHECK(e.model().at({7, 8, 0}) == 20);
+    CHECK(e.model().at({8, 8, 2}) == 30);
+    e.undo();
+    stroke(e, {down(4.5f, 4.5f), down(5.4f, 4.5f), down(6.5f, 4.5f), down(8.5f, 5.5f)});
+    CHECK(count(e.model()) == 18);
+    e.undo();
+    // On the far wall the pattern's top points at the viewer.
+    stroke(e, {along_y(8.5f, 8.5f)});
+    CHECK(count(e.model()) == 6);
+    CHECK(e.model().at({8, 13, 8}) == 30);
+    CHECK(e.model().at({8, 15, 8}) == 20);
+    e.undo();
+    e.brush.turn_stamp = false;
+    stroke(e, {along_y(8.5f, 8.5f)});
+    CHECK(e.model().at({8, 15, 9}) == 30);
+}
+
+TEST_CASE("stamps erase, paint and mirror") {
+    Editor e = slab_editor();
+    e.brush.tool = Tool::Stamp;
+    e.brush.stamp_kind = StampKind::Solid;
+    e.brush.pattern = two_tone();
+    e.brush.action = Action::Paint;
+    stroke(e, {down(5.5f, 5.5f)});
+    CHECK(count(e.model()) == 48);
+    CHECK(e.model().at({5, 5, 0}) == 30);
+    e.brush.action = Action::Erase;
+    stroke(e, {down(5.5f, 5.5f)});
+    CHECK(count(e.model()) == 46);
+    e.brush.action = Action::Attach;
+    e.brush.mirror = {true, false, false};
+    e.edit_model(VoxelModel({16, 16, 16}));
+    stroke(e, {down(3.5f, 3.5f)});
+    CHECK(count(e.model()) == 12);
+    CHECK(e.model().at({12, 3, 2}) == 30);
+}
+
+TEST_CASE("pattern fill repeats across a shape") {
+    Editor e = empty_editor();
+    e.brush.fill = Fill::Pattern;
+    e.brush.stamp_kind = StampKind::Solid;
+    CHECK_THROWS_AS(stroke(e, {down(1.5f, 1.5f)}), InvalidArgument);
+    e.cancel_stroke();
+    VoxelModel checks({2, 2, 1});
+    checks.set({0, 0, 0}, 7);
+    checks.set({1, 1, 0}, 8);
+    e.brush.pattern = std::make_shared<VoxelModel>(checks);
+    e.brush.tool = Tool::Box;
+    stroke(e, {down(0.5f, 0.5f), down(7.5f, 7.5f)});
+    CHECK(count(e.model()) == 32);
+    CHECK(e.model().at({4, 6, 0}) == 7);
+    CHECK(e.model().at({5, 7, 0}) == 8);
+}
+
+TEST_CASE("script brush works through every shape tool") {
+    Editor e = empty_editor();
+    e.brush.color = 40;
+    set_script(e, "(x + y) % 2 ? color : color + 1");
+    e.brush.tool = Tool::Box;
+    stroke(e, {down(0.5f, 0.5f), down(3.5f, 3.5f)});
+    CHECK(count(e.model()) == 16);
+    CHECK(e.model().at({1, 0, 0}) == 40);
+    CHECK(e.model().at({1, 1, 0}) == 41);
+    e.brush.tool = Tool::Face;
+    stroke(e, {down(1.5f, 1.5f)});
+    CHECK(count(e.model()) == 32);
+    set_script(e, "arg to = 90 [1 .. 255]\nold ? to : 0");
+    e.brush.tool = Tool::Region;
+    stroke(e, {down(1.5f, 1.5f)});
+    CHECK(e.model().at({1, 1, 1}) == 90);
+    CHECK(count(e.model()) == 32);
+    e.brush.tool = Tool::Pen;
+    e.brush.size = 3;
+    stroke(e, {down(1.5f, 1.5f)});
+    CHECK(e.model().at({2, 2, 1}) == 90);
+}
+
+TEST_CASE("scripts run on the model, on the selection and as an animation") {
+    Editor e = slab_editor();
+    set_script(e, "old ? 60 + frame : 0");
+    e.select(std::vector<Vec3i>{{2, 2, 0}, {3, 2, 0}}, Combine::Replace);
+    e.run_script_on_model();
+    CHECK(e.model().at({3, 2, 0}) == 60);
+    CHECK(e.model().at({4, 2, 0}) == 5);
+    e.clear_selection();
+    e.run_script_on_frames(4);
+    CHECK(last_frame(e.document()) == 3);
+    for (int f = 0; f < 4; ++f) {
+        e.set_frame(f);
+        CHECK(e.model().at({4, 2, 0}) == 60 + f);
+    }
+    e.undo();
+    CHECK(last_frame(e.document()) == 0);
+    CHECK_THROWS_AS(e.run_script_on_frames(0), InvalidArgument);
+    e.brush.script.reset();
+    CHECK_THROWS_AS(e.run_script_on_model(), InvalidArgument);
+}
+
+TEST_CASE("taking a pattern crops to the content") {
+    Editor e = slab_editor();
+    e.take_pattern();
+    CHECK(e.brush.pattern->size() == Vec3i{8, 6, 1});
+    e.select(std::vector<Vec3i>{{2, 2, 0}, {4, 2, 0}}, Combine::Replace);
+    e.take_pattern();
+    CHECK(e.brush.pattern->size() == Vec3i{3, 1, 1});
+    CHECK(count(*e.brush.pattern) == 2);
+}
+
+TEST_CASE("aligning, grounding, merging and adding scenes") {
+    Editor e = slab_editor();
+    e.set_selected_nodes({e.active_node()});
+    e.duplicate_nodes(false);
+    e.move_nodes({3, 5, 9});
+    const int copy = e.selected_nodes().front();
+    e.set_selected_nodes({2, copy});
+    e.align_selected(1, Edge::Low);
+    e.ground_selected();
+    e.set_selected_nodes({copy});
+    CHECK(e.selected_bounds()->lo.z == 0);
+    CHECK(e.selected_bounds()->lo.y == -8);
+    e.set_selected_nodes({2, copy});
+    e.merge_selected();
+    CHECK(flatten(e.document(), 0).size() == 1);
+    CHECK(count(e.model()) == 96);
+    e.undo();
+    CHECK(flatten(e.document(), 0).size() == 2);
+
+    const Document other = slab_editor().document();
+    e.add_scene(other, "more");
+    CHECK(flatten(e.document(), 0).size() == 3);
+    CHECK(e.selected_nodes().size() == 1);
+    Editor blank = empty_editor();
+    blank.add_scene(other, "first");
+    CHECK(flatten(blank.document(), 0).size() == 1);
+    CHECK(blank.can_undo());
+}
+
+namespace {
+
+using Placed = std::set<std::tuple<int, int, int, int>>;
+
+Placed scene_voxels(const Editor& e) {
+    Placed out;
+    for (const Instance& i : flatten(e.document(), e.frame())) {
+        const VoxelModel& m = *e.document().models[static_cast<size_t>(i.model)];
+        for_each_voxel(m, [&](Vec3i p, uint8_t c) {
+            const Vec3i w = world_cell(i, m.size(), p);
+            out.insert({w.x, w.y, w.z, c});
+        });
+    }
+    return out;
+}
+
+std::vector<Rotation> all_turns() {
+    std::vector<Rotation> out;
+    for (const auto& axes : {std::array{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}})
+        for (int signs = 0; signs < 8; ++signs) {
+            Rotation r;
+            for (size_t i = 0; i < 3; ++i) r.rows[i] = unit_axis(axes[i]) * (signs >> i & 1 ? -1 : 1);
+            out.push_back(r);
+        }
+    return out;
+}
+
+FlatStamp corner_mark() {
+    FlatStamp s;
+    s.size = 4;
+    s.depth = 2;
+    // An L, which looks different after any turn or flip.
+    for (int row = 0; row < 4; ++row) s.cells[FlatStamp::index(0, row)] = 1;
+    s.cells[FlatStamp::index(1, 3)] = 1;
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("a turned or flipped object is sculpted as it looks") {
+    const std::vector<std::pair<std::string, void (*)(Editor&)>> steps{
+        {"box", [](Editor& e) { e.brush.tool = Tool::Box; e.brush.depth = 2; stroke(e, {down(2.5f, 3.5f), down(9.5f, 7.5f)}); }},
+        {"box up a wall", [](Editor& e) { stroke(e, {down(12.5f, 10.5f), along_y(14.5f, 6.5f)}); }},
+        {"mirrored pen", [](Editor& e) { e.brush.tool = Tool::Pen; e.brush.mirror = {true, false, false}; e.brush.color = 9; stroke(e, {down(1.5f, 12.5f)}); e.brush.mirror = {}; }},
+        {"wide pen", [](Editor& e) { e.brush.size = 2; stroke(e, {down(13.5f, 13.5f)}); e.brush.size = 1; }},
+        {"flat stamp on the floor", [](Editor& e) { e.brush.tool = Tool::Stamp; e.brush.flat = corner_mark(); stroke(e, {down(12.5f, 4.5f)}); }},
+        {"flat stamp on a wall", [](Editor& e) { stroke(e, {along_y(4.5f, 9.5f)}); }},
+        {"solid stamp on a wall", [](Editor& e) { e.brush.stamp_kind = StampKind::Solid; e.brush.pattern = two_tone(); stroke(e, {along_y(11.5f, 11.5f)}); }},
+        {"solid stamp upright", [](Editor& e) { e.brush.turn_stamp = false; stroke(e, {along_y(13.5f, 6.5f)}); }},
+        {"filled box", [](Editor& e) { e.brush.stamp_kind = StampKind::Flat; e.brush.fill = Fill::Pattern; e.brush.tool = Tool::Box; e.brush.color = 33; stroke(e, {along_y(1.5f, 11.5f), along_y(8.5f, 15.5f)}); e.brush.fill = Fill::Color; }},
+        {"face", [](Editor& e) { e.brush.tool = Tool::Face; stroke(e, {down(5.5f, 5.5f), along_y(5.5f, 4.5f)}); }},
+        {"script", [](Editor& e) { set_script(e, "old ? (z > 3 ? 50 : 60 + x % 4) : 0"); e.run_script_on_model(); }},
+        {"nudge", [](Editor& e) { e.nudge({1, 0, 0}); e.nudge({0, -1, 2}); }},
+        {"move", [](Editor& e) { e.brush.tool = Tool::Move; e.brush.action = Action::Attach; stroke(e, {down(5.5f, 5.5f), down(7.5f, 6.5f)}); e.clear_selection(); }},
+        {"resize", [](Editor& e) { e.resize({20, 17, 13}); }},
+        {"scale", [](Editor& e) { e.stretch({10, 34, 13}); }},
+        {"repeat", [](Editor& e) { e.repeat({2, 1, 3}); }},
+        {"fit", [](Editor& e) { e.fit(); }},
+        {"double", [](Editor& e) { e.upscale(2); }},
+    };
+    Editor plain = empty_editor();
+    std::vector<Editor> turned;
+    for (const Rotation& r : all_turns()) {
+        turned.push_back(empty_editor());
+        turned.back().turn_nodes(r);
+    }
+    for (const auto& [name, step] : steps) {
+        CAPTURE(name);
+        const Placed before = scene_voxels(plain);
+        step(plain);
+        const Placed expected = scene_voxels(plain);
+        if (name != "fit") CHECK(expected != before);
+        else CHECK(expected == before);
+        for (size_t i = 0; i < turned.size(); ++i) {
+            CAPTURE(i);
+            step(turned[i]);
+            CHECK(scene_voxels(turned[i]) == expected);
+            CHECK(turned[i].size() == plain.size());
+        }
+    }
+}
+
+TEST_CASE("a flat stamp reads upright on every side") {
+    Editor e = empty_editor();
+    e.brush.tool = Tool::Stamp;
+    e.brush.flat = corner_mark();
+    e.brush.flat.depth = 1;
+    // On the far wall, seen from the front: the stem on the left, the foot at the bottom right of it.
+    stroke(e, {along_y(8.5f, 8.5f)});
+    const Bounds b = *content_bounds(e.model());
+    CHECK(b.lo.y == 15);
+    CHECK(b.hi - b.lo == Vec3i{1, 0, 3});
+    CHECK(e.model().at({b.lo.x, 15, b.hi.z}) != 0);
+    CHECK(e.model().at({b.hi.x, 15, b.lo.z}) != 0);
+    CHECK(e.model().at({b.hi.x, 15, b.hi.z}) == 0);
+    CHECK(e.stamp_footprint(along_y(3.5f, 3.5f)).cells.size() == 5);
+    CHECK(e.stamp_footprint(along_y(3.5f, 3.5f)).normal == Vec3i{0, -1, 0});
+}
+
+TEST_CASE("brushes build on other objects, and point at the ones out of reach") {
+    Editor e = slab_editor();
+    const int slab = e.active_node();
+    e.add_model({6, 6, 6});
+    const int small = e.active_node();
+    CHECK(small != slab);
+    CHECK(e.selected_nodes() == std::vector<int>{small});
+    // Beside the first one, so nothing overlaps.
+    CHECK(e.selected_bounds()->lo.x == 8);
+    CHECK(e.object_under(down(4.5f, 4.5f)) == slab);
+    e.begin_stroke(down(4.5f, 4.5f));
+    CHECK_FALSE(e.stroking());
+
+    // Moved over the slab, its box takes voxels that rest on the slab.
+    e.move_nodes({-13, 0, 0});
+    e.brush.tool = Tool::Pen;
+    e.brush.color = 44;
+    CHECK_FALSE(e.object_under(down(4.5f, 6.5f)).has_value());
+    CHECK(e.hover_cells(down(4.5f, 6.5f)) == Cells{{-4, -2, 1}});
+    stroke(e, {down(4.5f, 6.5f)});
+    CHECK(count(e.model()) == 1);
+    CHECK(scene_voxels(e).contains({-4, -2, 1, 44}));
+    CHECK(e.color_at(down(4.5f, 6.5f)) == 44);
+    CHECK(e.color_at(down(8.5f, 6.5f)) == 5);
+    // Erasing never reaches into another object.
+    e.brush.action = Action::Erase;
+    CHECK(e.object_under(down(8.5f, 6.5f)) == slab);
+
+    // Alone, the slab is out of the way.
+    e.set_alone(true);
+    CHECK_FALSE(e.object_under(down(8.5f, 6.5f)).has_value());
+    CHECK(e.others().empty());
+    e.set_alone(false);
+    e.select_node(slab, false);
+    CHECK(e.active_node() == slab);
+    CHECK(e.others().size() == 1);
+}
+
+TEST_CASE("something is always selected, and hidden objects are left alone") {
+    Editor e = slab_editor();
+    const int first = e.active_node();
+    CHECK(e.selected_nodes() == std::vector<int>{first});
+    e.duplicate_nodes(false);
+    const int second = e.active_node();
+    CHECK(e.selected_nodes() == std::vector<int>{second});
+    e.select_node(second, true);
+    CHECK(e.selected_nodes() == std::vector<int>{second});
+    e.select_node(first, true);
+    CHECK(e.selected_nodes().size() == 2);
+    e.set_selected_nodes({second});
+    e.delete_nodes();
+    CHECK(e.active_node() == first);
+    CHECK(e.selected_nodes() == std::vector<int>{first});
+    e.apply(with_visibility(e.document(), first, false));
+    e.brush.tool = Tool::Pen;
+    e.begin_stroke(down(1.5f, 1.5f));
+    CHECK_FALSE(e.stroking());
+    CHECK(e.hover_cells(down(1.5f, 1.5f)).empty());
+}
+
+TEST_CASE("the selection box surrounds the selected voxels in the scene") {
+    Editor e = empty_editor();
+    CHECK_FALSE(e.selection_box().has_value());
+    e.brush.tool = Tool::Box;
+    stroke(e, {down(2.5f, 3.5f), down(9.5f, 7.5f)});
+    e.select(box_cells({0, 0, 0}, {5, 15, 15}), Combine::Replace);
+    REQUIRE(e.selection_box().has_value());
+    CHECK(e.selection_box()->lo == Vec3i{-6, -5, 0});
+    CHECK(e.selection_box()->hi == Vec3i{-2, 0, 1});
+    e.nudge({1, 0, 3});
+    CHECK(e.selection_box()->lo == Vec3i{-5, -5, 3});
+    e.clear_selection();
+    CHECK_FALSE(e.selection_box().has_value());
+
+    e.turn_nodes(quarter_turn(2));
+    e.select_all();
+    const Placed voxels = scene_voxels(e);
+    Vec3i low{99, 99, 99}, high{-99, -99, -99};
+    for (const auto& [x, y, z, c] : voxels) low = min(low, Vec3i{x, y, z}), high = max(high, Vec3i{x, y, z});
+    CHECK(e.selection_box()->lo == low);
+    CHECK(e.selection_box()->hi == high + Vec3i{1, 1, 1});
+}
+
+TEST_CASE("a box runs from corner to corner") {
+    Editor e = empty_editor();
+    e.brush.tool = Tool::Box;
+    const auto extent = [&] {
+        const auto b = content_bounds(e.model());
+        return b ? std::pair{b->lo, b->hi} : std::pair{Vec3i{}, Vec3i{}};
+    };
+    const auto spans = [&](Vec3i lo, Vec3i hi) {
+        CHECK(extent() == std::pair{lo, hi});
+        CHECK(count(e.model()) == volume(hi - lo + Vec3i{1, 1, 1}));
+    };
+    // From the floor onto the far wall: as high as the pointer.
+    stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f)});
+    spans({3, 9, 0}, {8, 15, 6});
+    e.undo();
+    // Back on the floor it is flat again.
+    stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f), down(8.5f, 12.5f)});
+    spans({3, 9, 0}, {8, 12, 0});
+    e.undo();
+    // Past the top of the wall it keeps its full height.
+    stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 14.5f), along_y(8.5f, 40.5f)});
+    spans({3, 9, 0}, {8, 15, 15});
+    e.undo();
+    // More layers than the wall asks for, then fewer.
+    e.brush.depth = 9;
+    stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f)});
+    spans({3, 9, 0}, {8, 15, 8});
+    e.undo();
+    e.brush.depth = 3;
+    stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f)});
+    spans({3, 9, 0}, {8, 15, 6});
+
+    // Onto the side of voxels, and back into them when erasing.
+    e.brush.depth = 1;
+    stroke(e, {down(0.5f, 2.5f), along_y(4.5f, 4.5f)});
+    CHECK(e.model().at({0, 2, 4}) != 0);
+    CHECK(e.model().at({4, 8, 4}) != 0);
+    CHECK(e.model().at({0, 2, 5}) == 0);
+    e.brush.action = Action::Erase;
+    stroke(e, {down(8.5f, 15.5f), along_y(3.5f, 5.5f)});
+    CHECK(e.model().at({8, 15, 6}) == 0);
+    CHECK(e.model().at({3, 9, 5}) == 0);
+    CHECK(e.model().at({3, 9, 6}) == 0);
+    CHECK(e.model().at({3, 9, 4}) != 0);
 }

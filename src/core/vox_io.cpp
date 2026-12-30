@@ -329,6 +329,11 @@ Document read_vox(std::span<const std::byte> bytes) {
             doc.layers.push_back(std::move(layer));
         } else if (c.id == "rOBJ") {
             doc.render_objects.push_back(content.dict("render object"));
+        } else if (c.id == "rCAM") {
+            CameraSlot camera;
+            camera.id = content.i32("camera id");
+            camera.attributes = content.dict("camera");
+            doc.cameras.push_back(std::move(camera));
         } else if (c.id != "PACK") {
             doc.extra_chunks.push_back({c.id, {c.content.begin(), c.content.end()}, {c.children.begin(), c.children.end()}});
         }
@@ -418,6 +423,11 @@ std::vector<std::byte> write_vox(const Document& doc) {
                 w.dict(m);
             });
     for (const Dict& o : doc.render_objects) add("rOBJ", [&](Writer& w) { w.dict(o); });
+    for (const CameraSlot& c : doc.cameras)
+        add("rCAM", [&](Writer& w) {
+            w.i32(c.id);
+            w.dict(c.attributes);
+        });
     for (const RawChunk& c : doc.extra_chunks) body.chunk(c.id, c.content, c.children);
 
     Writer file;

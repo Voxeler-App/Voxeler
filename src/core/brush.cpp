@@ -25,8 +25,8 @@ Cells flood(const VoxelModel& model, Vec3i start, std::span<const Vec3i> steps, 
 template <typename Write>
 VoxelModel edited(const VoxelModel& model, std::span<const Vec3i> cells, const Write& write) {
     VoxelModel out = model;
-    for (const Vec3i p : cells)
-        if (out.contains(p)) out.set(p, write(out.at(p)));
+    for (size_t i = 0; i < cells.size(); ++i)
+        if (out.contains(cells[i])) out.set(cells[i], write(out.at(cells[i]), i));
     return out;
 }
 
@@ -126,14 +126,28 @@ Cells mirror_cells(std::span<const Vec3i> cells, Vec3i size, std::array<bool, 3>
     return out;
 }
 
-VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color) {
-    return edited(model, cells, [&](uint8_t old) { return old == 0 ? color : old; });
+VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, std::span<const uint8_t> colors) {
+    if (colors.empty()) return model;
+    return edited(model, cells, [&](uint8_t old, size_t i) { return old == 0 ? colors[i % colors.size()] : old; });
 }
+VoxelModel attach(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color) { return attach(model, cells, std::span(&color, 1)); }
 VoxelModel erase(const VoxelModel& model, std::span<const Vec3i> cells) {
-    return edited(model, cells, [](uint8_t) { return uint8_t{0}; });
+    return edited(model, cells, [](uint8_t, size_t) { return uint8_t{0}; });
 }
-VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color) {
-    return edited(model, cells, [&](uint8_t old) { return old == 0 ? old : color; });
+VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, std::span<const uint8_t> colors) {
+    if (colors.empty()) return model;
+    return edited(model, cells, [&](uint8_t old, size_t i) {
+        const uint8_t color = colors[i % colors.size()];
+        return old == 0 || color == 0 ? old : color;
+    });
+}
+VoxelModel paint(const VoxelModel& model, std::span<const Vec3i> cells, uint8_t color) { return paint(model, cells, std::span(&color, 1)); }
+
+uint8_t tiled_color(const VoxelModel& pattern, Vec3i cell) {
+    const Vec3i size = pattern.size();
+    Vec3i p;
+    for (int a = 0; a < 3; ++a) p[a] = ((cell[a] % size[a]) + size[a]) % size[a];
+    return pattern.at(p);
 }
 
 }  // namespace vxl

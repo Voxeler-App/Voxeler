@@ -1,0 +1,38 @@
+# Panels move, stay moved after a restart, and go back on request.
+key B
+drag 0 45% 65% 62% 65%
+expect view 198 23 0  807 551 0
+# The view only grows once both bottom panels are gone.
+move_panel Color 1140 500
+frames 3
+shot tabbed.png
+expect view 198 23 0  807 551 0
+panel Properties
+press Double
+expect size 64 64 64
+chord Command+Z
+move_panel Palette 1140 500
+frames 3
+expect view 198 23 0  807 777 0
+shot palette_tab.png
+restart
+expect view 198 23 0  807 777 0
+press Render
+expect view 0 23 0  1005 777 0
+press Sculpt
+expect view 198 23 0  807 777 0
+press View
+press Reset panels
+frames 3
+expect view 198 23 0  807 551 0
+press Voxel
+expect error no
+# A damaged layout file is reported and the panels start in their usual places.
+dialog scene.vox
+chord Command+S
+layout scene.vox
+expect error yes
+shot damaged.png
+key Escape
+expect error no
+expect view 198 23 0  807 551 0

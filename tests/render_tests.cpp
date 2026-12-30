@@ -73,11 +73,11 @@ Scene ground_scene(Vec3f target) {
     s.settings.sky_intensity = 0.0f;
     s.settings.ground_color = {1.0f, 1.0f, 1.0f};
     s.settings.bounces = 1;
-    s.camera = {target, 0.4f, 0.35f, 40.0f, 0.5f, false};
+    s.camera = {target, 0.4f, 0.35f, 40.0f, 0.5f};
     return s;
 }
 
-// Every material type, instances, a mirrored instance and a highlighted one.
+// Every material type, instances and a mirrored instance.
 Document showcase() {
     Document d = new_document({24, 24, 12});
     VoxelModel m({24, 24, 12});
@@ -96,7 +96,7 @@ Document showcase() {
 
 void dump_showcase(const std::filesystem::path& folder) {
     const Document d = showcase();
-    const BrickMap map = brickmap_of_scene(d, 0, {2});
+    const BrickMap map = brickmap_of_scene(d, 0);
     Renderer r(device(), gpu::Format::RGBA8);
     r.set_voxels(map);
     r.set_colors(map, d.palette, d.materials);
@@ -106,13 +106,13 @@ void dump_showcase(const std::filesystem::path& folder) {
     r.draw_edit_view(target, camera, map.origin, high, {});
     write_file(folder / "edit.png", png_bytes(480, 320, device().read_back(target)));
     RenderSettings s;
-    s.sky = SkyKind::Gradient;
+    s.sky = SkyKind::Atmosphere;
     r.resize_render(480, 320);
     for (int i = 0; i < 64; ++i) {
         r.add_sample(camera, s);
         device().submit();
     }
-    r.draw_render(target, s, true);
+    r.draw_render(target, s, true, Transparency::Keep);
     write_file(folder / "render.png", png_bytes(480, 320, device().read_back(target)));
 }
 
@@ -138,7 +138,7 @@ TEST_CASE("furnace: white surfaces in uniform light are invisible") {
 TEST_CASE("rough metal reflects what direct integration of its lobe predicts") {
     for (const float roughness : {0.4f, 0.8f}) {
         Scene s = white_cube({MaterialKind::Metal, roughness, 1.0f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
-        s.camera = {{4.0f, 4.0f, 6.0f}, 0.4f, 0.8f, 40.0f, 0.5f, false};
+        s.camera = {{4.0f, 4.0f, 6.0f}, 0.4f, 0.8f, 40.0f, 0.5f};
         const Vec3f got = center_light(s, 32, 12, 512);
 
         const double view_z = std::sin(0.8), a2 = std::pow(static_cast<double>(roughness), 4.0);
@@ -204,10 +204,289 @@ TEST_CASE("an uneven sky image gives the irradiance of its texels") {
     CHECK(center_light(s, 32, 12, 512).x == doctest::Approx(static_cast<float>(expected)).epsilon(0.02f));
 }
 
+TEST_CASE("furnace: white fog in uniform light is invisible") {
+    Scene s = white_cube({});
+    s.settings.fog = 0.6f;
+    s.settings.scatter_bounces = 64;
+    SUBCASE("even scattering") {}
+    SUBCASE("forward scattering") { s.settings.fog_forward = 0.7f; }
+    SUBCASE("ground fog") { s.settings.fog_height = 0.05f; }
+    SUBCASE("sampled sky") {
+        s.settings.fog_forward = -0.5f;
+        s.settings.sky = SkyKind::Image;
+        s.sky = {32, 16, std::vector<float>(32 * 16 * 3, 1.0f)};
+    }
+    CHECK(center_light(s, 64, 24, 256).y == doctest::Approx(1.0f).epsilon(0.01f));
+}
+
+TEST_CASE("absorbing fog dims the sky by its analytic depth") {
+    for (const float pitch : {-0.6f, -0.05f}) {
+        Scene s = white_cube({});
+        s.model = VoxelModel({8, 8, 8});
+        s.settings.fog = 0.9f;
+        s.settings.fog_color = {};
+        s.settings.fog_height = 0.7f;
+        s.camera = {{30.0f, 4.0f, 14.0f}, 0.0f, pitch, 20.0f, 0.5f};
+        const CameraFrame f = camera_frame(s.camera, 1.0f);
+        const float size = std::sqrt(3.0f) * 8.0f, density = 4.0f * 0.81f / size, height = 0.7f * size;
+        REQUIRE(f.eye.z > 0.0f);
+        const float depth = density * std::exp(-f.eye.z / height) * height / f.forward.z;
+        CHECK(center_light(s, 32, 8, 2048).x == doctest::Approx(std::exp(-depth)).epsilon(0.03f));
+    }
+}
+
+TEST_CASE("a parallel camera does not gather fog from outside the scene") {
+    Scene s = white_cube({MaterialKind::Emissive, 0.0f, 0.0f, 0.0f, 1.5f, 0.0f, 1.0f, 0.0f});
+    s.settings.fog = 0.2f;
+    s.settings.fog_color = {};
+    s.settings.fog_height = 10.0f;
+    const auto light = [&](Projection projection, float distance) {
+        s.camera = {{4.0f, 4.0f, 4.0f}, 0.4f, 0.02f, distance, 10.0f, projection};
+        return center_light(s, 32, 4, 64).x;
+    };
+    const float glow = radiance_of(material_from(s.materials[1]));
+    CHECK(light(Projection::Orthographic, 20.0f) == doctest::Approx(glow * std::exp(-0.16f / 13.86f * 5.0f)).epsilon(0.02f));
+    CHECK(light(Projection::Orthographic, 20.0f) == doctest::Approx(light(Projection::Orthographic, 28.0f)).epsilon(0.03f));
+}
+
+namespace {
+
+// The finished image in linear light, before any curve.
+std::vector<float> finished(const Scene& s, int width, int height, int samples, bool denoise) {
+    Renderer r(device(), gpu::Format::RGBA32F);
+    const BrickMap map = brickmap_of_model(s.model, {});
+    r.set_voxels(map);
+    r.set_colors(map, s.palette, s.materials);
+    if (!s.sky.rgb.empty()) r.set_sky_image(s.sky);
+    r.resize_render(width, height);
+    for (int i = 0; i < samples; ++i) r.add_sample(s.camera, s.settings);
+    const auto target = device().create_texture({{width, height, 1}, gpu::Format::RGBA32F, false, true});
+    r.draw_render(target, s.settings, denoise, Transparency::Keep);
+    const std::vector<std::byte> raw = device().read_back(target);
+    std::vector<float> out(raw.size() / sizeof(float));
+    std::copy(raw.begin(), raw.end(), std::as_writable_bytes(std::span(out)).begin());
+    return out;
+}
+
+Scene dim_lamp() {
+    Scene s = white_cube({});
+    s.model = VoxelModel({8, 8, 8});
+    s.model.set({4, 4, 4}, 1);
+    s.materials[1] = with_material({}, {MaterialKind::Emissive, 0.0f, 0.0f, 0.0f, 1.5f, 0.0f, 1.0f, 0.0f});
+    s.settings.sky_intensity = 0.0f;
+    s.settings.filmic = false;
+    s.settings.gamma = 1.0f;
+    s.camera = {{4.5f, 4.5f, 4.5f}, 0.0f, 0.0f, 60.0f, 20.0f};
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("bloom spreads the light evenly and adds the share asked for") {
+    Scene s = dim_lamp();
+    s.settings.exposure = 0.5f;
+    s.settings.bloom_threshold = 0.0f;
+    const std::vector<float> plain = finished(s, 128, 128, 16, false);
+    s.settings.bloom_size = 0.2f;
+    s.settings.bloom_mix = 0.4f;
+    for (const float stretch : {0.0f, 0.6f}) {
+        s.settings.bloom_stretch = stretch;
+        const std::vector<float> glowing = finished(s, 128, 128, 16, false);
+        double before = 0.0, added = 0.0, across = 0.0, down = 0.0, plain_across = 0.0, wide = 0.0, tall = 0.0;
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x) {
+                const auto i = static_cast<size_t>(y * 128 + x) * 4;
+                const double extra = static_cast<double>(glowing[i] - plain[i]);
+                CHECK_MESSAGE(extra > -1e-4, x, " ", y);
+                before += static_cast<double>(plain[i]);
+                plain_across += static_cast<double>(plain[i]) * x;
+                added += extra;
+                across += extra * x;
+                down += extra * y;
+                wide += extra * (x - 63.5) * (x - 63.5);
+                tall += extra * (y - 63.5) * (y - 63.5);
+            }
+        REQUIRE(plain[(64 * 128 + 64) * 4] < 1.0f);
+        CHECK(across / added == doctest::Approx(plain_across / before).epsilon(0.02));
+        CHECK(down / added == doctest::Approx(63.5).epsilon(0.03));
+        CHECK(added == doctest::Approx(0.4 * before).epsilon(0.1));
+        if (stretch > 0.0f) CHECK(wide > 1.3 * tall);
+    }
+}
+
+TEST_CASE("bloom looks alike in small and large images") {
+    Scene s = dim_lamp();
+    s.settings.bloom_threshold = 0.0f;
+    s.settings.bloom_size = 0.3f;
+    const std::vector<float> small = finished(s, 96, 96, 16, false), large = finished(s, 384, 384, 16, false);
+    for (const int offset : {8, 16, 30}) {
+        const float a = small[static_cast<size_t>(48 * 96 + 48 + offset) * 4], b = large[static_cast<size_t>(192 * 384 + 192 + offset * 4) * 4];
+        CHECK(a == doctest::Approx(b).epsilon(0.2f));
+    }
+}
+
+TEST_CASE("transparent and colored backdrops") {
+    Scene s = white_cube({});
+    s.settings.filmic = false;
+    s.settings.gamma = 1.0f;
+    s.settings.backdrop = Backdrop::Transparent;
+    for (const bool denoise : {false, true}) {
+        const std::vector<float> image = finished(s, 64, 64, 64, denoise);
+        CHECK(image[3] == 0.0f);
+        CHECK(image[(32 * 64 + 32) * 4 + 3] == 1.0f);
+        CHECK(image[(32 * 64 + 32) * 4] == doctest::Approx(1.0f).epsilon(0.03f));
+        // Edge pixels keep their own color instead of fading to black.
+        int edges = 0;
+        for (size_t i = 0; i < image.size(); i += 4)
+            if (image[i + 3] > 0.1f && image[i + 3] < 0.9f) {
+                ++edges;
+                CHECK(image[i] > (denoise ? 0.6f : 0.75f));
+            }
+        CHECK(edges > 10);
+    }
+    s.settings.backdrop = Backdrop::Color;
+    s.settings.backdrop_color = {1.0f, 0.0f, 0.0f};
+    const std::vector<float> image = finished(s, 64, 64, 8, false);
+    CHECK(image[0] == doctest::Approx(1.0f));
+    CHECK(image[1] == 0.0f);
+    CHECK(image[3] == 1.0f);
+}
+
+TEST_CASE("a panorama shows the sky image, centered on the view direction") {
+    Scene s;
+    s.sky = {16, 8, std::vector<float>(16 * 8 * 3)};
+    for (size_t i = 0; i < 16 * 8; ++i) s.sky.rgb[i * 3] = static_cast<float>(i % 16) / 16.0f + 0.01f, s.sky.rgb[i * 3 + 1] = static_cast<float>(i / 16) / 8.0f;
+    s.settings = white_cube({}).settings;
+    s.settings.sky = SkyKind::Image;
+    s.settings.filmic = false;
+    s.settings.gamma = 1.0f;
+    s.settings.image_intensity = 1.0f;
+    s.camera = {{4.0f, 4.0f, 4.0f}, 0.0f, 0.0f, 30.0f, 45.0f, Projection::Panorama};
+    const std::vector<float> image = finished(s, 16, 8, 64, false);
+    // Yaw 0 looks along -x, which is half a turn into the sky image. Turning right lowers the angle.
+    for (const int x : {2, 5, 11})
+        for (const int y : {2, 5}) {
+            const auto got = static_cast<size_t>(y * 16 + x) * 4, want = static_cast<size_t>(y * 16 + (8 - 1 - (x - 8) + 16) % 16) * 3;
+            CHECK(image[got] == doctest::Approx(s.sky.rgb[want]).epsilon(0.1f));
+            CHECK(image[got + 1] == doctest::Approx(s.sky.rgb[want + 1]).epsilon(0.1f));
+        }
+}
+
+TEST_CASE("vignette darkens corners only") {
+    Scene s = white_cube({});
+    s.settings.filmic = false;
+    s.settings.gamma = 1.0f;
+    s.settings.exposure = 0.5f;
+    s.settings.vignette = 0.5f;
+    const std::vector<float> image = finished(s, 64, 64, 16, false);
+    CHECK(image[(32 * 64 + 32) * 4] == doctest::Approx(0.5f).epsilon(0.02f));
+    CHECK(image[0] == doctest::Approx(0.5f / 4.0f).epsilon(0.1f));
+}
+
+TEST_CASE("atmosphere: blue above, red at sunset, dark without a sun") {
+    const auto sky_at = [](const SkyImage& sky, int x, int y) {
+        const auto i = static_cast<size_t>(y * sky.width + x) * 3;
+        return Vec3f{sky.rgb[i], sky.rgb[i + 1], sky.rgb[i + 2]};
+    };
+    RenderSettings s;
+    s.sun_elevation = 60.0f;
+    const SkyImage noon = sky_of(atmosphere_of(s));
+    const Vec3f zenith = sky_at(noon, 0, 0);
+    CHECK(zenith.z > 1.5f * zenith.x);
+    CHECK(zenith.z > zenith.y);
+    CHECK(zenith.x > 0.0f);
+    const Vec3f high = sun_tint(atmosphere_of(s));
+    CHECK(high.x > 0.95f);
+    CHECK(high.z < high.x);
+    s.sun_elevation = 2.0f;
+    const Atmosphere evening = atmosphere_of(s);
+    const Vec3f low = sun_tint(evening), glow = sky_at(sky_of(evening), 0, 126);
+    CHECK(low.x > 3.0f * low.z);
+    CHECK(glow.x > 1.5f * glow.z);
+    s.sun_elevation = 90.0f;
+    CHECK(sun_tint(atmosphere_of(s)).y == doctest::Approx(1.0f));
+    s.sun_elevation = -20.0f;
+    CHECK(sun_tint(atmosphere_of(s)) == Vec3f{});
+    for (const float v : noon.rgb) REQUIRE(std::isfinite(v));
+}
+
+TEST_CASE("atmosphere light on the ground matches its sky image") {
+    Scene s = ground_scene({4.0f, 4.0f, 0.0f});
+    s.settings.sky = SkyKind::Atmosphere;
+    s.settings.sun_intensity = 1.0f;
+    s.settings.sun_elevation = 40.0f;
+    s.settings.sun_azimuth = 70.0f;
+    s.settings.sun_size = 0.0f;
+    const Atmosphere air = atmosphere_of(s.settings);
+    const SkyImage sky = sky_of(air);
+    double irradiance = 0.0;
+    for (int y = 0; y < sky.height / 2; ++y)
+        for (int x = 0; x < sky.width; ++x) {
+            const double theta = std::numbers::pi * (y + 0.5) / sky.height;
+            irradiance += static_cast<double>(sky.rgb[static_cast<size_t>(y * sky.width + x) * 3 + 2]) * std::sin(theta) * std::cos(theta) * std::numbers::pi / sky.height * 2.0 * std::numbers::pi / sky.width;
+        }
+    const double expected = irradiance + static_cast<double>(sun_tint(air).z) * std::sin(40.0 * std::numbers::pi / 180.0);
+    CHECK(center_light(s, 32, 12, 512).z == doctest::Approx(static_cast<float>(expected)).epsilon(0.02f));
+}
+
+TEST_CASE("camera slots") {
+    const Camera c{{1.5f, -2.0f, 7.25f}, 0.8f, -0.3f, 55.0f, 38.0f, Projection::Isometric};
+    const std::optional<Camera> back = camera_from(with_camera({{"_other", "kept"}}, c));
+    REQUIRE(back);
+    CHECK(back->yaw == doctest::Approx(c.yaw));
+    CHECK(back->pitch == doctest::Approx(c.pitch));
+    CHECK(back->target.z == doctest::Approx(c.target.z));
+    CHECK(back->field_of_view == doctest::Approx(38.0f));
+    CHECK(back->projection == Projection::Isometric);
+    CHECK_FALSE(camera_from({{"_mode", "pers"}, {"_radius", "0"}}));
+    CHECK(with_camera({{"_other", "kept"}}, c).at("_other") == "kept");
+    CHECK_THROWS_AS(camera_from({{"_radius", "40"}, {"_focus", "a b c"}}), VoxFormatError);
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--dump") {
         dump_showcase(argv[2]);
         return 0;
     }
     return doctest::Context(argc, argv).run();
+}
+
+TEST_CASE("objects around the edited one are drawn as part of the same scene") {
+    const Document d = showcase();
+    const std::vector<Instance> all = flatten(d, 0);
+    REQUIRE(all.size() == 2);
+    const BrickMap whole = brickmap_of_scene(d, 0), edited = brickmap_of_instance(d, all[0], {}), others = brickmap_of_instances(d, std::span(all).subspan(1));
+    const Vec3i high = whole.origin + whole.bricks * kBrickSize;
+    const Camera camera = framed({}, to_float(whole.origin), to_float(high));
+    const auto image = [&](const BrickMap& voxels, const BrickMap& around, float fade) {
+        Renderer r(device(), gpu::Format::RGBA8);
+        r.set_voxels(voxels);
+        r.set_surroundings(around);
+        r.set_colors(voxels, d.palette, d.materials);
+        const auto target = device().create_texture({{240, 160, 1}, gpu::Format::RGBA8, false, true});
+        EditViewOptions options;
+        options.show_walls = false;
+        options.fade_surroundings = fade;
+        r.draw_edit_view(target, camera, whole.origin, high, options);
+        return device().read_back(target);
+    };
+    const auto changed = [](const std::vector<std::byte>& a, const std::vector<std::byte>& b) {
+        int n = 0;
+        for (size_t i = 0; i < a.size(); i += 4) {
+            int most = 0;
+            for (size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(std::to_integer<int>(a[i + c]) - std::to_integer<int>(b[i + c])));
+            n += most > 2;
+        }
+        return n;
+    };
+    const BrickMap none = brickmap_of_instances(d, {});
+    const auto together = image(whole, none, 0.0f), split = image(edited, others, 0.0f), faded = image(edited, others, 0.4f), alone = image(edited, none, 0.0f), others_only = image(none, others, 0.0f), empty = image(none, none, 0.0f);
+    // A few edge pixels may round differently.
+    CHECK(changed(together, split) <= 20);
+    const int seen = changed(split, alone);
+    CHECK(seen > 1000);
+    // Fading touches the pixels of the other object and nothing else.
+    CHECK(changed(split, faded) > seen / 2);
+    CHECK(changed(split, faded) <= seen);
+    CHECK(changed(others_only, empty) >= seen);
 }

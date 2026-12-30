@@ -1,0 +1,29 @@
+#pragma once
+
+#include <string>
+
+#include <imgui.h>
+
+#include "editor.hpp"
+
+// Panels dock around the view and can be dragged anywhere. Each page keeps its own arrangement.
+namespace vxl {
+
+namespace panels {
+inline constexpr const char *kTools = "Tools", *kColor = "Color", *kPalette = "Palette", *kObjects = "Objects", *kProperties = "Properties", *kTimeline = "Timeline", *kRender = "Render settings";
+}
+
+struct FreeSpace {
+    ImVec2 origin{}, size{};
+};
+
+// Submits the space below the menu bar and returns what the docked panels leave free.
+FreeSpace dock_space(Mode page);
+// Puts every panel back where a new installation has it.
+void reset_docks();
+
+// The arrangement as text. Dear ImGui crashes on some damaged layouts, so the text carries a checksum.
+std::string saved_layout();
+void restore_layout(const std::string& text);
+
+}  // namespace vxl

@@ -22,25 +22,58 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Input | Action |
 |---|---|
 | Right drag, middle drag, wheel | Orbit, pan, zoom. Shift + right drag or Space + left drag also pan |
-| Tab, Home, O | Sculpt/Stage, frame all, orthographic |
-| T, R, G | Add, erase, paint |
-| V, B, L, F, H | Voxel, box, line, face, region |
-| S, W, E, M | Select area, connected, by color; move |
+| Home, `.`, O | Frame all, frame the object, orthographic |
+| 0 to 9 | Go to a stored view. Store them in the Render page |
+| T, R, G, C | Add, erase, paint, script |
+| V, B, L, F, H, P | Voxel, box, line, face, region, stamp |
+| Click another object | Work on that one |
+| Tab | Show only the current object |
+| Q, or Move in the Objects panel | Drag objects around the scene. Alt + click picks inside a group, double-click goes back to the brush |
+| Box: drag onto a wall or other voxels | Raises it to that height |
+| S, W, E, M | Select area, linked, by color; move |
 | I, or Alt + click | Pick a color |
 | [ and ] | Brush size |
-| Arrows, Page Up, Page Down | Nudge by 1, with Shift by 8 |
-| Cmd/Ctrl + Z, C, X, V, A, D | Undo, copy, cut, paste, select all, deselect (Stage: D duplicates, G groups) |
-| Stage: click, Alt + click, double-click | Select group, select one model, sculpt it |
+| Arrows, Page Up, Page Down | Nudge voxels, or objects with Q, by 1. With Shift by 8 |
+| Cmd/Ctrl + Z, C, X, V, A, D | Undo, copy, cut, paste, select all, deselect. With Q: D duplicates, G groups |
+| Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
+| Palette: right-click a color | Blend, swap, replace, select |
 | Escape | Cancel the current drag |
 
-Drop a `.vox` file to open it, or a `.hdr` image to use it as the sky.
+Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette),
+`.gpl`, `.pal` or `.hex` palette, `.hdr` sky, `.vxscript` brush script.
+
+## Stamps
+
+2D: draw on the black and white grid in the Tools panel. White places the current color, on whichever side you click.
+3D: voxels taken from the selection, the object or a `.vox` file. "Fill with stamp" repeats either one inside any other brush.
+
+## Scripts
+
+One formula computes the palette index of each voxel. 0 removes it. Scripts work with every brush, on a selection,
+on the whole object, or once per animation frame.
+
+    # Rolling ground
+    arg scale = 28 [4 .. 128]            # becomes a slider
+    top = sz / 3 + noise(x / scale, y / scale) * 12
+    z < top ? color : old
+
+| | |
+|---|---|
+| Position and size | `x y z`, `sx sy sz` |
+| Other values | `color` (brush), `old` (current voxel), `frame`, `pi` |
+| Operators | `+ - * / %`, `< <= > >= == !=`, `&& \|\| !`, `a ? b : c` |
+| Math | `abs floor ceil round fract sqrt sin cos tan exp log sign min max mod pow atan step clamp mix smooth length` |
+| Texture | `noise` and `fbm` (-1 to 1), `cells` (distance to scattered points), `random` (0 to 1) |
+| Neighbors | `voxel(x, y, z)` |
+
+There are no loops, so every script ends.
 
 ## Tests
 
     ctest --test-dir build -j6
     tools/test_linux.sh <build dir> <image dir>    # Vulkan with validation layers, in Docker
 
-`tests/ui/*.txt` replay mouse and keyboard input through the real UI, offscreen.
+`tests/ui/*.txt` replay mouse and keyboard input through the real UI, offscreen. Commands: `src/platform/headless/replay.cpp`.
 Sanitizers: configure with `-DCMAKE_BUILD_TYPE=Debug -DVOXELER_SANITIZE=ON`.
 
 Design and feature list: `docs/SPEC.md`.

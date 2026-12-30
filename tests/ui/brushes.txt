@@ -1,0 +1,65 @@
+# Script, stamp and pattern brushes.
+size 1280 1000
+key V
+key C
+press ##script
+press Checker
+set size = 2
+expect error no
+press Run on object
+expect voxels 32768
+shot checker.png
+chord Command+Z
+expect voxels 0
+# Live script editing: a mistake is reported and the last good version stays.
+press Edit##script
+press ##source
+chord Command+A
+type x < 4 && y < 2 && z == 0 ? color : 0
+press Edit##script
+press Run on object
+expect voxels 8
+press Edit##script
+press ##source
+chord Command+A
+type x <
+shot mistake.png
+press Edit##script
+chord Command+Z
+press Run on object
+expect voxels 8
+dialog corner.vxscript
+press Edit##script
+press Save as...##script
+exists corner.vxscript
+press Edit##script
+press Add
+drop corner.vxscript
+expect error no
+press Run on object
+expect voxels 8
+# Take the voxels as a pattern and place it.
+press Add
+press Stamp
+press 3D
+press Take
+expect patterned 4 2 1
+press Clear
+expect voxels 0
+move 55.1% 71.3%
+shot stamp_cursor.png
+click 55.1% 71.3%
+expect voxels 8
+chord Command+Z
+press Box
+press Fill with stamp
+drag 0 45.4% 71.3% 62.4% 71.3%
+shot pattern_fill.png
+expect error no
+press Fill with stamp
+dialog corner.vox
+chord Command+S
+press Stamp
+dialog corner.vox
+press Open...##pattern
+expect error no

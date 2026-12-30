@@ -8,7 +8,7 @@ key Escape
 expect error no
 expect title good.vox - Voxeler
 key V
-click 590 480
+click 49.0% 75.0%
 expect voxels 1
 expect title good.vox (edited) - Voxeler
 drop good.vox
@@ -22,23 +22,25 @@ frames 2
 key Escape
 expect voxels 1
 dialog mesh.obj
-click 40 12
-click 63 123
+press File
+press Export
+press OBJ...
 exists mesh.obj
 exists mesh.mtl
-exists mesh.png
+exists mesh_palette.png
 dialog mesh.ply
-click 40 12
-click 63 142
+press File
+press Export
+press PLY...
 exists mesh.ply
 expect error no
 # An impossible request inside a panel reports an error and the panel keeps working.
-click 1228 410
-click 1228 410
-click 1228 410
+press Double
+press Double
+press Double
 expect size 256 256 256
 expect error no
-click 1228 410
+press Double
 frames 2
 expect error yes
 shot too_big.png

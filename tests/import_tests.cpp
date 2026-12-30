@@ -1,0 +1,397 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest.h>
+
+#include <chrono>
+#include <cstring>
+#include <random>
+
+#include "core/edit_ops.hpp"
+#include "core/export.hpp"
+#include "core/import.hpp"
+#include "core/scene.hpp"
+#include "core/script.hpp"
+#include "core/vox_io.hpp"
+
+using namespace vxl;
+
+namespace {
+
+int count(const VoxelModel& m) {
+    int n = 0;
+    for_each_voxel(m, [&](Vec3i, uint8_t) { ++n; });
+    return n;
+}
+
+VoxelModel run(const std::string& source, const VoxelModel& model, std::vector<uint8_t> mask = {}) {
+    const Script s = compile_script(source);
+    ScriptInputs inputs;
+    inputs.color = 9;
+    inputs.frame = 2;
+    for (const ScriptArgument& a : s.arguments) inputs.arguments.push_back(a.value);
+    return run_script(s, model, mask, inputs);
+}
+
+float evaluate(const std::string& source) { return static_cast<float>(run(source, VoxelModel({1, 1, 1})).at({0, 0, 0})); }
+
+template <typename T>
+void put(std::vector<std::byte>& out, T v) {
+    const auto* p = reinterpret_cast<const std::byte*>(&v);
+    out.insert(out.end(), p, p + sizeof v);
+}
+
+std::vector<std::byte> qubicle_file(bool compressed) {
+    std::vector<std::byte> out;
+    for (const uint32_t v : {257u, 0u, 1u, compressed ? 1u : 0u, 0u, 1u}) put(out, v);
+    put(out, uint8_t{1});
+    put(out, 'm');
+    for (const int32_t v : {2, 2, 2, 10, 0, -3}) put(out, v);
+    const uint32_t red = 0xff0000ffu, green = 0xff00ff00u;
+    if (compressed) {
+        for (const uint32_t v : {2u, 3u, red, 0u, 6u, green, 6u}) put(out, v);
+    } else {
+        for (const uint32_t v : {red, red, red, 0u, green, 0u, 0u, 0u}) put(out, v);
+    }
+    return out;
+}
+
+std::span<const std::byte> bytes_of(const std::string& s) { return std::as_bytes(std::span(s)); }
+
+}  // namespace
+
+TEST_CASE("script arithmetic, precedence and functions") {
+    CHECK(evaluate("1 + 2 * 3") == 7.0f);
+    CHECK(evaluate("(1 + 2) * 3") == 9.0f);
+    CHECK(evaluate("10 - 3 - 2") == 5.0f);
+    CHECK(evaluate("-3 + 5") == 2.0f);
+    CHECK(evaluate("17 % 5 + mod(0 - 1, 4)") == 5.0f);
+    CHECK(evaluate("2 < 3 && !(4 <= 3) ? 11 : 22") == 11.0f);
+    CHECK(evaluate("0 ? 1 : 0 ? 2 : 3") == 3.0f);
+    CHECK(evaluate("max(min(8, 5), 3) + clamp(9, 0, 4)") == 9.0f);
+    CHECK(evaluate("round(mix(10, 20, 0.5)) + smooth(0, 1, 2)") == 16.0f);
+    CHECK(evaluate("length(3, 4) + pow(2, 5)") == 37.0f);
+    CHECK(evaluate("round(atan(1) / pi * 100)") == 25.0f);
+    CHECK(evaluate("a = 4; a = a * 2; b = a + 1\nb") == 9.0f);
+    CHECK(evaluate("5 +\n 6") == 11.0f);
+    CHECK(evaluate("1\n ? 7\n : 8") == 7.0f);
+    CHECK(evaluate("color + frame") == 11.0f);
+    CHECK(evaluate("1 / 0") == 0.0f);
+    CHECK(evaluate("999") == 255.0f);
+    CHECK(evaluate("0 - 5") == 0.0f);
+}
+
+TEST_CASE("scripts read positions, the old model and their arguments") {
+    VoxelModel m({6, 5, 4});
+    m.set({2, 3, 1}, 77);
+    const VoxelModel at = run("x + y * 10 + z * 50", m);
+    CHECK(at.at({5, 4, 3}) == 195);
+    CHECK(run("sx * 100 + sy * 10 + sz - 500", m).at({0, 0, 0}) == 154);
+    const VoxelModel moved = run("voxel(x - 1, y, z)", m);
+    CHECK(moved.at({3, 3, 1}) == 77);
+    CHECK(count(moved) == 1);
+    std::vector<uint8_t> mask(m.cells().size());
+    mask[m.offset({0, 0, 0})] = 1;
+    const VoxelModel masked = run("5", m, mask);
+    CHECK(count(masked) == 2);
+    CHECK(masked.at({0, 0, 0}) == 5);
+    CHECK(masked.at({2, 3, 1}) == 77);
+    const Script s = compile_script("arg size = 3 [1 .. 8]\narg soft = -0.5 [-1.0 .. 1.0]\nsize + soft");
+    REQUIRE(s.arguments.size() == 2);
+    CHECK(s.arguments[0].whole);
+    CHECK_FALSE(s.arguments[1].whole);
+    CHECK(s.arguments[1].low == -1.0f);
+}
+
+TEST_CASE("script errors name the line") {
+    const auto message = [](const std::string& source) -> std::string {
+        try {
+            compile_script(source);
+        } catch (const ScriptError& e) {
+            return e.what();
+        }
+        return "no error";
+    };
+    CHECK(message("") == "line 1: the script has no result");
+    CHECK(message("a = 1\n\nb + 1") == "line 3: unknown name 'b'");
+    CHECK(message("min(1)") == "line 1: 'min' takes 2 values, got 1");
+    CHECK(message("1 $ 2") == "line 1: unexpected character '$'");
+    CHECK(message("x = 3\nx") == "line 1: 'x' is already taken");
+    CHECK(message("1\n2") == "line 2: the result must be the last line");
+    CHECK(message("(1 + 2") == "line 1: expected ')' but found 'end of script'");
+    CHECK(message("arg a = 9 [1 .. 5]\na") == "line 1: 'a' must lie inside its range");
+    CHECK(message(std::string(5000, '(')).find("nested too deeply") != std::string::npos);
+    CHECK(message(std::string(5000, '-') + "1").find("nested too deeply") != std::string::npos);
+}
+
+TEST_CASE("every library script runs and does something") {
+    VoxelModel ground({24, 24, 24});
+    for_each_cell({24, 24, 24}, [&](Vec3i p) {
+        if (p.z < 8 && p.x > 3) ground.set(p, 40);
+    });
+    for (const NamedScript& s : script_library()) {
+        CAPTURE(s.name);
+        const VoxelModel out = run(s.source, ground);
+        CHECK_FALSE(out == ground);
+        CHECK(count(out) > 0);
+    }
+}
+
+TEST_CASE("a script over a full-size model stays interactive") {
+    const VoxelModel m({256, 256, 256});
+    const auto start = std::chrono::steady_clock::now();
+    run(script_library()[0].source, m);
+    MESSAGE("Hills at 256^3: ", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), " ms");
+}
+
+TEST_CASE("quantizing keeps few colors exactly and approximates many") {
+    std::vector<Rgba> few;
+    for (int i = 0; i < 255; ++i) few.push_back({static_cast<uint8_t>(i), static_cast<uint8_t>(255 - i), 7, 255});
+    const Quantized exact = quantize(few);
+    for (size_t i = 0; i < few.size(); ++i) CHECK(exact.palette[exact.indices[i]] == few[i]);
+
+    std::vector<Rgba> many;
+    std::mt19937 rng(3);
+    for (int i = 0; i < 20000; ++i) many.push_back({static_cast<uint8_t>(rng()), static_cast<uint8_t>(rng()), static_cast<uint8_t>(rng()), 255});
+    const Quantized q = quantize(many);
+    double error = 0.0;
+    for (size_t i = 0; i < many.size(); ++i) {
+        REQUIRE(q.indices[i] > 0);
+        const Rgba a = many[i], b = q.palette[q.indices[i]];
+        error += std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b);
+    }
+    CHECK(error / static_cast<double>(many.size()) / 3.0 < 13.0);
+}
+
+TEST_CASE("palette files") {
+    const Palette start = starter_palette();
+    CHECK(palette_from_text(starter_palette(), gpl_text(start)) == start);
+    const Palette hex = palette_from_text(start, "ff8000\r\n#102030\n; note\n\nFF00FF00\n");
+    CHECK(hex[1] == Rgba{255, 128, 0, 255});
+    CHECK(hex[2] == Rgba{16, 32, 48, 255});
+    CHECK(hex[3] == Rgba{0, 255, 0, 255});
+    CHECK(hex[4] == start[4]);
+    CHECK(palette_from_text(start, "JASC-PAL\n0100\n2\n1 2 3\n4 5 6\n")[2] == Rgba{4, 5, 6, 255});
+    CHECK_THROWS_AS(palette_from_text(start, "hello"), ImportError);
+    CHECK_THROWS_AS(palette_from_text(start, "GIMP Palette\n300 0 0"), ImportError);
+    CHECK(palette_from_pixels(Palette{}, palette_image(start).pixels) == [&] { Palette p = start; p[0] = {}; return p; }());
+    const Palette ramp = with_ramp([] { Palette p{}; p[10] = {0, 0, 0, 255}; p[14] = {200, 100, 40, 255}; return p; }(), 14, 10);
+    CHECK(ramp[12] == Rgba{100, 50, 20, 255});
+}
+
+TEST_CASE("swapping colors leaves the scene looking the same") {
+    VoxelModel m({3, 1, 1});
+    m.set({0, 0, 0}, 4);
+    m.set({1, 0, 0}, 9);
+    const Document doc = with_model(new_document({3, 1, 1}), 0, m);
+    const Document out = with_swapped_colors(doc, 4, 9);
+    for_each_voxel(m, [&](Vec3i p, uint8_t c) { CHECK(out.palette[out.models[0]->at(p)] == doc.palette[c]); });
+    CHECK(out.models[0]->at({0, 0, 0}) == 9);
+}
+
+TEST_CASE("Qubicle files, plain and compressed, are turned z-up") {
+    for (const bool compressed : {false, true}) {
+        const auto v = read_qubicle(qubicle_file(compressed));
+        REQUIRE(v.size() == 4);
+        CHECK(v[0].cell == Vec3i{10, 3, 0});
+        CHECK(v[1].cell == Vec3i{11, 3, 0});
+        CHECK(v[2].cell == Vec3i{10, 3, 1});
+        CHECK(v[3].cell == Vec3i{10, 2, 0});
+        CHECK(v[0].color == Rgba{255, 0, 0, 255});
+        CHECK(v[3].color == Rgba{0, 255, 0, 255});
+    }
+}
+
+TEST_CASE("point clouds") {
+    const auto xyz = read_xyz("# scan\n1 2 3 255 0 0\n-4.5,2,3,0,255,0\n\n", 0);
+    REQUIRE(xyz.size() == 2);
+    CHECK(xyz[0].cell == Vec3i{6, 0, 0});
+    CHECK(xyz[1].cell == Vec3i{0, 0, 0});
+    CHECK(xyz[1].color == Rgba{0, 255, 0, 255});
+    const auto scaled_cloud = read_xyz("0 0 0\n0.001 0.0005 0\n", 100);
+    CHECK(scaled_cloud[1].cell == Vec3i{99, 49, 0});
+    CHECK_THROWS_AS(read_xyz("1 2", 0), ImportError);
+    CHECK_THROWS_AS(read_xyz("0 0 0\n1e9 0 0", 0), ImportError);
+    CHECK_THROWS_AS(read_xyz("nan nan nan", 0), ImportError);
+
+    const std::string head = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face 0\nproperty list uchar int vertex_indices\nend_header\n";
+    const auto ascii = read_ply(bytes_of("ply\nformat ascii 1.0\ncomment hi\n" + head + "0 0 0 1 2 3\n5 1 2 9 8 7\n"), 0);
+    std::vector<std::byte> binary;
+    const std::string binary_head = "ply\nformat binary_little_endian 1.0\n" + head;
+    for (const char c : binary_head) put(binary, c);
+    for (const float v : {0.0f, 0.0f, 0.0f}) put(binary, v);
+    for (const uint8_t v : std::array<uint8_t, 3>{1, 2, 3}) put(binary, v);
+    for (const float v : {5.0f, 1.0f, 2.0f}) put(binary, v);
+    for (const uint8_t v : std::array<uint8_t, 3>{9, 8, 7}) put(binary, v);
+    const auto packed = read_ply(binary, 0);
+    REQUIRE(ascii.size() == 2);
+    REQUIRE(packed.size() == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        CHECK(ascii[i].cell == packed[i].cell);
+        CHECK(ascii[i].color == packed[i].color);
+    }
+    CHECK(ascii[1].cell == Vec3i{5, 1, 2});
+}
+
+TEST_CASE("our own PLY export can be imported") {
+    VoxelModel m({4, 4, 4});
+    for_each_cell({4, 4, 4}, [&](Vec3i p) { m.set(p, 3); });
+    const Document doc = with_model(new_document({4, 4, 4}), 0, m);
+    CHECK(read_ply(bytes_of(ply_text(scene_mesh(doc, 0), doc.palette)), 0).size() == 24);
+}
+
+TEST_CASE("height map columns leave no visible gaps") {
+    Image heights{3, 1, {{0, 0, 0, 255}, {255, 255, 255, 255}, {128, 128, 128, 255}}};
+    const auto v = voxels_from_heights(heights, {}, 11);
+    std::map<int, int> top, bottom;
+    for (const ColoredVoxel& c : v) {
+        top[c.cell.x] = std::max(top.contains(c.cell.x) ? top[c.cell.x] : -1, c.cell.z);
+        bottom[c.cell.x] = std::min(bottom.contains(c.cell.x) ? bottom[c.cell.x] : 99, c.cell.z);
+    }
+    CHECK(top[0] == 0);
+    CHECK(top[1] == 10);
+    CHECK(top[2] == 5);
+    CHECK(bottom[1] == 0);
+}
+
+TEST_CASE("large imports are tiled and keep every voxel in place") {
+    std::vector<ColoredVoxel> v;
+    for (int i = 0; i < 700; i += 7) v.push_back({{i - 300, i / 2, i / 3}, {static_cast<uint8_t>(i % 200), 9, 9, 255}});
+    const Document doc = document_from_voxels(v);
+    CHECK(doc.models.size() == 3);
+    std::map<std::array<int, 3>, Rgba> seen;
+    for (const Instance& i : flatten(doc, 0)) {
+        const VoxelModel& m = *doc.models[static_cast<size_t>(i.model)];
+        for_each_voxel(m, [&](Vec3i p, uint8_t c) {
+            const Vec3i w = world_cell(i, m.size(), p);
+            seen[{w.x, w.y, w.z}] = doc.palette[c];
+        });
+    }
+    REQUIRE(seen.size() == v.size());
+    const Vec3i shift = Vec3i{-(694 / 2), -(347 / 2 + 0), 0} + Vec3i{300, 0, 0};
+    int found = 0;
+    for (const ColoredVoxel& c : v)
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy) {
+                const Vec3i w = c.cell + shift + Vec3i{dx, dy, 0};
+                if (const auto it = seen.find({w.x, w.y, w.z}); it != seen.end() && it->second == c.color) ++found;
+            }
+    CHECK(found == static_cast<int>(v.size()));
+    CHECK(same_content(doc, read_vox(write_vox(doc))));
+}
+
+TEST_CASE("a sparse import that needs too much memory is refused") {
+    std::vector<ColoredVoxel> v;
+    for (int x = 0; x < 16; ++x)
+        for (int y = 0; y < 16; ++y) v.push_back({{x * kMaxModelSize, y * kMaxModelSize, (x + y) % 2 * (kMaxModelSize - 1)}, {255, 0, 0, 255}});
+    CHECK_THROWS_AS(document_from_voxels(v), ImportError);
+}
+
+TEST_CASE("adding a scene keeps both looks") {
+    VoxelModel m({2, 1, 1});
+    m.set({0, 0, 0}, 5);
+    m.set({1, 0, 0}, 6);
+    Document a = with_model(new_document({2, 1, 1}), 0, m), b = a;
+    b.palette[5] = {1, 2, 3, 255};
+    b.materials[6] = {{"_type", "_metal"}};
+    const Document both = with_scene(a, b, "other");
+    REQUIRE(both.models.size() == 2);
+    CHECK(both.models[0]->at({0, 0, 0}) == 5);
+    CHECK(both.palette[both.models[1]->at({0, 0, 0})] == Rgba{1, 2, 3, 255});
+    CHECK(both.models[1]->at({1, 0, 0}) != 6);
+    CHECK(both.materials[both.models[1]->at({1, 0, 0})].at("_type") == "_metal");
+    CHECK(both.palette[5] == a.palette[5]);
+    CHECK(flatten(both, 0).size() == 2);
+    CHECK(same_content(both, read_vox(write_vox(both))));
+}
+
+TEST_CASE("scale and repeat") {
+    VoxelModel m({2, 1, 1});
+    m.set({1, 0, 0}, 3);
+    const VoxelModel big = scaled(m, {4, 2, 2});
+    CHECK(count(big) == 8);
+    CHECK(big.at({2, 1, 1}) == 3);
+    CHECK(scaled(big, {2, 1, 1}) == m);
+    const VoxelModel row = repeated(m, {3, 2, 1});
+    CHECK(row.size() == Vec3i{6, 2, 1});
+    CHECK(count(row) == 6);
+    CHECK(row.at({5, 1, 0}) == 3);
+    CHECK_THROWS_AS(repeated(m, {200, 1, 1}), InvalidArgument);
+}
+
+TEST_CASE("align, ground and merge") {
+    VoxelModel m({4, 4, 4});
+    for_each_cell({4, 4, 4}, [&](Vec3i p) { m.set(p, 2); });
+    Document doc = with_model(new_document({4, 4, 4}), 0, m);
+    const Added second = add_instance(doc, m, {20, 7, 30});
+    doc = second.doc;
+    const std::vector<int> nodes{2, second.node};
+    CHECK(node_bounds(aligned_nodes(doc, nodes, 0, 0, Edge::Low), second.node, 0)->lo.x == -2);
+    CHECK(node_bounds(aligned_nodes(doc, nodes, 0, 0, Edge::High), 2, 0)->hi.x == 22);
+    const Document centered = aligned_nodes(doc, nodes, 0, 1, Edge::Center);
+    CHECK(node_bounds(centered, 2, 0)->lo.y == node_bounds(centered, second.node, 0)->lo.y);
+    CHECK(node_bounds(grounded_nodes(doc, nodes, 0), second.node, 0)->lo.z == 0);
+    const Added merged = merge_nodes(doc, nodes, 0);
+    CHECK(flatten(merged.doc, 0).size() == 1);
+    CHECK(count(*merged.doc.models.back()) == 128);
+    CHECK(node_bounds(merged.doc, merged.node, 0)->lo == Vec3i{-2, -2, 0});
+    CHECK(node_bounds(merged.doc, merged.node, 0)->hi == Vec3i{22, 9, 32});
+}
+
+TEST_CASE("GLB structure") {
+    VoxelModel m({3, 3, 3});
+    m.set({0, 0, 0}, 1);
+    m.set({2, 2, 2}, 2);
+    const std::vector<std::byte> glb = glb_bytes(greedy_mesh(m), starter_palette(), {});
+    uint32_t total = 0, json = 0;
+    std::memcpy(&total, glb.data() + 8, 4);
+    std::memcpy(&json, glb.data() + 12, 4);
+    CHECK(total == glb.size());
+    CHECK(json % 4 == 0);
+    uint32_t data = 0;
+    std::memcpy(&data, glb.data() + 20 + json, 4);
+    CHECK(28 + json + data == glb.size());
+    CHECK(data == 12 * (4 * 12 * 2 + 6 * 4));
+    CHECK_THROWS_AS(glb_bytes({}, starter_palette(), {}), InvalidArgument);
+    const Image strip = layer_strip(m, starter_palette());
+    CHECK(strip.height == 9);
+    CHECK(strip.at(0, 2).a == 255);
+    CHECK(strip.at(2, 6).a == 255);
+    CHECK(strip.at(1, 1).a == 0);
+}
+
+TEST_CASE("damaged imports fail cleanly") {
+    std::vector<std::vector<std::byte>> seeds{qubicle_file(false), qubicle_file(true)};
+    const auto add_text = [&](const std::string& s) { const auto b = bytes_of(s); seeds.emplace_back(b.begin(), b.end()); };
+    add_text("ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n5 1 2\n");
+    add_text("ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty uchar x\nproperty short y\nproperty float z\nend_header\nabcdefghijklmnop");
+    add_text("1 2 3 4 5 6\n7 8 9\n");
+    add_text("GIMP Palette\nName: a\n#\n1 2 3 a\n4 5 6\n");
+    for (const NamedScript& s : script_library()) add_text(s.source);
+    std::mt19937 rng(11);
+    int rejected = 0, accepted = 0;
+    const VoxelModel small({5, 4, 3});
+    for (int round = 0; round < 20000; ++round) {
+        const size_t kind = rng() % seeds.size();
+        std::vector<std::byte> bytes = seeds[kind];
+        for (unsigned e = 0; e <= rng() % 4; ++e) {
+            const size_t at = rng() % bytes.size();
+            const auto value = kind < 2 ? static_cast<std::byte>(rng()) : static_cast<std::byte>("()[]+-*/%<>=!?:,.;#\nxyz0159e a"[rng() % 31]);
+            if (rng() % 3 == 0) bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(at), value);
+            else bytes[at] = value;
+        }
+        const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        try {
+            if (kind < 2) document_from_voxels(read_qubicle(bytes));
+            else if (kind < 4) read_ply(bytes, 0);
+            else if (kind == 4) read_xyz(text, 0);
+            else if (kind == 5) palette_from_text(starter_palette(), text);
+            else run(text, small);
+            ++accepted;
+        } catch (const ImportError&) {
+            ++rejected;
+        } catch (const ScriptError&) {
+            ++rejected;
+        }
+    }
+    MESSAGE(accepted, " accepted, ", rejected, " rejected");
+    CHECK(rejected > 0);
+}

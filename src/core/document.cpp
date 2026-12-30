@@ -19,7 +19,7 @@ bool same_content(const Document& a, const Document& b) {
                                         [](const ModelPtr& x, const ModelPtr& y) { return x == y || *x == *y; });
     return same_models && a.version == b.version && a.palette == b.palette && a.materials == b.materials &&
            a.nodes == b.nodes && a.layers == b.layers && a.render_objects == b.render_objects &&
-           a.extra_chunks == b.extra_chunks;
+           a.extra_chunks == b.extra_chunks && a.cameras == b.cameras;
 }
 
 namespace {

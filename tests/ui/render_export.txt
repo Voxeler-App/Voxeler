@@ -1,16 +1,37 @@
-# Few samples, 320 wide, saved as a file.
+# Few samples, small images, saved as files.
+size 1280 1600
 key B
-drag 0 560 420 700 420
-click 296 12
+drag 0 45.4% 49.5% 62.4% 49.5%
+size 460 1600
+press Render
 expect mode render
-click 1040 580
-click 1085 663
-chord Command+A
-type 320
-key Enter
+set Samples = 8
+set Width##image = 96
+set Height##image = 64
 dialog render_output.png
-click 1085 721
+press Save image...
 frames 12
 exists render_output.png
+expect exporting no
+# Turntable images land in a new folder, and an existing one is never touched.
+set ##turntable = 3
+dialog turn.png
+press Turntable...
+expect exporting yes
+frames 24
+expect exporting no
+exists turn/0000.png
+exists turn/0002.png
+dialog turn.png
+press Turntable...
+expect error yes
+key Escape
+expect exporting no
+# Cancelling leaves the app usable.
+dialog never.png
+set Samples = 4096
+press Save image...
+press Cancel
+expect exporting no
 expect error no
 expect mode render

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "document.hpp"
+#include "scene.hpp"
 
 namespace vxl {
 
@@ -28,7 +28,11 @@ struct BrickMap {
 };
 
 BrickMap brickmap_of_model(const VoxelModel& model, const std::vector<uint8_t>& highlight_mask);
-BrickMap brickmap_of_scene(const Document& doc, int frame, const std::vector<int>& highlighted_nodes);
+// One placed object. The mask follows the model's own cells and may be empty.
+BrickMap brickmap_of_instance(const Document& doc, const Instance& instance, const std::vector<uint8_t>& highlight_mask);
+// Skips hidden ones.
+BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> instances);
+BrickMap brickmap_of_scene(const Document& doc, int frame);
 Texel texel_at(const BrickMap& map, Vec3i local_cell);
 
 }  // namespace vxl

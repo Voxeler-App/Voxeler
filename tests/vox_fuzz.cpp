@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
     doc = vxl::with_model(doc, 0, m);
     doc = vxl::add_instance(doc, m, {9, 0, 0}).doc;
     doc = vxl::with_transform_key(doc, 2, 4);
+    doc.cameras.push_back({3, {{"_radius", "40"}, {"_focus", "1 2 3"}}});
     doc.extra_chunks.push_back({"NOTE", std::vector<std::byte>(9), {}});
     const std::vector<std::byte> seed = vxl::write_vox(doc);
 

@@ -1,11 +1,11 @@
 # A smaller window keeps this quick on a software GPU.
 size 800 600
 key B
-drag 0 330 300 400 320
-click 296 12
+drag 0 41.8% 67.7% 62.4% 72.6%
+press Render
 expect mode render
 frames 40
 shot render.png
-drag 0 250 300 310 320
+drag 0 18.2% 67.7% 35.9% 72.6%
 frames 5
 expect error no
