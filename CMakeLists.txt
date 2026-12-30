@@ -102,6 +102,15 @@ if(VOXELER_DESKTOP)
     set_source_files_properties(src/platform/glfw/surface_mac.mm src/platform/glfw/dialogs_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(voxeler PRIVATE "-framework Cocoa" "-framework QuartzCore" "-framework UniformTypeIdentifiers")
     set_target_properties(voxeler PROPERTIES OUTPUT_NAME Voxeler MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/Info.plist.in)
+    # The other renderers are a large download, so only these two targets get them. The app uses them once they are there.
+    set(renderers ${CMAKE_BINARY_DIR}/renderers)
+    add_custom_command(TARGET voxeler POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/Resources
+      COMMAND ${CMAKE_COMMAND} -E create_symlink ${renderers} $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/Resources/renderers)
+    add_custom_command(OUTPUT ${renderers}/bin/python3.13 DEPENDS tools/fetch_renderers.sh packaging/renderers.txt
+      COMMAND ${CMAKE_SOURCE_DIR}/tools/fetch_renderers.sh ${renderers} COMMAND ${CMAKE_COMMAND} -E touch ${renderers}/bin/python3.13 VERBATIM)
+    add_custom_target(renderers DEPENDS ${renderers}/bin/python3.13)
+    add_custom_target(release DEPENDS voxeler renderers
+      COMMAND ${CMAKE_SOURCE_DIR}/tools/release_mac.sh $<TARGET_BUNDLE_DIR:voxeler> ${renderers} ${CMAKE_BINARY_DIR}/release VERBATIM)
   else()
     target_sources(voxeler PRIVATE src/platform/glfw/surface_vulkan.cpp)
     target_include_directories(voxeler SYSTEM PRIVATE ${vulkan_headers_SOURCE_DIR}/include)

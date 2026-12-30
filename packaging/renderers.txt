@@ -1,0 +1,7 @@
+# The renderers that ship with Voxeler, for macOS on Apple silicon. Used by tools/fetch_renderers.sh.
+bpy==5.3.1 --hash=sha256:d25e7d51d617d671bd759c62e28df5457beef92b0d250ed2d18aa900906983dd
+mitsuba==3.10.0 --hash=sha256:8ec459d1d81f9195b0b7e6276c3781e98296482b5b4f7b8e2c43bfa9bb02f523
+drjit==1.6.0 --hash=sha256:5b2a702dc0153707e67004bf1fbe8142e4b4c331dda9c80931c413acf33de733
+nanobind-backend==1.0.0 --hash=sha256:28a4c397d6d36dfb712acbab817c02ad2f8658a85fb1dbbae7385689d28d20e9
+pyluxcore==2.11.2 --hash=sha256:c89c0882bda1b70a91b2f0fae51fbd533153b75482360cbf936530d0d232876e
+numpy==2.6.0 --hash=sha256:fbc338f1c27a76fa66412bd5fb8673ed1e55294463dda15a49deaf59aeec2fa0

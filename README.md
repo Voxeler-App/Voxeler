@@ -74,7 +74,13 @@ There are no loops, so every script ends.
 Six ready materials next to the palette: matte, plastic, metal, glass, wax, light. Each color has its own.
 
 The live view is Voxeler's own path tracer. Final images can also come from Cycles, LuxCore or Mitsuba, chosen in the
-Render page. Voxeler runs them as separate programs. Each renderer is driven by one script in `src/render/scripts`.
+Render page. A release contains them, and Voxeler runs them as separate programs. On a Mac, Cycles needs macOS 13 and LuxCore macOS 14.
+
+    cmake --build build --target renderers    # adds them to your own build: about 430 MB to download, 1 GB on disk
+    cmake --build build --target release      # build/release/Voxeler.dmg, with everything inside
+
+Both work on Apple silicon only so far. Versions and checksums: `packaging/renderers.txt`. Licences: `packaging/licenses`.
+Each renderer is driven by one script in `src/render/scripts`.
 
 ## Export for games
 
