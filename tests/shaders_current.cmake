@@ -1,0 +1,5 @@
+execute_process(COMMAND ${CMAKE_COMMAND} -DOUTPUT=${WORK}/shaders_check.hpp -P ${ROOT}/tools/compile_shaders.cmake COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${WORK}/shaders_check.hpp ${ROOT}/shaders/generated/shaders.hpp RESULT_VARIABLE different)
+if(different)
+  message(FATAL_ERROR "shaders.hpp is out of date. Run: cmake -P tools/compile_shaders.cmake")
+endif()

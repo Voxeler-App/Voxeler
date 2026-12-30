@@ -1,0 +1,32 @@
+#pragma once
+
+#include <deque>
+
+#include "document.hpp"
+
+namespace vxl {
+
+// Undo stack bounded by the memory of models no longer shared with the previous step.
+class History {
+public:
+    explicit History(Document initial, size_t max_bytes = size_t{512} << 20);
+
+    const Document& current() const { return steps_[position_]; }
+    void commit(Document next);
+    bool can_undo() const { return position_ > 0; }
+    bool can_redo() const { return position_ + 1 < steps_.size(); }
+    void undo();
+    void redo();
+    void mark_saved() { saved_ = static_cast<long>(position_); }
+    bool modified() const { return saved_ != static_cast<long>(position_); }
+
+private:
+    std::deque<Document> steps_;
+    std::deque<size_t> costs_;
+    size_t position_ = 0;
+    size_t bytes_ = 0;
+    size_t max_bytes_;
+    long saved_ = 0;
+};
+
+}  // namespace vxl

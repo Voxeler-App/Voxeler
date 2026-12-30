@@ -1,0 +1,19 @@
+# A position key at a later frame moves the model during playback.
+key B
+drag 0 560 420 700 420
+key Tab
+frames 2
+click 640 480
+expect bounds -16 -16 0 16 16 32
+click 1079 346
+click 700 757
+click 1079 346
+key PageUp
+key PageUp
+shot keyed.png
+click 420 757
+expect bounds -16 -16 0 16 16 32
+click 230 757
+frames 30
+click 230 757
+expect error no

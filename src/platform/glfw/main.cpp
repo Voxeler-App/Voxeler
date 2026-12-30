@@ -1,0 +1,175 @@
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#include <cstdio>
+#include <map>
+#include <utility>
+
+#include "app/app.hpp"
+#include "core/paths.hpp"
+#include "desktop.hpp"
+
+namespace {
+
+using namespace vxl;
+using platform::Key;
+
+const std::map<int, Key>& key_map() {
+    static const std::map<int, Key> keys = [] {
+        std::map<int, Key> m{
+            {GLFW_KEY_TAB, Key::kTab}, {GLFW_KEY_LEFT, Key::kLeftArrow}, {GLFW_KEY_RIGHT, Key::kRightArrow}, {GLFW_KEY_UP, Key::kUpArrow},
+            {GLFW_KEY_DOWN, Key::kDownArrow}, {GLFW_KEY_PAGE_UP, Key::kPageUp}, {GLFW_KEY_PAGE_DOWN, Key::kPageDown}, {GLFW_KEY_HOME, Key::kHome},
+            {GLFW_KEY_END, Key::kEnd}, {GLFW_KEY_INSERT, Key::kInsert}, {GLFW_KEY_DELETE, Key::kDelete}, {GLFW_KEY_BACKSPACE, Key::kBackspace},
+            {GLFW_KEY_SPACE, Key::kSpace}, {GLFW_KEY_ENTER, Key::kEnter}, {GLFW_KEY_ESCAPE, Key::kEscape}, {GLFW_KEY_LEFT_CONTROL, Key::kLeftCtrl},
+            {GLFW_KEY_LEFT_SHIFT, Key::kLeftShift}, {GLFW_KEY_LEFT_ALT, Key::kLeftAlt}, {GLFW_KEY_LEFT_SUPER, Key::kLeftSuper},
+            {GLFW_KEY_RIGHT_CONTROL, Key::kRightCtrl}, {GLFW_KEY_RIGHT_SHIFT, Key::kRightShift}, {GLFW_KEY_RIGHT_ALT, Key::kRightAlt},
+            {GLFW_KEY_RIGHT_SUPER, Key::kRightSuper}, {GLFW_KEY_APOSTROPHE, Key::kApostrophe}, {GLFW_KEY_COMMA, Key::kComma}, {GLFW_KEY_MINUS, Key::kMinus},
+            {GLFW_KEY_PERIOD, Key::kPeriod}, {GLFW_KEY_SLASH, Key::kSlash}, {GLFW_KEY_SEMICOLON, Key::kSemicolon}, {GLFW_KEY_EQUAL, Key::kEqual},
+            {GLFW_KEY_LEFT_BRACKET, Key::kLeftBracket}, {GLFW_KEY_BACKSLASH, Key::kBackslash}, {GLFW_KEY_RIGHT_BRACKET, Key::kRightBracket},
+            {GLFW_KEY_GRAVE_ACCENT, Key::kGraveAccent}, {GLFW_KEY_KP_ENTER, Key::kKeypadEnter}};
+        const auto offset = [](Key first, int i) { return static_cast<Key>(static_cast<int>(first) + i); };
+        for (int i = 0; i < 10; ++i) m[GLFW_KEY_0 + i] = offset(Key::k0, i);
+        for (int i = 0; i < 12; ++i) m[GLFW_KEY_F1 + i] = offset(Key::kF1, i);
+        return m;
+    }();
+    return keys;
+}
+
+// Letters follow the printed key, so shortcuts work on AZERTY and other layouts.
+std::optional<Key> translated_key(int key, int scancode) {
+    if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
+        const char* name = glfwGetKeyName(key, scancode);
+        const char letter = name && name[1] == '\0' ? name[0] : '\0';
+        const int index = letter >= 'a' && letter <= 'z' ? letter - 'a' : key - GLFW_KEY_A;
+        return static_cast<Key>(static_cast<int>(Key::kA) + index);
+    }
+    if (const char* name = glfwGetKeyName(key, scancode); name && name[1] == '\0' && name[0] >= 'a' && name[0] <= 'z')
+        return static_cast<Key>(static_cast<int>(Key::kA) + (name[0] - 'a'));
+    const auto it = key_map().find(key);
+    return it == key_map().end() ? std::nullopt : std::optional(it->second);
+}
+
+class DesktopHost final : public platform::Host {
+public:
+    explicit DesktopHost(GLFWwindow* window) : window_(window) {}
+    std::optional<std::filesystem::path> choose_open(const platform::FileType& type) override { return platform::show_open_dialog(type); }
+    std::optional<std::filesystem::path> choose_save(const platform::FileType& type, const std::string& name) override { return platform::show_save_dialog(type, name); }
+    void set_title(const std::string& title) override { glfwSetWindowTitle(window_, title.c_str()); }
+    void set_clipboard(const std::string& text) override { glfwSetClipboardString(window_, text.c_str()); }
+    std::string clipboard() override {
+        const char* text = glfwGetClipboardString(window_);
+        return text ? text : "";
+    }
+
+private:
+    GLFWwindow* window_;
+};
+
+class Desktop {
+public:
+    explicit Desktop(GLFWwindow* window) : window_(window), host_(window), device_(platform::create_window_device(window)), app_(*device_, host_) {
+        glfwSetWindowUserPointer(window, this);
+        glfwSetCursorPosCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::PointerMove{static_cast<float>(x), static_cast<float>(y)}); });
+        glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int) {
+            if (button <= GLFW_MOUSE_BUTTON_MIDDLE) of(w).push(platform::PointerButton{button, action == GLFW_PRESS});
+        });
+        glfwSetScrollCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::Wheel{static_cast<float>(x), static_cast<float>(y)}); });
+        glfwSetKeyCallback(window, [](GLFWwindow* w, int key, int scancode, int action, int) {
+            if (action == GLFW_REPEAT) return;
+            if (const auto k = translated_key(key, scancode)) of(w).push(platform::KeyChange{*k, action == GLFW_PRESS});
+        });
+        glfwSetCharCallback(window, [](GLFWwindow* w, unsigned c) { of(w).push(platform::TextInput{c}); });
+        glfwSetCursorEnterCallback(window, [](GLFWwindow* w, int entered) {
+            bool held = false;
+            for (int b = GLFW_MOUSE_BUTTON_LEFT; b <= GLFW_MOUSE_BUTTON_MIDDLE; ++b) held |= glfwGetMouseButton(w, b) == GLFW_PRESS;
+            if (!entered && !held) of(w).push(platform::PointerLeave{});
+        });
+        glfwSetWindowFocusCallback(window, [](GLFWwindow* w, int focused) { of(w).push(platform::FocusChange{focused == GLFW_TRUE}); });
+        glfwSetDropCallback(window, [](GLFWwindow* w, int count, const char** paths) {
+            if (count > 0) of(w).push(platform::FileDrop{from_utf8(paths[0])});
+        });
+        glfwSetWindowCloseCallback(window, [](GLFWwindow* w) {
+            glfwSetWindowShouldClose(w, GLFW_FALSE);
+            of(w).push(platform::QuitRequest{});
+        });
+        // The system blocks the main loop while a window is resized, so draw from here.
+        glfwSetWindowRefreshCallback(window, [](GLFWwindow* w) { of(w).draw(); });
+    }
+
+    void open(const std::string& path) { app_.open(from_utf8(path)); }
+
+    void run() {
+        while (!app_.finished()) {
+            if (frames_due_ > 0) glfwPollEvents();
+            else glfwWaitEvents();
+            draw();
+        }
+    }
+
+private:
+    static Desktop& of(GLFWwindow* w) { return *static_cast<Desktop*>(glfwGetWindowUserPointer(w)); }
+
+    void push(platform::Event event) {
+        events_.push_back(std::move(event));
+        // Close requests and file drops can arrive without ending the wait.
+        glfwPostEmptyEvent();
+        frames_due_ = kSettleFrames;
+    }
+
+    void draw() {
+        // A file dialog pumps window events from inside a frame.
+        if (drawing_) return;
+        drawing_ = true;
+        const std::vector<platform::Event> events = std::exchange(events_, {});
+        for (const platform::Event& e : events) app_.handle(e);
+        int width = 0, height = 0, pixels_x = 0, pixels_y = 0;
+        glfwGetWindowSize(window_, &width, &height);
+        glfwGetFramebufferSize(window_, &pixels_x, &pixels_y);
+        platform::resize_surface(window_, pixels_x, pixels_y);
+        const double now = glfwGetTime();
+        if (const gpu::TexturePtr target = width > 0 ? device_->acquire_backbuffer() : nullptr) {
+            const platform::FrameInfo info{static_cast<float>(width), static_cast<float>(height), static_cast<float>(pixels_x) / static_cast<float>(width), now - last_frame_};
+            frames_due_ = app_.frame(target, info) ? 1 : std::max(0, frames_due_ - 1);
+            device_->present();
+        } else {
+            frames_due_ = 0;
+        }
+        last_frame_ = now;
+        drawing_ = false;
+    }
+
+    // Hover and layout changes take a few frames to settle after input.
+    static constexpr int kSettleFrames = 3;
+
+    GLFWwindow* window_;
+    DesktopHost host_;
+    std::unique_ptr<gpu::Device> device_;
+    App app_;
+    std::vector<platform::Event> events_;
+    int frames_due_ = kSettleFrames;
+    double last_frame_ = 0.0;
+    bool drawing_ = false;
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    glfwSetErrorCallback([](int, const char* text) { std::fprintf(stderr, "window system: %s\n", text); });
+    if (!glfwInit()) return 1;
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+    int result = 1;
+    if (GLFWwindow* window = glfwCreateWindow(1440, 900, "Voxeler", nullptr, nullptr)) {
+        try {
+            Desktop desktop(window);
+            if (argc > 1) desktop.open(argv[1]);
+            desktop.run();
+            result = 0;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Voxeler: %s\n", e.what());
+        }
+        glfwDestroyWindow(window);
+    }
+    glfwTerminate();
+    return result;
+}

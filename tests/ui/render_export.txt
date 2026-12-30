@@ -1,0 +1,16 @@
+# Few samples, 320 wide, saved as a file.
+key B
+drag 0 560 420 700 420
+click 296 12
+expect mode render
+click 1040 580
+click 1085 663
+chord Command+A
+type 320
+key Enter
+dialog render_output.png
+click 1085 721
+frames 12
+exists render_output.png
+expect error no
+expect mode render

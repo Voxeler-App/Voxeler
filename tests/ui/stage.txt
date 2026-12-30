@@ -1,0 +1,55 @@
+# Select, move by axis and on the ground, duplicate, instance, group, key and save.
+key B
+drag 0 560 420 700 420
+expect mode sculpt
+key Tab
+expect mode stage
+frames 2
+click 640 480
+expect nodes 1
+expect bounds -16 -16 0 16 16 32
+shot stage.png
+# The blue axis moves along Z only, in one undo step.
+drag 0 598 310 598 270
+shot raised.png
+chord Command+Z
+expect bounds -16 -16 0 16 16 32
+key RightArrow
+expect bounds -15 -16 0 17 16 32
+key PageUp
+expect bounds -15 -16 1 17 16 33
+chord Command+Z
+chord Command+Z
+expect bounds -16 -16 0 16 16 32
+# Escape in the middle of a drag puts everything back.
+move 598 310
+down 0
+move 598 260
+key Escape
+up 0
+expect bounds -16 -16 0 16 16 32
+chord Command+D
+expect instances 2
+expect models 2
+click 1207 186
+expect instances 3
+expect models 2
+shot duplicated.png
+chord Command+Z
+expect instances 2
+click 640 480
+chord Command+G
+expect nodes 1
+shot grouped.png
+click 1207 215
+expect error no
+key Delete
+expect instances 1
+chord Command+Z
+expect instances 2
+dialog stage.vox
+chord Command+S
+expect error no
+open stage.vox
+expect instances 2
+expect undo no

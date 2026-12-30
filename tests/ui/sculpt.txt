@@ -1,0 +1,50 @@
+# Every sculpt tool, driven through the real UI.
+expect undo no
+move 590 480
+down 0
+up 0
+expect voxels 1
+chord Command+Z
+expect voxels 0
+chord Command+LeftShift+Z
+expect voxels 1
+chord Command+Z
+key B
+drag 0 560 420 700 420
+shot box.png
+key F
+drag 0 630 410 630 370
+shot face.png
+key R
+key V
+drag 0 600 380 660 380
+shot erase.png
+key G
+key H
+move 980 400
+move 630 440
+down 0
+up 0
+key S
+drag 0 300 60 990 620
+shot selected.png
+chord Command+C
+key Delete
+expect voxels 0
+expect selected 0
+chord Command+V
+key PageUp
+shot pasted.png
+key M
+drag 0 640 400 680 380
+key Escape
+chord Command+D
+expect selected 0
+dialog sculpt.vox
+chord Command+S
+expect title sculpt.vox - Voxeler
+expect error no
+# Every palette swatch can be picked, and a pointer outside the window is harmless.
+click 210 652
+frames 2
+shot swatch.png

@@ -1,0 +1,48 @@
+# Broken files report an error and keep the current scene. Unsaved work is protected.
+dialog good.vox
+chord Command+S
+open missing.vox
+expect error yes
+shot error.png
+key Escape
+expect error no
+expect title good.vox - Voxeler
+key V
+click 590 480
+expect voxels 1
+expect title good.vox (edited) - Voxeler
+drop good.vox
+frames 2
+shot unsaved.png
+expect voxels 1
+key Escape
+expect voxels 1
+chord Command+N
+frames 2
+key Escape
+expect voxels 1
+dialog mesh.obj
+click 40 12
+click 63 123
+exists mesh.obj
+exists mesh.mtl
+exists mesh.png
+dialog mesh.ply
+click 40 12
+click 63 142
+exists mesh.ply
+expect error no
+# An impossible request inside a panel reports an error and the panel keeps working.
+click 1228 410
+click 1228 410
+click 1228 410
+expect size 256 256 256
+expect error no
+click 1228 410
+frames 2
+expect error yes
+shot too_big.png
+key Escape
+expect size 256 256 256
+chord Command+Z
+expect size 128 128 128

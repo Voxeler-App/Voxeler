@@ -1,0 +1,45 @@
+# Mirror: one click makes two voxels.
+key V
+click 22 435
+click 520 500
+shot mirror.png
+expect voxels 2
+click 22 435
+chord Command+Z
+expect voxels 0
+# Two separate voxels of color 82 and one of another color.
+click 520 500
+click 640 500
+expect voxels 2
+expect color 82
+click 210 652
+expect color 1
+click 580 540
+expect voxels 3
+shot three.png
+# Connected takes one voxel, by color takes both.
+key W
+click 520 498
+expect selected 1
+key E
+click 520 498
+expect selected 2
+chord Command+D
+expect selected 0
+# Pick, with the tool and with Alt.
+key I
+click 520 498
+expect color 82
+key V
+move 580 538
+chord LeftAlt
+expect color 82
+key I
+click 580 538
+expect color 1
+# A line is one undo step.
+key L
+drag 0 480 520 660 560
+shot line.png
+chord Command+Z
+expect voxels 3

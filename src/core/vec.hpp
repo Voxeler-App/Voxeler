@@ -1,0 +1,74 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+namespace vxl {
+
+template <typename T>
+struct Vec3 {
+    T x{}, y{}, z{};
+
+    constexpr T& operator[](int i) { return i == 0 ? x : (i == 1 ? y : z); }
+    constexpr const T& operator[](int i) const { return i == 0 ? x : (i == 1 ? y : z); }
+
+    friend constexpr bool operator==(const Vec3&, const Vec3&) = default;
+    friend constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+    friend constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+    friend constexpr Vec3 operator*(Vec3 a, Vec3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
+    friend constexpr Vec3 operator*(Vec3 a, T s) { return {a.x * s, a.y * s, a.z * s}; }
+    friend constexpr Vec3 operator/(Vec3 a, T s) { return {a.x / s, a.y / s, a.z / s}; }
+    constexpr Vec3 operator-() const { return {-x, -y, -z}; }
+};
+
+using Vec3i = Vec3<int>;
+using Vec3f = Vec3<float>;
+
+constexpr Vec3f to_float(Vec3i v) {
+    return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
+}
+inline Vec3i floor_to_int(Vec3f v) {
+    return {static_cast<int>(std::floor(v.x)), static_cast<int>(std::floor(v.y)), static_cast<int>(std::floor(v.z))};
+}
+template <typename T>
+constexpr T dot(Vec3<T> a, Vec3<T> b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+template <typename T>
+constexpr Vec3<T> cross(Vec3<T> a, Vec3<T> b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+template <typename T>
+constexpr Vec3<T> min(Vec3<T> a, Vec3<T> b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+template <typename T>
+constexpr Vec3<T> max(Vec3<T> a, Vec3<T> b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+template <typename T>
+constexpr Vec3<T> clamp(Vec3<T> v, Vec3<T> lo, Vec3<T> hi) { return min(max(v, lo), hi); }
+
+inline float length(Vec3f v) { return std::sqrt(dot(v, v)); }
+inline Vec3f normalize(Vec3f v) { return v / length(v); }
+constexpr Vec3i unit_axis(int axis) { return {axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0}; }
+constexpr int64_t volume(Vec3i v) { return int64_t{v.x} * v.y * v.z; }
+
+// Signed permutation matrix (one +-1 per row and column).
+struct Rotation {
+    std::array<Vec3i, 3> rows{Vec3i{1, 0, 0}, Vec3i{0, 1, 0}, Vec3i{0, 0, 1}};
+
+    friend constexpr bool operator==(const Rotation&, const Rotation&) = default;
+    constexpr Vec3i operator*(Vec3i v) const { return {dot(rows[0], v), dot(rows[1], v), dot(rows[2], v)}; }
+    constexpr Vec3f operator*(Vec3f v) const {
+        return {dot(to_float(rows[0]), v), dot(to_float(rows[1]), v), dot(to_float(rows[2]), v)};
+    }
+    constexpr Rotation transposed() const {
+        return {{Vec3i{rows[0].x, rows[1].x, rows[2].x}, Vec3i{rows[0].y, rows[1].y, rows[2].y},
+                 Vec3i{rows[0].z, rows[1].z, rows[2].z}}};
+    }
+    constexpr Rotation operator*(const Rotation& o) const {
+        const Rotation t = o.transposed();
+        Rotation r;
+        for (int i = 0; i < 3; ++i) r.rows[static_cast<size_t>(i)] = {dot(rows[static_cast<size_t>(i)], t.rows[0]), dot(rows[static_cast<size_t>(i)], t.rows[1]), dot(rows[static_cast<size_t>(i)], t.rows[2])};
+        return r;
+    }
+};
+
+}  // namespace vxl
