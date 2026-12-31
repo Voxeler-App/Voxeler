@@ -166,6 +166,7 @@ void App::panel_choices() {
         if (shown) hidden_panels_.insert(name);
         else hidden_panels_.erase(name);
         keep_hidden_panels();
+        if (name == panels::kColor) color_first_ = !shown;
     }
     ImGui::PopItemFlag();
 }

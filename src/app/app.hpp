@@ -261,6 +261,7 @@ private:
     bool choosing_keys_ = false;
     std::optional<Command> keys_for_;  // waits for its new keys
     std::string keys_note_;
+    bool color_first_ = true;  // before the animation, at the start and when shown again
     int cursor_ = 0;
     bool finished_ = false;
     std::string error_;

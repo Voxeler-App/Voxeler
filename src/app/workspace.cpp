@@ -76,6 +76,15 @@ void place_new_beside(const char* neighbor) {
     if (const ImGuiWindow* w = ImGui::FindWindowByName(neighbor); w && w->DockId) ImGui::SetNextWindowDockID(w->DockId, ImGuiCond_FirstUseEver);
 }
 
+bool bring_before(const char* panel, const char* other) {
+    const ImGuiWindow *front = ImGui::FindWindowByName(panel), *back = ImGui::FindWindowByName(other);
+    if (!front || !back || !front->DockNode || !back->DockNode) return false;
+    if (front->DockNode != back->DockNode) return true;
+    if (!front->DockNode->TabBar) return false;
+    front->DockNode->TabBar->NextSelectedTabId = front->TabId;
+    return true;
+}
+
 void reset_docks() {
     for (const Mode m : {Mode::Sculpt, Mode::Render}) ImGui::DockBuilderRemoveNode(dock_id(m));
 }

@@ -24,6 +24,8 @@ struct FreeSpace {
 FreeSpace dock_space(Mode page);
 // A panel that a layout saved by an older version does not know opens as a tab beside another one. Call before drawing it.
 void place_new_beside(const char* neighbor);
+// Shows the one of two panels that share a place. False until both are docked.
+bool bring_before(const char* panel, const char* other);
 // Puts every panel back where a new installation has it.
 void reset_docks();
 
