@@ -197,7 +197,9 @@ VoxelModel filled(const VoxelModel& model) {
     const auto visit_side = [&](const Box& box, int axis, int at) {
         Box side = box;
         side.lo[axis] = at, side.hi[axis] = at + 1;
-        for_each_cell(side.size(), [&](Vec3i q) { visit(side.lo + q); });
+        // One cell is enough to reach all of an empty block.
+        if (model.contains(side.lo) && !model.block(block_of(side.lo))) visit(side.lo);
+        else for_each_cell(side.size(), [&](Vec3i q) { visit(side.lo + q); });
     };
     const Vec3i end = model.size();
     for_each_cell(blocks, [&](Vec3i b) {

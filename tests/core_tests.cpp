@@ -739,6 +739,33 @@ TEST_CASE("tags are added, renamed, joined and removed") {
     CHECK_THROWS_AS(with_renamed_tag(d, "garden", ""), InvalidArgument);
 }
 
+TEST_CASE("filling closes exactly what cannot be reached from outside") {
+    std::mt19937 rng(3);
+    const Vec3i size{70, 40, 55}, one{1, 1, 1};
+    const auto cell = [&] { return Vec3i{static_cast<int>(rng() % 70), static_cast<int>(rng() % 40), static_cast<int>(rng() % 55)}; };
+    for (int round = 0; round < 12; ++round) {
+        VoxelModel m(size);
+        for (int i = 0; i < 4; ++i) {
+            const Box box = box_between(cell(), cell()), inside{box.lo + one, box.hi - one};
+            m = attach(m, std::array{colored({box}, 4)});
+            if (touches(inside, inside)) m = erase(m, std::array{colored({inside}, 1)});
+        }
+        for (int i = 0; i < round; ++i) m.set(cell(), 0);
+        VoxelModel air(size + one * 2);
+        std::vector<Vec3i> open{{}};
+        while (!open.empty()) {
+            const Vec3i from = open.back();
+            open.pop_back();
+            for (int a = 0; a < 6; ++a)
+                if (const Vec3i p = from + unit_axis(a / 2) * (a % 2 ? 1 : -1); air.contains(p) && !air.at(p) && !m.get(p - one)) air.set(p, 1), open.push_back(p);
+        }
+        const VoxelModel full = filled(m);
+        int wrong = 0;
+        for_each_cell(size, [&](Vec3i p) { wrong += (full.at(p) == 0) != (air.at(p + one) != 0); });
+        CHECK(wrong == 0);
+    }
+}
+
 TEST_CASE("edges move by round distances") {
     const auto within = [](const VoxelModel& m, Vec3i p, int reach, const auto& counts) {
         for (int z = -reach; z <= reach; ++z)
