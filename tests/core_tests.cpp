@@ -447,6 +447,11 @@ TEST_CASE("raycast agrees with a brute-force search") {
     CHECK(hits > 500);
 }
 
+TEST_CASE("numbers beyond any whole one still become one") {
+    CHECK(floor_to_int({1e30f, -1e30f, -0.5f}) == Vec3i{1'000'000'000, -1'000'000'000, -1});
+    CHECK(floor_to_int({std::numeric_limits<float>::quiet_NaN(), 2.5f, -3.0f}).y == 2);
+}
+
 TEST_CASE("a ray that starts in a voxel hits nothing") {
     VoxelModel m({4, 4, 4});
     m.set({1, 1, 1}, 5);
@@ -984,13 +989,13 @@ TEST_CASE("baked scene matches every instance under every rotation") {
     }
 }
 
-TEST_CASE("a scene too wide for its bricks is refused") {
+TEST_CASE("wide scenes keep their shape, until they have too many bricks") {
     const VoxelModel one = solid({1, 1, 1}, 5);
     const Document near = with_model(new_document({1, 1, 1}), 0, one);
     const auto baked = [](const Document& d) { return brickmap_of_instances(d, flatten(d, 0)); };
-    constexpr int kWidest = kMaxBrickSide * kBrickSize;
-    CHECK(baked(add_instance(near, one, {kWidest - 1, 0, 0}).doc).bricks == Vec3i{kMaxBrickSide, 1, 1});
-    CHECK_THROWS_AS(baked(add_instance(near, one, {kWidest, 0, 0}).doc), InvalidArgument);
+    // Wider than a texture can be, but files hold it.
+    CHECK(baked(add_instance(near, one, {99999, 0, 0}).doc).bricks == Vec3i{12500, 1, 1});
+    CHECK_THROWS_AS(baked(add_instance(near, one, {99999, 99999, 0}).doc), InvalidArgument);
     // In 64 bits, the number of bricks between these starts over and looks small.
     const Vec3i bricks{3256315, 3369209, 1681378};
     Document distant = near;

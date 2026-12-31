@@ -31,8 +31,10 @@ using Vec3f = Vec3<float>;
 constexpr Vec3f to_float(Vec3i v) {
     return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
 }
+// Numbers too large for an int stop at a billion.
 inline Vec3i floor_to_int(Vec3f v) {
-    return {static_cast<int>(std::floor(v.x)), static_cast<int>(std::floor(v.y)), static_cast<int>(std::floor(v.z))};
+    const auto whole = [](float f) { return static_cast<int>(std::floor(std::min(std::max(-1e9f, f), 1e9f))); };
+    return {whole(v.x), whole(v.y), whole(v.z)};
 }
 template <typename T>
 constexpr T dot(Vec3<T> a, Vec3<T> b) { return a.x * b.x + a.y * b.y + a.z * b.z; }

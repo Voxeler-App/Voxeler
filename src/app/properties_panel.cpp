@@ -57,7 +57,7 @@ void PropertiesPanel::object_controls() {
     std::array<int, 3> position{at.x, at.y, at.z};
     const float beside = ImGui::GetContentRegionAvail().x - kGround - ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetNextItemWidth(beside);
-    if (ImGui::DragInt3("##position", position.data(), 0.2f)) editor_.draft_move_nodes(parent_transform(editor_.document(), node, editor_.frame()).rotation * (Vec3i{position[0], position[1], position[2]} - key_at(transform_node(editor_.committed(), node), editor_.frame()).transform.translation));
+    if (ImGui::DragInt3("##position", position.data(), 0.2f, -kMaxPosition, kMaxPosition, "%d", ImGuiSliderFlags_AlwaysClamp)) editor_.draft_move_nodes(parent_transform(editor_.document(), node, editor_.frame()).rotation * (Vec3i{position[0], position[1], position[2]} - key_at(transform_node(editor_.committed(), node), editor_.frame()).transform.translation));
     if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
     color_axes(beside);
     ImGui::SetItemTooltip("Position along X, Y and Z. Drag, or double-click to type");

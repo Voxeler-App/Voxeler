@@ -12,8 +12,6 @@ namespace vxl {
 inline constexpr int kBrickSize = 8;
 inline constexpr uint32_t kBrickOccupied = 0x80000000u;
 inline constexpr size_t kMaxBricks = size_t{1} << 19;
-// Along one side, as much as a 3D texture of Metal holds.
-inline constexpr int kMaxBrickSide = 2048;
 
 struct Texel {
     uint8_t color = 0;
