@@ -16,6 +16,7 @@ struct Shot {
     int frame = 0;
     std::optional<int> object;  // fills the picture. All that is visible without one
     float yaw = 0.0f, pitch = 0.0f;  // of the camera, in radians
+    float zoom = 1.0f;               // 1 fits everything. Above it, the middle is shown that much larger
     int width = 0, height = 0;
     int samples = 0;  // 0 draws the plain view of the editor, without light
 };

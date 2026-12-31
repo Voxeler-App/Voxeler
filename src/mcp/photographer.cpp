@@ -1,11 +1,11 @@
 #include "photographer.hpp"
 
-#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <numbers>
 
-#include "core/edit_ops.hpp"
 #include "core/errors.hpp"
+#include "framing.hpp"
 #include "render/image_io.hpp"
 
 namespace vxl::mcp {
@@ -21,24 +21,19 @@ void trace_part(gpu::Device& device, Renderer& renderer, Picture& picture) {
     device.submit();
 }
 
-// Around the voxels, not around the room they have.
-Box shown_part(const Document& doc, std::span<const Instance> instances, std::optional<int> object) {
-    const std::vector<int> wanted = object ? leaf_nodes(doc, *object) : std::vector<int>{};
-    std::optional<Box> out;
-    for (const Instance& i : instances) {
-        if (!i.visible || (object && std::find(wanted.begin(), wanted.end(), i.node) == wanted.end())) continue;
-        const VoxelModel& m = model_at(doc, i.model);
-        if (const auto content = content_bounds(m)) out = joined(out, world_box(i, m.size(), *content));
-    }
-    if (object && !out) throw InvalidArgument("the object is hidden or has no voxels");
-    return out.value_or(Box{{-8, -8, 0}, {8, 8, 16}});
-}
-
-Camera camera_on(const Box& part, const Shot& shot) {
+Camera camera_on(const Document& doc, const Subject& subject, const Shot& shot, int views) {
     Camera camera;
     camera.yaw = shot.yaw;
     camera.pitch = shot.pitch;
-    return framed(camera, to_float(part.lo), to_float(part.hi));
+    return close_to(doc, subject, camera, static_cast<float>(shot.width) / static_cast<float>(shot.height), views);
+}
+
+// Shows a smaller part of the same picture.
+Camera zoomed(const Camera& camera, float zoom) {
+    constexpr float kHalfDegree = std::numbers::pi_v<float> / 360.0f;
+    Camera out = camera;
+    out.field_of_view = std::atan(std::tan(camera.field_of_view * kHalfDegree) / zoom) / kHalfDegree;
+    return out;
 }
 
 }  // namespace
@@ -61,8 +56,8 @@ auto Photographer::in_studio(const Work& work) {
 
 Photo Photographer::take(const Document& doc, const Shot& shot) {
     const std::vector<Instance> instances = flatten(doc, shot.frame);
-    const Box part = shown_part(doc, instances, shot.object);
-    const Camera camera = camera_on(part, shot);
+    const Subject subject = subject_of(doc, instances, shot.object);
+    const Camera camera = zoomed(camera_on(doc, subject, shot, 1), shot.zoom);
     const BrickMap map = brickmap_of_instances(doc, instances);
     const RenderSettings settings = render_settings_from(doc.render_objects);
     return in_studio([&](gpu::Device& device, Renderer& renderer) -> Photo {
@@ -73,7 +68,7 @@ Photo Photographer::take(const Document& doc, const Shot& shot) {
             renderer.set_surroundings(map);
             EditViewOptions options;
             options.show_walls = false;
-            renderer.draw_edit_view(target, camera, {part, {}}, options);
+            renderer.draw_edit_view(target, camera, {subject.box, {}}, options);
         } else {
             renderer.set_scene(map, *doc.materials);
             Picture picture = renderer.create_picture(shot.width, shot.height);
@@ -90,7 +85,9 @@ Photo Photographer::take(const Document& doc, const Shot& shot) {
 void Photographer::go_around(const Document& doc, const Turn& turn, const StopFlag& stop) {
     const Shot& shot = turn.first;
     const std::vector<Instance> instances = flatten(doc, shot.frame);
-    const Camera first = camera_on(shown_part(doc, instances, shot.object), shot);
+    const Subject subject = subject_of(doc, instances, shot.object);
+    const Camera first = zoomed(camera_on(doc, subject, shot, turn.pictures), shot.zoom);
+    const Vec3f middle = (to_float(subject.box.lo) + to_float(subject.box.hi)) * 0.5f;
     const BrickMap map = brickmap_of_instances(doc, instances);
     const RenderSettings settings = render_settings_from(doc.render_objects);
     in_studio([&](gpu::Device& device, Renderer& renderer) {
@@ -99,8 +96,7 @@ void Photographer::go_around(const Document& doc, const Turn& turn, const StopFl
         renderer.set_scene(map, *doc.materials);
         Picture picture = renderer.create_picture(shot.width, shot.height);
         for (int i = 0; i < turn.pictures; ++i) {
-            Camera camera = first;
-            camera.yaw += 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(turn.pictures);
+            const Camera camera = turned_to(first, middle, first.yaw + 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(turn.pictures), first.pitch);
             renderer.aim(picture, camera, settings);
             while (picture.samples() < shot.samples) {
                 go_on_unless(stop);

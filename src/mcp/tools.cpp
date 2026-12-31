@@ -407,7 +407,7 @@ std::filesystem::path export_place(const Workshop& workshop, const Json& a) {
 Shot shot_in(const Editor& e, const Json& a) {
     constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
     const Json* object = a.find("object");
-    return {e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, a.at("width").whole(), a.at("height").whole(), a.at("samples").whole()};
+    return {e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, number_in(a, "zoom"), a.at("width").whole(), a.at("height").whole(), a.at("samples").whole()};
 }
 
 Answer take_picture(Workshop& workshop, const Json& a) {
@@ -485,6 +485,8 @@ Json name_schema(const std::string& about = "") { return text_schema(kLongestNam
 Json path_schema(const std::string& about) { return text_schema(kLongestPath, about + ". Absolute, or from the first folder the server was given"); }
 Json overwrite_schema() { return with_default(flag_schema("Replace files that are already there"), false); }
 Json color_schema(const std::string& about) { return whole_schema(1, 255, about); }
+
+Json zoom_schema() { return with_default(number_schema(0.5, 10.0, "1 is as close as everything fits. 2 shows the middle twice as large, 0.5 shows more around it"), 1); }
 
 // For a tool that works on an open scene.
 Json scene_schema(Json::Members more, std::vector<std::string> required) {
@@ -572,8 +574,9 @@ const std::vector<Tool>& tools() {
          scene_schema({{"look", choice_schema(names_of(kLooks), "studio, which new scenes have, suits nearly everything: soft light and a slate background without a horizon. daylight has a blue sky, sunset a low warm sun, and night is dark, so that lights stand out")}}, {"look"}), false, false, set_look},
         {"undo", "Undo", "Takes back the last edit of a scene.", scene_schema({}, {}), false, false, undo},
         {"redo", "Redo", "Does again what was undone last.", scene_schema({}, {}), false, false, redo},
-        {"take_picture", "Take picture", "Shows the scene as a picture, framed so that all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer. With a path it is also written to a file.",
-         frame_schema({{"object", id_schema("Only frames this object or group. The others stay visible")},
+        {"take_picture", "Take picture", "Shows the scene as a picture, from as close as all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer. With a path it is also written to a file.",
+         frame_schema({{"object", id_schema("Aims at this object or group instead of all that is visible")},
+                       {"zoom", zoom_schema()},
                        {"style", with_default(choice_schema({"plain", "rendered"}, "How it is drawn"), "plain")},
                        {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera stands around the scene, in degrees: 0 is at the end of X, 90 at the end of Y, -90 in front, with X to the right"), -50)},
                        {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, in degrees: 0 is level, 90 looks straight down"), 25)},
@@ -586,7 +589,8 @@ const std::vector<Tool>& tools() {
          false, true, take_picture},
         {"export_turntable", "Export turntable", "Films the scene from all around, once, as a video or as numbered pictures. It works in the background, so other tools can be used meanwhile, on the scene as it is now. Ask turntable_progress until it is finished. One at a time, and it ends with the server. Take a picture first to check the view and the look.",
          frame_schema({{"path", path_schema("An .mp4 file, which needs macOS, or a folder without an ending for .png files. The folder is made when it is missing")},
-                       {"object", id_schema("Only frames this object or group. The others stay visible")},
+                       {"object", id_schema("Aims at this object or group instead of all that is visible")},
+                       {"zoom", zoom_schema()},
                        {"pictures", with_default(whole_schema(2, 1000, "How many for the whole turn. A video shows " + std::to_string(platform::kVideoRate) + " in a second"), 4 * platform::kVideoRate)},
                        {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera starts, as in take_picture"), -50)},
                        {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, as in take_picture"), 25)},
@@ -600,7 +604,7 @@ const std::vector<Tool>& tools() {
          object_schema({{"wait", with_default(whole_schema(0, 30, "Seconds to wait for the end before answering"), 20)}}, {}), true, false, turntable_progress},
         {"stop_turntable", "Stop turntable", "Ends the work on the turntable. Finished pictures stay in the folder. A video is only written when it is finished.",
          object_schema({}, {}), false, true, stop_turntable},
-        {"export_vox", "Export VOX", "Writes the scene, all frames and hidden objects included, as a .vox file for MagicaVoxel and other programs. This does not save it: use save_scene for that.",
+        {"export_vox", "Export VOX", "Writes the scene, with all frames and hidden objects, as a .vox file for MagicaVoxel and other programs. This does not save it: use save_scene for that.",
          scene_schema({{"path", path_schema("The file")}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_vox},
         {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
          frame_schema({{"path", path_schema("The file")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},

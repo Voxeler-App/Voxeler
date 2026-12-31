@@ -159,7 +159,7 @@ target_link_libraries(voxeler_replay PRIVATE voxeler_app voxeler_program voxeler
 add_executable(voxeler_shot tools/shot.cpp)
 target_link_libraries(voxeler_shot PRIVATE voxeler_render voxeler_options)
 
-add_library(voxeler_mcp_server STATIC src/mcp/exports.cpp src/mcp/folders.cpp src/mcp/json.cpp src/mcp/materials.cpp src/mcp/photographer.cpp src/mcp/scene_facts.cpp src/mcp/scene_file.cpp
+add_library(voxeler_mcp_server STATIC src/mcp/exports.cpp src/mcp/folders.cpp src/mcp/framing.cpp src/mcp/json.cpp src/mcp/materials.cpp src/mcp/photographer.cpp src/mcp/scene_facts.cpp src/mcp/scene_file.cpp
   src/mcp/schema.cpp src/mcp/server.cpp src/mcp/tools.cpp src/mcp/turntable.cpp src/mcp/workshop.cpp)
 target_compile_definitions(voxeler_mcp_server PRIVATE VOXELER_VERSION="${PROJECT_VERSION}")
 target_link_libraries(voxeler_mcp_server PUBLIC voxeler_editor PRIVATE voxeler_video voxeler_options)

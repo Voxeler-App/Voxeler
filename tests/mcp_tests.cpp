@@ -6,6 +6,7 @@
 #include <set>
 #include <sstream>
 
+#include "core/edit_ops.hpp"
 #include "core/errors.hpp"
 #include "core/paths.hpp"
 #include "core/readers.hpp"
@@ -13,6 +14,7 @@
 #include "core/tags.hpp"
 #include "core/vox_io.hpp"
 #include "format/vxlr_io.hpp"
+#include "mcp/framing.hpp"
 #include "mcp/scene_file.hpp"
 #include "mcp/schema.hpp"
 #include "mcp/server.hpp"
@@ -21,6 +23,7 @@
 
 using namespace vxl;
 using namespace vxl::mcp;
+using doctest::Approx;
 using doctest::Contains;
 namespace fs = std::filesystem;
 using Object = Json::Members;
@@ -681,6 +684,79 @@ TEST_CASE("a picture shows the scene the right way round") {
     CHECK(d.failure_on("take_picture", {{"object", node}}) == "the object is hidden or has no voxels");
 }
 
+TEST_CASE("the camera is as close as all voxels fit") {
+    VoxelModel voxels({40, 21, 30});
+    std::mt19937 random(5);
+    for (int i = 0; i < 60; ++i) voxels.set({static_cast<int>(random() % 40), static_cast<int>(random() % 21), static_cast<int>(random() % 30)}, 3);
+    const Added two = add_instance(new_document({1, 1, 1}), voxels, {-30, 12, 7});
+    const Document doc = turned_nodes(two.doc, std::array{two.node}, 0, quarter_turn(1), {0, 0, 0});
+    const std::vector<Instance> instances = flatten(doc, 0);
+    const Subject subject = subject_of(doc, instances, std::nullopt);
+    REQUIRE(subject.instances.size() == 1);
+    // How far the voxels reach from the middle of the picture, where 1 is its edge.
+    const auto reach = [&](const Camera& camera, float aspect) {
+        const CameraFrame frame = camera_frame(camera, aspect);
+        std::array<float, 4> out{};
+        bool behind = false;
+        const Instance& i = subject.instances.front();
+        const VoxelModel& m = model_at(doc, i.model);
+        for_each_cell(m.size(), [&](Vec3i p) {
+            if (m.at(p) == 0) return;
+            for_each_cell({2, 2, 2}, [&](Vec3i corner) {
+                const ScreenPoint s = project(frame, to_float(world_cell(i, m.size(), p) + corner));
+                behind |= !s.in_front;
+                out = {std::max(out[0], s.x), std::max(out[1], -s.x), std::max(out[2], s.y), std::max(out[3], -s.y)};
+            });
+        });
+        CHECK_FALSE(behind);
+        return out;
+    };
+    const auto most = [](const std::array<float, 4>& r) { return *std::max_element(r.begin(), r.end()); };
+    for (const float aspect : {0.3f, 1.0f, 2.5f})
+        for (const float yaw : {-2.0f, 0.0f, 0.7f})
+            for (const float pitch : {-kSteepest, 0.0f, 0.4f, kSteepest}) {
+                Camera camera;
+                camera.yaw = yaw;
+                camera.pitch = pitch;
+                INFO(aspect, " ", yaw, " ", pitch);
+                const std::array<float, 4> r = reach(close_to(doc, subject, camera, aspect), aspect);
+                CHECK(most(r) == Approx(0.9).epsilon(0.001));
+                // It touches both sides where it is tight.
+                CHECK(std::max(std::min(r[0], r[1]), std::min(r[2], r[3])) == Approx(0.9).epsilon(0.001));
+
+                const Vec3f middle = (to_float(subject.box.lo) + to_float(subject.box.hi)) * 0.5f;
+                for (const int views : {5, 100}) {
+                    const Camera first = close_to(doc, subject, camera, aspect, views);
+                    float widest = 0.0f;
+                    for (int v = 0; v < views; ++v) widest = std::max(widest, most(reach(turned_to(first, middle, first.yaw + 6.2831853f * static_cast<float>(v) / static_cast<float>(views), pitch), aspect)));
+                    CHECK(widest == Approx(0.9).epsilon(0.01));
+                }
+            }
+}
+
+TEST_CASE("a picture can be zoomed") {
+    Desk d;
+    d.begin();
+    d.add_block("A", at_cell(0, 0, 0));
+    const auto picture = [&](const std::string& scene, Object more) {
+        more.insert({{"scene", scene}, {"width", 64}, {"height", 64}});
+        return from_base64(d.result("take_picture", std::move(more)).at("content").list().at(1).at("data").text());
+    };
+    CHECK(d.failure_on("take_picture", {{"zoom", 0}}).find("zoom") != std::string::npos);
+
+    // The middle of a picture twice as large that shows twice as much.
+    const auto image = [&](Object more) {
+        write_file(d.folder.path / "shown.png", picture(d.scene, std::move(more)));
+        return read_image(d.folder.path / "shown.png");
+    };
+    const Image close = image({}), far = image({{"width", 128}, {"height", 128}, {"zoom", 0.5}});
+    REQUIRE(far.width == 128);
+    int off = 0;
+    for (size_t y = 0; y < 64; ++y)
+        for (size_t x = 0; x < 64; ++x) off = std::max(off, std::abs(close.pixels[y * 64 + x].r - far.pixels[(y + 32) * 128 + x + 32].r));
+    CHECK(off <= 2);
+}
+
 TEST_CASE("a picture is written to a file as well") {
     Desk d;
     d.begin();
@@ -727,6 +803,9 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
     };
 
     SUBCASE("as numbered pictures") {
+        // As wide from each of the four sides, so that single pictures are as close.
+        d.on("delete_objects", {{"objects", List{node}}});
+        d.on("run_script", {{"object", d.add("Tower", at_cell(0, 0, 0), List{4, 4, 5})}, {"script", "x == 0 ? 9 : y == 0 ? 20 : 5"}});
         d.call("export_turntable", with({{"path", "turn"}, {"pictures", 4}}));
         const Json facts = ended();
         CHECK(facts.at("state").text() == "finished");
