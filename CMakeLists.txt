@@ -190,7 +190,7 @@ add_executable(vox_check tests/vox_check.cpp)
 target_link_libraries(vox_check PRIVATE voxeler_core voxeler_options)
 
 add_executable(render_tests tests/render_tests.cpp)
-target_include_directories(render_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+target_include_directories(render_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest ${stb_SOURCE_DIR})
 target_link_libraries(render_tests PRIVATE voxeler_render voxeler_options)
 add_test(NAME render COMMAND render_tests)
 

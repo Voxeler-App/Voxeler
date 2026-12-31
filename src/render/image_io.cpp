@@ -1,5 +1,6 @@
 #include "image_io.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 
@@ -9,6 +10,7 @@
 #include "core/errors.hpp"
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
+#include "stb_growth.hpp"
 
 namespace vxl {
 
@@ -33,7 +35,15 @@ Encoded read_encoded(const std::filesystem::path& path) {
     int width = 0, height = 0, channels = 0;
     const bool readable = file.bytes.size() <= static_cast<size_t>(std::numeric_limits<int>::max());
     if (!readable || (stbi_info_from_memory(file.data(), file.size(), &width, &height, &channels) && int64_t{width} * height > kMaxPixels)) throw ImportError(to_utf8(path) + " is too large");
+    // What this size needs, with one more byte per row. stb takes twice as much when it runs short.
+    const size_t row = static_cast<size_t>(width) * static_cast<size_t>(channels) * (stbi_is_16_bit_from_memory(file.data(), file.size()) ? 2 : 1) + 1;
+    largest_growth = 2 * std::max(row * static_cast<size_t>(height), file.bytes.size()) + 4096;
     return file;
+}
+
+ImportError unreadable(const std::filesystem::path& path) {
+    const std::string reason = stbi_failure_reason();
+    return ImportError("cannot read " + to_utf8(path) + ": " + (reason == "outofmem" ? "it takes more memory than a picture of its size should" : reason));
 }
 
 }  // namespace
@@ -58,7 +68,7 @@ Image read_image(const std::filesystem::path& path) {
     Image image;
     int channels = 0;
     const std::unique_ptr<stbi_uc, void (*)(void*)> pixels(stbi_load_from_memory(file.data(), file.size(), &image.width, &image.height, &channels, 4), stbi_image_free);
-    if (!pixels) throw ImportError("cannot read " + to_utf8(path) + ": " + stbi_failure_reason());
+    if (!pixels) throw unreadable(path);
     const auto* first = reinterpret_cast<const Rgba*>(pixels.get());
     image.pixels.assign(first, first + static_cast<size_t>(image.width) * static_cast<size_t>(image.height));
     return image;
@@ -69,7 +79,7 @@ SkyImage read_hdr(const std::filesystem::path& path) {
     SkyImage image;
     int channels = 0;
     const std::unique_ptr<float, void (*)(void*)> pixels(stbi_loadf_from_memory(file.data(), file.size(), &image.width, &image.height, &channels, 3), stbi_image_free);
-    if (!pixels) throw ImportError("cannot read " + to_utf8(path) + ": " + stbi_failure_reason());
+    if (!pixels) throw unreadable(path);
     image.rgb.assign(pixels.get(), pixels.get() + static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 3);
     return image;
 }

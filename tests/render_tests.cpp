@@ -1,6 +1,8 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest.h>
+#include <stb_image_write.h>
 
+#include <fstream>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -857,6 +859,96 @@ TEST_CASE("a noisy picture from elsewhere is cleaned, a clean one is left alone"
 
     grainy.noise.pop_back();
     CHECK_THROWS_AS(drawn(grainy, true), InvalidArgument);
+}
+
+// A PNG file around data that is packed already.
+std::vector<std::byte> png_around(uint32_t width, uint32_t height, uint8_t depth, uint8_t color, bool interlaced, const std::vector<uint8_t>& packed) {
+    std::vector<uint8_t> out{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    const auto add_number = [&](uint32_t n) { out.insert(out.end(), {static_cast<uint8_t>(n >> 24), static_cast<uint8_t>(n >> 16), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(n)}); };
+    const auto add_chunk = [&](const char* name, const std::vector<uint8_t>& data) {
+        add_number(static_cast<uint32_t>(data.size()));
+        out.insert(out.end(), name, name + 4);
+        out.insert(out.end(), data.begin(), data.end());
+        add_number(0);  // The checksum is not looked at.
+    };
+    add_chunk("IHDR", {0, 0, static_cast<uint8_t>(width >> 8), static_cast<uint8_t>(width), 0, 0, static_cast<uint8_t>(height >> 8), static_cast<uint8_t>(height), depth, color, 0, 0, interlaced ? uint8_t{1} : uint8_t{0}});
+    add_chunk("IDAT", packed);
+    add_chunk("IEND", {});
+    const auto bytes = std::as_bytes(std::span(out));
+    return {bytes.begin(), bytes.end()};
+}
+
+// So many zeros, 258 for every 13 bits.
+std::vector<uint8_t> packed_zeros(size_t count) {
+    std::vector<uint8_t> out{0x78, 0x01};
+    int used = 8;
+    const auto add_bits = [&](const char* bits) {
+        for (; *bits; ++bits) {
+            if (used == 8) {
+                out.push_back(0);
+                used = 0;
+            }
+            out.back() = static_cast<uint8_t>(out.back() | (*bits - '0') << used++);
+        }
+    };
+    add_bits("11000110000");  // last block, fixed codes, a zero
+    for (size_t i = 0; i < count / 258; ++i) add_bits("1100010100000");
+    add_bits("0000000");
+    out.insert(out.end(), 4, 0);
+    return out;
+}
+
+struct TestFolder {
+    std::filesystem::path path;
+    explicit TestFolder(const char* name) : path(std::filesystem::temp_directory_path() / name) {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directory(path);
+    }
+    ~TestFolder() { std::filesystem::remove_all(path); }
+};
+
+TEST_CASE("pictures whose data goes on far past their size are refused") {
+    const TestFolder folder("voxeler_picture_test");
+    const std::filesystem::path file = folder.path / "a.png";
+    // 64 x 64 with 16 bits for each of four channels, in one piece and interlaced.
+    for (const bool interlaced : {false, true}) {
+        write_file(file, png_around(64, 64, 16, 6, interlaced, packed_zeros(64 * 64 * 8 + 1000)));
+        const Image image = read_image(file);
+        CHECK(image.width == 64);
+        CHECK(image.pixels == std::vector<Rgba>(64 * 64, Rgba{0, 0, 0, 0}));
+    }
+    write_file(file, png_around(1, 1, 8, 6, false, packed_zeros(20'000'000)));
+    CHECK_THROWS_AS(read_image(file), ImportError);
+}
+
+TEST_CASE("damaged pictures fail cleanly") {
+    std::vector<uint8_t> pixels(16 * 9 * 4);
+    std::mt19937 rng(4);
+    for (uint8_t& p : pixels) p = static_cast<uint8_t>(rng());
+    std::vector<std::byte> jpeg;
+    const auto append = [](void* to, void* data, int size) {
+        const auto bytes = std::as_bytes(std::span(static_cast<const uint8_t*>(data), static_cast<size_t>(size)));
+        static_cast<std::vector<std::byte>*>(to)->insert(static_cast<std::vector<std::byte>*>(to)->end(), bytes.begin(), bytes.end());
+    };
+    REQUIRE(stbi_write_jpg_to_func(append, &jpeg, 16, 9, 4, pixels.data(), 30) != 0);
+    const std::vector<std::vector<std::byte>> seeds{png_bytes(16, 9, std::as_bytes(std::span(pixels))), png_around(20, 9, 4, 0, true, packed_zeros(400)), jpeg, hdr_bytes({16, 4, std::vector<float>(16 * 4 * 3, 0.7f)})};
+    const TestFolder folder("voxeler_damage_test");
+    int rejected = 0;
+    for (size_t round = 0; round < 6000; ++round) {
+        std::vector<std::byte> bytes = seeds[round % seeds.size()];
+        for (unsigned e = 0; e <= rng() % 4; ++e) bytes[rng() % bytes.size()] = static_cast<std::byte>(rng());
+        if (rng() % 8 == 0) bytes.resize(rng() % bytes.size());
+        // Without waiting for the disk.
+        std::ofstream(folder.path / "a", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        try {
+            if (round % seeds.size() == 3) read_hdr(folder.path / "a");
+            else read_image(folder.path / "a");
+        } catch (const ImportError&) {
+            ++rejected;
+        }
+    }
+    CHECK(rejected > 100);
+    CHECK(rejected < 6000);
 }
 
 TEST_CASE("other renderers get the whole scene") {
