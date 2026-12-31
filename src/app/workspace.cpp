@@ -40,7 +40,8 @@ void arrange_sculpt(ImGuiID rest) {
     ImGuiID bottom = cut(rest, ImGuiDir_Down, 200.0f + bar);
     ImGui::DockBuilderDockWindow(panels::kColor, cut(bottom, ImGuiDir_Left, 420.0f));
     ImGui::DockBuilderDockWindow(panels::kPalette, bottom);
-    ImGui::DockBuilderDockWindow(panels::kTimeline, cut(rest, ImGuiDir_Down, 46.0f + bar));
+    ImGui::DockBuilderDockWindow(panels::kAnimation, bottom);
+    ImGui::DockBuilderGetNode(bottom)->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr(panels::kPalette));
 }
 
 void arrange_render(ImGuiID rest) { ImGui::DockBuilderDockWindow(panels::kRender, cut(rest, ImGuiDir_Right, 272.0f)); }
@@ -70,6 +71,10 @@ FreeSpace dock_space(Mode page) {
     ImGui::End();
     const ImGuiDockNode* center = ImGui::DockBuilderGetCentralNode(dock_id(page));
     return center ? FreeSpace{center->Pos, center->Size} : FreeSpace{};
+}
+
+void place_new_beside(const char* neighbor) {
+    if (const ImGuiWindow* w = ImGui::FindWindowByName(neighbor); w && w->DockId) ImGui::SetNextWindowDockID(w->DockId, ImGuiCond_FirstUseEver);
 }
 
 void reset_docks() {

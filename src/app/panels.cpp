@@ -207,18 +207,57 @@ void App::sculpt_tools() {
     end_groups();
 }
 
-void App::timeline() {
+void App::animation_panel() {
     if (icon_button(playing_ ? Icon::Stop : Icon::Play, playing_ ? "Stop" : "Play", 40.0f)) {
         playing_ = !playing_;
         play_time_ = editor_.frame();
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(110.0f);
+    ImGui::SetNextItemWidth(80.0f);
     ImGui::SliderFloat("##rate", &frames_per_second_, 1.0f, 60.0f, "%.0f fps", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SameLine();
     int frame = editor_.frame();
+    const int last = std::max(last_frame(editor_.document()), frame) + 8;
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderInt("##frame", &frame, 0, std::max(last_frame(editor_.document()), frame) + 8, "Frame %d", ImGuiSliderFlags_AlwaysClamp)) editor_.set_frame(frame);
+    if (ImGui::SliderInt("##frame", &frame, 0, last, "Frame %d", ImGuiSliderFlags_AlwaysClamp)) editor_.set_frame(frame);
+    if (editor_.active_node() < 0) return;
+    key_marks(last);
+
+    const Document& doc = editor_.document();
+    const int node = editor_.selected_nodes().front(), active = editor_.active_node();
+    const auto here = [&](const auto& keys) { return keys.size() > 1 && std::any_of(keys.begin(), keys.end(), [&](const auto& k) { return k.frame == editor_.frame(); }); };
+    const bool position = here(transform_node(doc, node).keys), voxels = here(std::get<ShapeNode>(doc.nodes.at(transform_node(doc, active).child)).keys);
+    const float third = column_width(3);
+    if (icon_choice(Icon::KeyPosition, "Key position", position, third)) editor_.apply(with_transform_key(editor_.document(), node, editor_.frame()));
+    explain("Remembers where the object is at this frame. Go to another frame, press it again and move the object");
+    ImGui::SameLine();
+    if (icon_choice(Icon::KeyVoxels, "Key voxels", voxels, third)) editor_.apply(with_model_key(editor_.document(), active, editor_.frame()));
+    explain("Gives the object its own copy of the voxels from this frame on");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!position && !voxels);
+    if (ImGui::Button("Remove key", {third, 0.0f})) {
+        Document next = editor_.document();
+        if (position) next = without_transform_key(next, node, editor_.frame());
+        if (voxels) next = without_model_key(next, active, editor_.frame());
+        editor_.apply(std::move(next));
+    }
+    explain("Removes the keys of the object at this frame");
+    ImGui::EndDisabled();
+}
+
+// Below the frame slider just drawn, where its grab stands at each frame.
+void App::key_marks(int last) const {
+    constexpr float kHeight = 9.0f, kHalf = 4.0f, kEdge = 2.0f;
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    const float room = high.x - low.x - 2.0f * kEdge, grab = std::max(room / static_cast<float>(last + 1), ImGui::GetStyle().GrabMinSize), y = high.y + kHeight * 0.5f + 1.0f;
+    const auto at = [&](int frame) { return low.x + kEdge + grab * 0.5f + (room - grab) * static_cast<float>(frame) / static_cast<float>(last); };
+    ImGui::Dummy({0.0f, kHeight - ImGui::GetStyle().ItemSpacing.y});
+    const Document& doc = editor_.document();
+    ImDrawList& draw = *ImGui::GetWindowDrawList();
+    if (const auto& keys = std::get<ShapeNode>(doc.nodes.at(transform_node(doc, editor_.active_node()).child)).keys; keys.size() > 1)
+        for (const ModelKey& k : keys) draw.AddRectFilled({at(k.frame) - kHalf, y - kHalf}, {at(k.frame) + kHalf, y + kHalf}, ImGui::GetColorU32(ImGuiCol_Text));
+    if (const auto& keys = transform_node(doc, editor_.selected_nodes().front()).keys; keys.size() > 1)
+        for (const TransformKey& k : keys) draw.AddQuadFilled({at(k.frame), y - kHalf}, {at(k.frame) + kHalf, y}, {at(k.frame), y + kHalf}, {at(k.frame) - kHalf, y}, ImGui::GetColorU32(ImGuiCol_CheckMark));
 }
 
 void App::dialogs() {

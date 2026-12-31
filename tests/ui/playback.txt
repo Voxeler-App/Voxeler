@@ -1,7 +1,7 @@
 # Playing stops when there is nothing to play, and saving stops with the page it was started from.
 key B
 drag 0 45% 65% 62% 65%
-press Animation
+panel Animation
 expect frames 1
 press Play
 frames 30

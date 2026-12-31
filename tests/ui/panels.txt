@@ -2,7 +2,7 @@
 key B
 drag 0 45% 65% 62% 65%
 expect view 198 23 0  807 551 0
-# The view only grows once both bottom panels are gone.
+# The view only grows once all bottom panels are gone.
 move_panel Color 1140 500
 frames 3
 shot tabbed.png
@@ -12,6 +12,9 @@ press x2
 expect size 64 64 64
 chord Command+Z
 move_panel Palette 1140 500
+frames 3
+expect view 198 23 0  807 551 0
+move_panel Animation 1140 500
 frames 3
 expect view 198 23 0  807 777 0
 shot palette_tab.png

@@ -381,6 +381,8 @@ void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 co
             c.frame({11.0f, 8.5f}, {16.0f, 15.5f}, t.half, 1.6f);
             c.frame({18.0f, 8.5f}, {22.5f, 15.5f}, t.low, 1.6f);
             break;
+        case Icon::KeyPosition: c.fill({{12.0f, 3.0f}, {21.0f, 12.0f}, {12.0f, 21.0f}, {3.0f, 12.0f}}, t.accent); break;
+        case Icon::KeyVoxels: c.box({5.0f, 5.0f}, {19.0f, 19.0f}, t.full); break;
         case Icon::Ground:
             c.box({7.0f, 2.0f}, {17.0f, 9.0f}, t.full);
             c.line({{12.0f, 10.5f}, {12.0f, 14.5f}}, t.accent, 2.2f);

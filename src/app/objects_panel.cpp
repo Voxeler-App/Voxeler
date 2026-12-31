@@ -43,15 +43,12 @@ void App::objects_panel() {
 void App::properties_panel() {
     if (editor_.active_node() < 0) {
         ImGui::TextWrapped("The scene is empty. Press + to make an object.");
-        animation_open_ = false;
         return;
     }
     const auto group = [&](const char* label, bool open_at_first, void (App::*content)()) {
         next_group();
-        const bool open = section(label, open_at_first);
         // An action may have emptied the scene.
-        if (open && editor_.active_node() >= 0) (this->*content)();
-        return open;
+        if (section(label, open_at_first) && editor_.active_node() >= 0) (this->*content)();
     };
     if (!begin_groups(230.0f)) return;
     const bool several = editor_.selected_nodes().size() > 1;
@@ -59,7 +56,6 @@ void App::properties_panel() {
     if (parts_of(editor_.document(), editor_.selected_nodes()).size() > 1) group("Combine", true, &App::combine_controls);
     if (several) group("Align", true, &App::align_controls);
     else group("Voxels", true, &App::voxel_controls);
-    animation_open_ = group("Animation", false, &App::key_controls);
     end_groups();
 }
 
@@ -317,21 +313,6 @@ void App::align_controls() {
             explain(help);
         }
     }
-}
-
-void App::key_controls() {
-    const int node = editor_.selected_nodes().front();
-    const float half = column_width(2);
-    ImGui::TextDisabled("Keys at frame %d", editor_.frame());
-    if (ImGui::Button("Key position", {half, 0.0f})) editor_.apply(with_transform_key(editor_.document(), node, editor_.frame()));
-    ImGui::SameLine();
-    const auto& keys = transform_node(editor_.document(), node).keys;
-    const bool keyed = keys.size() > 1 && std::any_of(keys.begin(), keys.end(), [&](const TransformKey& k) { return k.frame == editor_.frame(); });
-    ImGui::BeginDisabled(!keyed);
-    if (ImGui::Button("Remove", {half, 0.0f})) editor_.apply(without_transform_key(editor_.document(), node, editor_.frame()));
-    ImGui::EndDisabled();
-    if (ImGui::Button("Key voxels", {-1.0f, 0.0f})) editor_.apply(with_model_key(editor_.document(), editor_.active_node(), editor_.frame()));
-    ImGui::SetItemTooltip("Gives this frame its own copy of the voxels");
 }
 
 }  // namespace vxl

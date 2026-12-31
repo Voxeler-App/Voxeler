@@ -10,7 +10,7 @@
 namespace vxl {
 
 namespace panels {
-inline constexpr const char *kTools = "Tools", *kColor = "Color", *kPalette = "Palette", *kObjects = "Objects", *kProperties = "Properties", *kTimeline = "Timeline", *kRender = "Render settings";
+inline constexpr const char *kTools = "Tools", *kColor = "Color", *kPalette = "Palette", *kObjects = "Objects", *kProperties = "Properties", *kAnimation = "Animation", *kRender = "Render settings";
 }
 
 struct FreeSpace {
@@ -19,6 +19,8 @@ struct FreeSpace {
 
 // Submits the space below the menu bar and returns what the docked panels leave free.
 FreeSpace dock_space(Mode page);
+// A panel that a layout saved by an older version does not know opens as a tab beside another one. Call before drawing it.
+void place_new_beside(const char* neighbor);
 // Puts every panel back where a new installation has it.
 void reset_docks();
 

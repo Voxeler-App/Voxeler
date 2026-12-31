@@ -319,6 +319,14 @@ Document with_model_key(const Document& doc, int node, int frame) {
     return d;
 }
 
+Document without_model_key(const Document& doc, int node, int frame) {
+    Document d = doc;
+    std::vector<ModelKey>& keys = node_ref<ShapeNode>(d, transform_node(d, node).child).keys;
+    if (keys.size() > 1) std::erase_if(keys, [&](const ModelKey& k) { return k.frame == frame; });
+    drop_unused_models(d);
+    return d;
+}
+
 Document with_name(const Document& doc, int node, const std::string& name) {
     Document d = doc;
     Dict& a = node_ref<TransformNode>(d, node).attributes;

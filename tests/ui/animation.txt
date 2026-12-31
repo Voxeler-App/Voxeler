@@ -4,9 +4,9 @@ drag 0 45.4% 65.2% 62.4% 65.2%
 key Q
 frames 2
 expect bounds -16 -16 0 16 16 32
-press Animation
+panel Animation
 press Key position
-click_in ##frame 40% 50%
+set ##frame = 5
 press Key position
 key PageUp
 key PageUp
@@ -17,4 +17,16 @@ expect bounds -16 -16 0 16 16 32
 press Play
 frames 30
 press Stop
+expect error no
+# Keys of both kinds are removed at the frame shown, and nowhere else.
+set ##frame = 3
+press Key voxels
+expect models 2
+expect frames 6
+shot marks.png
+press Remove key
+expect models 1
+set ##frame = 5
+press Remove key
+expect frames 1
 expect error no

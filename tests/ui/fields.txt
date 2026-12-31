@@ -1,5 +1,5 @@
 # Fields keep what was typed, wherever the next click goes, and only real changes make undo steps.
-press Animation
+panel Animation
 press Clear
 expect undo no
 key B
@@ -52,5 +52,5 @@ expect alone no
 # The Edit menu reaches the selection too.
 press Edit
 press Select all
-expect voxels 238
-expect selected 238
+expect voxels 180
+expect selected 180

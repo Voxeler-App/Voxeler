@@ -68,6 +68,7 @@ Document with_transform(const Document& doc, int node, int frame, const Transfor
 Document with_transform_key(const Document& doc, int node, int frame);
 Document without_transform_key(const Document& doc, int node, int frame);
 Document with_model_key(const Document& doc, int node, int frame);
+Document without_model_key(const Document& doc, int node, int frame);
 Document with_name(const Document& doc, int node, const std::string& name);
 Document with_visibility(const Document& doc, int node, bool visible);
 

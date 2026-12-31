@@ -103,9 +103,9 @@ private:
     void object_size_controls();
     void combine_controls();
     void align_controls();
-    void key_controls();
     const std::string& label_of(int node);
-    void timeline();
+    void animation_panel();
+    void key_marks(int last) const;
     void render_inspector();
     void result_controls();
     void renderer_choice();
@@ -310,7 +310,6 @@ private:
     bool playing_ = false;
     double play_time_ = 0.0;
     float frames_per_second_ = 8.0f;
-    bool animation_open_ = false;
     Tool last_brush_ = Tool::Pen;
     uint8_t drawing_value_ = 1;  // what the current drag draws on the flat stamp
     std::map<int, std::string> labels_;

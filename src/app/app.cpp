@@ -208,7 +208,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
         panel(panels::kObjects, &App::objects_panel);
         panel(panels::kColor, &App::color_panel);
         panel(panels::kPalette, &App::palette_panel);
-        if (animation_open_ || last_frame(editor_.document()) > 0) panel(panels::kTimeline, &App::timeline);
+        place_new_beside(panels::kPalette);
+        panel(panels::kAnimation, &App::animation_panel);
     }
     guarded_ui([&] { view_panel(free.origin, free.size, info.scale); });
     if (!ImGui::GetIO().WantTextInput) guarded([&] { shortcuts(); });
