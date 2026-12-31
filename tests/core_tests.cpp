@@ -23,6 +23,7 @@
 #include "core/tags.hpp"
 #include "core/tiles.hpp"
 #include "core/vox_io.hpp"
+#include "core/voxel_coder.hpp"
 #include "fixtures.hpp"
 
 using namespace vxl;
@@ -415,6 +416,32 @@ TEST_CASE("objects larger than a .vox model are saved in tiles and come back who
         std::get<GroupNode>(damaged.nodes.at(transform_node(tiled, 2).child)).attributes["_vxl_sizes"] = text;
         CHECK(still_a_group(damaged));
     }
+}
+
+TEST_CASE("packed voxels come back the same") {
+    const auto unpacked = [](Vec3i size, const std::vector<PlacedBlock>& blocks, std::span<const std::byte> bytes) {
+        VoxelModel out(size);
+        std::vector<Block*> to;
+        for (const PlacedBlock& b : blocks) to.push_back(&out.edit_block(b.at));
+        unpack(bytes, to);
+        return out;
+    };
+    const Vec3i size{48, 32, 32};
+    VoxelModel last(size);
+    last.set({47, 31, 31}, 255);
+    for (const VoxelModel& m : {solid(size, 7), last, with_ball(VoxelModel(size), {16, 16, 16}, 20, 3), random_model(size, 1, 3), random_model(size, 2, 50), random_model(size, 3, 100)}) {
+        const std::vector<PlacedBlock> blocks = blocks_of(m);
+        const std::vector<std::byte> bytes = packed(blocks);
+        CHECK(unpacked(size, blocks, bytes) == m);
+        CHECK_THROWS_AS(unpacked(size, blocks, std::span(bytes).first(bytes.size() - 1)), VoxFormatError);
+        std::vector<std::byte> longer = bytes;
+        longer.push_back({});
+        CHECK_THROWS_AS(unpacked(size, blocks, longer), VoxFormatError);
+    }
+    // A solid block takes a few bytes, and noise hardly more than it has.
+    CHECK(packed(blocks_of(solid(size, 7))).size() < 200);
+    CHECK(packed(blocks_of(random_model(size, 3, 100))).size() < 48 * 32 * 32 * 11 / 10);
+    CHECK(unpacked(size, {}, packed({})) == VoxelModel(size));
 }
 
 TEST_CASE("raycast agrees with a brute-force search") {
