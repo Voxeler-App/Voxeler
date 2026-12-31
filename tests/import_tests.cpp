@@ -132,6 +132,14 @@ TEST_CASE("every library script runs and does something") {
     }
 }
 
+TEST_CASE("a script that would take minutes is refused") {
+    std::string slow;
+    for (int i = 0; i < 100; ++i) slow += "a" + std::to_string(i) + " = fbm(x / 7, y / 9, z)\n";
+    slow += "a1 + a99 > 0 ? 5 : 0";
+    CHECK_THROWS_WITH_AS(run(slow, VoxelModel({1024, 1024, 256})), "the script is too slow to run on all of the object. Select a part", InvalidArgument);
+    CHECK(count(run(slow, VoxelModel({300, 5, 3}))) > 0);
+}
+
 TEST_CASE("a script over a full-size model stays interactive") {
     const VoxelModel m({256, 256, 256});
     const auto start = std::chrono::steady_clock::now();

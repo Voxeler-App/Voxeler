@@ -14,6 +14,8 @@ namespace vxl {
 namespace {
 
 constexpr int64_t kMaxScriptCells = int64_t{1} << 28;
+// In nanoseconds on one core, so some seconds on all. The scripts of the library never need more.
+constexpr int64_t kMaxScriptCost = kMaxScriptCells * 400;
 constexpr int kMaxSteps = 1024, kMaxNesting = 128, kMaxArguments = 16;
 
 enum Op {
@@ -298,20 +300,8 @@ private:
 int whole(float v) { return static_cast<int>(std::floor(std::clamp(v, -1e9f, 1e9f))); }
 
 float gradient(int x, int y, int z, float dx, float dy, float dz) {
-    switch (hash(x, y, z) % 12u) {
-        case 0: return dx + dy;
-        case 1: return dx - dy;
-        case 2: return -dx + dy;
-        case 3: return -dx - dy;
-        case 4: return dx + dz;
-        case 5: return dx - dz;
-        case 6: return -dx + dz;
-        case 7: return -dx - dz;
-        case 8: return dy + dz;
-        case 9: return dy - dz;
-        case 10: return -dy + dz;
-        default: return -dy - dz;
-    }
+    static constexpr std::array<Vec3f, 12> directions{{{1, 1, 0}, {1, -1, 0}, {-1, 1, 0}, {-1, -1, 0}, {1, 0, 1}, {1, 0, -1}, {-1, 0, 1}, {-1, 0, -1}, {0, 1, 1}, {0, 1, -1}, {0, -1, 1}, {0, -1, -1}}};
+    return dot(directions[hash(x, y, z) % 12u], {dx, dy, dz});
 }
 
 float noise(float x, float y, float z) {
@@ -348,22 +338,45 @@ float cell_distance(float x, float y, float z) {
     return std::sqrt(best);
 }
 
-// Works on a whole row of voxels per step, which keeps interpretation overhead small.
-// Runs a script on the rows of one y, or a stretch of them.
+// Steps that ignore z, often costly 2D noise, run only once in a column of voxels.
+std::vector<bool> varying_with_z(const Script& script) {
+    std::vector<bool> out(script.steps.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+        const ScriptStep& s = script.steps[i];
+        out[i] = s.op == kZ || s.op == kOld;
+        if (s.op == kArgument) continue;
+        for (const int input : {s.a, s.b, s.c})
+            if (input >= 0 && out[static_cast<size_t>(input)]) out[i] = true;
+    }
+    return out;
+}
+
+// About as many nanoseconds as one voxel takes.
+int cost_of(int op) {
+    switch (op) {
+        case kFbm: return 300;
+        case kCells: return 130;
+        case kNoise: return 60;
+        case kSin: case kCos: case kTan: case kExp: case kLog: case kPow: case kAtan: case kVoxel: return 8;
+        default: return 1;
+    }
+}
+
+int64_t cost_of(const Script& script, Vec3i size) {
+    const std::vector<bool> varies = varying_with_z(script);
+    int64_t column = 0;
+    for (size_t i = 0; i < varies.size(); ++i) column += int64_t{cost_of(script.steps[i].op)} * (varies[i] ? size.z : 1);
+    return column * size.x * size.y;
+}
+
+// Works on many voxels per step, which keeps interpretation overhead small, but few enough that all rows stay in the cache.
+constexpr int kStretch = 256;
+// Runs a script on a stretch along x, for one y and any z.
 class RowMachine {
 public:
     RowMachine(const Script& script, const VoxelModel& model, const ScriptInputs& inputs, int first_x, int width, int y)
-        : script_(script), model_(model), inputs_(inputs), first_x_(first_x), y_(y), width_(static_cast<size_t>(width)), rows_(script.steps.size() * width_), varies_with_z_(script.steps.size()) {
-        for (size_t i = 0; i < script.steps.size(); ++i) {
-            const ScriptStep& s = script.steps[i];
-            varies_with_z_[i] = s.op == kZ || s.op == kOld;
-            if (s.op == kArgument) continue;
-            for (const int input : {s.a, s.b, s.c})
-                if (input >= 0 && varies_with_z_[static_cast<size_t>(input)]) varies_with_z_[i] = true;
-        }
-    }
+        : script_(script), model_(model), inputs_(inputs), first_x_(first_x), y_(y), width_(static_cast<size_t>(width)), rows_(script.steps.size() * width_), varies_with_z_(varying_with_z(script)) {}
 
-    // Steps that ignore z, often costly 2D noise, run only once.
     std::span<const float> run(int z) {
         for (size_t i = 0; i < script_.steps.size(); ++i)
             if (varies_with_z_[i] || !started_) step(script_.steps[i], row(static_cast<int>(i)), z);
@@ -468,23 +481,25 @@ VoxelModel run_script(const Script& script, const VoxelModel& model, const Voxel
     if (!region) return out;
     const Vec3i size = region->size();
     if (volume(size) > kMaxScriptCells) throw InvalidArgument("the object is too large to run a script on all of it. Select a part");
+    if (cost_of(script, size) > kMaxScriptCost) throw InvalidArgument("the script is too slow to run on all of the object. Select a part");
     const size_t width = static_cast<size_t>(size.x);
     // Some rows at a time, since only one thread may write to a model.
-    const int batch = std::min(32, size.y);
+    const int batch = std::min(32, size.y), stretches = (size.x + kStretch - 1) / kStretch;
     std::vector<uint8_t> done(width * static_cast<size_t>(batch) * static_cast<size_t>(size.z));
     CellWriter write(out);
     for (int first = 0; first < size.y; first += batch) {
         const int rows = std::min(batch, size.y - first);
         const auto place = [&](int row, int z) { return width * (static_cast<size_t>(row) + static_cast<size_t>(batch) * static_cast<size_t>(z)); };
         const auto selected = [&](int row, int z, int x) { return !marks || marks->at(region->lo + Vec3i{x, first + row, z}) != 0; };
-        parallel_for(rows, [&](int row) {
-            RowMachine machine(script, model, inputs, region->lo.x, size.x, region->lo.y + first + row);
+        parallel_for(rows * stretches, [&](int i) {
+            const int row = i / stretches, from = i % stretches * kStretch, to = std::min(from + kStretch, size.x);
+            RowMachine machine(script, model, inputs, region->lo.x + from, to - from, region->lo.y + first + row);
             for (int z = 0; z < size.z; ++z) {
                 bool any = !marks;
-                for (int x = 0; x < size.x && !any; ++x) any = selected(row, z, x);
+                for (int x = from; x < to && !any; ++x) any = selected(row, z, x);
                 if (!any) continue;
                 const std::span<const float> values = machine.run(region->lo.z + z);
-                std::transform(values.begin(), values.end(), done.begin() + static_cast<std::ptrdiff_t>(place(row, z)), palette_index);
+                std::transform(values.begin(), values.end(), &done[place(row, z) + static_cast<size_t>(from)], palette_index);
             }
         });
         for (int z = 0; z < size.z; ++z)
