@@ -1,0 +1,64 @@
+# Images that are being made are not dropped without asking.
+size 1280 1600
+key V
+click 49% 75%
+dialog scene.vox
+chord Command+S
+press Render
+press Sampling
+set Samples = 3000
+set ##width = 96
+set ##height = 64
+press Turntable
+press Images
+set Count = 20
+dialog turn.png
+press Save turn...
+expect exporting yes
+quit
+shot question.png
+expect exporting yes
+press Go on
+expect exporting yes
+chord Command+N
+key Escape
+expect exporting yes
+expect title scene.vox - Voxeler
+
+# Leaving the page as well, once there is something to lose.
+wait 6
+press Sculpt
+expect mode render
+press Go on
+expect mode render
+expect exporting yes
+press Sculpt
+press Stop
+expect mode sculpt
+expect exporting no
+expect error no
+
+# A new picture only for the page is not asked about.
+press Render
+dialog again.png
+press Save turn...
+press Sculpt
+expect mode sculpt
+
+# Unsaved work comes first. Nothing is lost before both are answered.
+press Render
+chord Command+Z
+expect title scene.vox (edited) - Voxeler
+dialog third.png
+press Save turn...
+chord Command+N
+press Don't save
+expect title scene.vox (edited) - Voxeler
+press Go on
+expect exporting yes
+chord Command+N
+press Don't save
+press Stop
+expect exporting no
+expect title untitled - Voxeler
+expect error no

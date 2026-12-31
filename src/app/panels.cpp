@@ -354,6 +354,7 @@ std::optional<App::Dialog> App::due_dialog() const {
     if (!error_.empty()) return Dialog{"Something went wrong", &App::message_dialog};
     if (backup_.is_left_over()) return Dialog{"Unsaved work found", &App::recovery_dialog};
     if (pending_) return Dialog{"Unsaved changes", &App::unsaved_dialog};
+    if (question_) return Dialog{question_->title, &App::question_dialog};
     if (importing_) return Dialog{"Add file", &App::import_dialog};
     if (choosing_keys_) return Dialog{"Shortcuts", &App::keys_dialog};
     if (games_.is_open()) return Dialog{"For games", &App::games_dialog};
@@ -394,6 +395,17 @@ void App::unsaved_dialog() {
     if (ImGui::Button("Don't save", {110.0f, 0.0f})) finish(true);
     ImGui::SameLine();
     if (ImGui::Button("Cancel", {110.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish(false);
+}
+
+void App::question_dialog() {
+    ImGui::TextUnformatted(question_->text.c_str());
+    const bool yes = ImGui::Button(question_->yes, {150.0f, 0.0f});
+    ImGui::SameLine();
+    const bool no = ImGui::Button(question_->no, {150.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (!yes && !no) return;
+    const std::function<void()> action = std::exchange(question_, std::nullopt)->action;
+    ImGui::CloseCurrentPopup();
+    if (yes) action();
 }
 
 void App::games_dialog() { export_game(games_.draw(ui_)); }

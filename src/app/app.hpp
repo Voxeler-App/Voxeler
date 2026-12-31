@@ -149,6 +149,7 @@ private:
     void dialogs();
     void message_dialog();
     void unsaved_dialog();
+    void question_dialog();
     void import_dialog();
     void games_dialog();
     void shortcuts();
@@ -228,6 +229,8 @@ private:
     // Also closes any UI scope the failed action left open.
     void guarded_ui(const std::function<void()>& action);
     void confirm_discard(std::function<void()> action);
+    // Asks before an export of files is stopped by the action.
+    void confirm_stop(std::function<void()> action);
     void use_sky_image(const std::filesystem::path& path);
     void new_scene();
     void open_dialog();
@@ -317,7 +320,14 @@ private:
     int cursor_ = 0;
     bool finished_ = false;
     std::string error_;
-    std::function<void()> pending_;
+    std::function<void()> pending_;  // once the scene is saved or given up
+    struct Question {
+        const char* title;
+        std::string text;
+        const char *yes, *no;
+        std::function<void()> action;
+    };
+    std::optional<Question> question_;
 
     Camera camera_;
     CameraFrame view_;

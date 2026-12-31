@@ -157,8 +157,18 @@ void App::quit() {
 }
 
 void App::confirm_discard(std::function<void()> action) {
-    if (editor_.modified()) pending_ = std::move(action);
-    else action();
+    const auto go_on = [this, action = std::move(action)] {
+        if (exporting_ && !exporting_->path.empty()) confirm_stop(action);
+        else action();
+    };
+    if (editor_.modified()) pending_ = go_on;
+    else go_on();
+}
+
+void App::confirm_stop(std::function<void()> action) {
+    const size_t all = exporting_->shots.size();
+    const std::string text = all == 1 ? "The image is not finished yet." : std::to_string(exporting_->done) + " of " + std::to_string(all) + " images are done.";
+    question_ = Question{"Images are being made", text + " Stop now?", "Stop", "Go on", std::move(action)};
 }
 
 void App::update_title() {
@@ -512,8 +522,14 @@ int App::hovered_axis(const std::array<Arrow, 3>& arrows) const {
 void App::set_mode(Mode mode) {
     if (mode == editor_.mode) return;
     cancel_drag();
-    stop_export();
-    editor_.mode = mode;
+    const auto change = [this, mode] {
+        stop_export();
+        editor_.mode = mode;
+    };
+    // What has only just begun is soon made again.
+    constexpr double kWorthAsking = 5.0;
+    if (exporting_ && (exporting_->done > 0 || exporting_->spent > kWorthAsking)) confirm_stop(change);
+    else change();
 }
 
 Camera App::picture_camera() const {
