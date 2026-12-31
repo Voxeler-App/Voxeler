@@ -73,6 +73,7 @@ private:
     Image sheet_{};
     Picture picture_{};
     std::optional<ProgramRun> program_;
+    std::optional<Vec3f> behind_;  // what the program shows
     size_t done_ = 0;
     double spent_ = 0.0;
 };

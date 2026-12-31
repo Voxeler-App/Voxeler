@@ -49,7 +49,7 @@ std::vector<Quad> visible_faces(const Editor& editor) { return scene_mesh(editor
 
 Document App::fresh_document() {
     Document d = new_document({32, 32, 32});
-    d.render_objects = with_render_settings({}, {});
+    d.render_objects = with_render_settings({}, usual_settings());
     return d;
 }
 

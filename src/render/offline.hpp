@@ -42,8 +42,10 @@ OfflineScene offline_scene(const Document& doc, int frame, const OfflineShot& sh
 
 // What a program left in its folder.
 LightImage read_light(const std::filesystem::path& folder, int width, int height);
-// Fills what is not covered, where the settings ask for a color there.
-LightImage before_backdrop(LightImage image, const RenderSettings& settings);
+// As in lighting.hpp.
+std::optional<Vec3f> backdrop_light(const OfflineScene& scene);
+// Fills what is not covered, when there is something behind it.
+LightImage before_backdrop(LightImage image, std::optional<Vec3f> behind);
 
 struct OfflineProgress {
     float done = 0.0f;   // 0..1

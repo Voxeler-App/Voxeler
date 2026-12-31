@@ -28,7 +28,7 @@ layout(set = 1, binding = 0, std140) uniform Frame {
     vec4 ground;       // rgb
     vec4 fog;          // rgb: share scattered, w: density at the ground
     vec4 fog_shape;    // x: height over which it thins out, y: forward scattering, z: scatter limit, w: 1 to show the sun's disk
-    vec4 backdrop;     // rgb, w: 0 sky, 1 color, 2 transparent
+    vec4 backdrop;     // rgb radiance, w: 0 sky, 1 color, 2 transparent
     vec4 grid;         // rgb, w: line width, 0 for none
     vec4 edge;         // rgb, w: line width, 0 for none
     vec4 lens;         // x: blades, y: blade rotation in radians, z: grid spacing, w: empty distance in front of a parallel camera
@@ -405,7 +405,7 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
         }
         if (!found) {
             if (from_camera && backdrop.w > 0.5) {
-                total = pow(backdrop.rgb, vec3(2.2));
+                total = backdrop.rgb;
                 break;
             }
             vec3 light = sky_radiance(direction, pdf < 0.0);

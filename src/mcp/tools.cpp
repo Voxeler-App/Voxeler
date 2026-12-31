@@ -102,7 +102,7 @@ Answer changed(const OpenScene& scene, const std::vector<int>& nodes) {
 Answer new_scene(Workshop& workshop, const Json&) {
     Document doc = new_document({1, 1, 1});
     doc = remove_nodes(doc, root_group(doc).children);
-    doc.render_objects = with_render_settings({}, {});
+    doc.render_objects = with_render_settings({}, usual_settings());
     return opened(workshop, workshop.add(std::move(doc), std::nullopt));
 }
 
@@ -523,8 +523,8 @@ const std::vector<Tool>& tools() {
         {"group_objects", "Group objects", "Puts objects or groups into a new group. They must be in the same group, or in none.",
          scene_schema({{"objects", ids_schema()}, {"name", name_schema("What the group is called")}}, {"objects", "name"}), false, false, group_objects},
         {"set_colors", "Set colors", "Changes palette colors and their materials, for all voxels that use them.", scene_schema({{"colors", list_schema(color_change_schema(), 1, 255, "What to change")}}, {"colors"}), false, false, set_colors},
-        {"set_look", "Set look", "Changes the light, the sky and the color of the ground in rendered pictures. It is saved with the scene.",
-         scene_schema({{"look", choice_schema(names_of(kLooks), "studio is soft and even, daylight has a blue sky, sunset a low warm sun, and night is dark, so that lights stand out")}}, {"look"}), false, false, set_look},
+        {"set_look", "Set look", "Changes light, ground and background of rendered pictures. It is saved with the scene.",
+         scene_schema({{"look", choice_schema(names_of(kLooks), "studio, which new scenes have, suits nearly everything: soft light and a slate background without a horizon. daylight has a blue sky, sunset a low warm sun, and night is dark, so that lights stand out")}}, {"look"}), false, false, set_look},
         {"undo", "Undo", "Takes back the last edit of a scene.", scene_schema({}, {}), false, false, undo},
         {"redo", "Redo", "Does again what was undone last.", scene_schema({}, {}), false, false, redo},
         {"take_picture", "Take picture", "Shows the scene as a picture, framed so that all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer. With a path it is also written to a file.",

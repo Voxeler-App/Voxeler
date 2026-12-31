@@ -218,6 +218,7 @@ void Renderer::upload_sky(Sky& sky, const SkyImage& image) {
     double running = 0.0;
     for (size_t y = 0; y + 1 < h; ++y) rows[y] = static_cast<float>((running += row_sums[y]) / total);
 
+    sky.plain = plain_sky_like(image);
     ensure(sky.image, {{image.width, image.height, 1}, gpu::Format::RGBA32F});
     ensure(sky.columns, {{image.width, image.height, 1}, gpu::Format::R32Uint});
     ensure(sky.rows, {{image.height, 1, 1}, gpu::Format::R32Uint});
@@ -311,7 +312,8 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
     // Without its image, that sky is plain.
     RenderSettings sky = s;
     if (s.sky == SkyKind::Image && !image) sky.sky = SkyKind::Uniform;
-    const float backdrop = s.backdrop == Backdrop::Sky ? 0.0f : (s.backdrop == Backdrop::Color ? 1.0f : 2.0f);
+    const Vec3f plain_sky = air ? air_.plain : (image ? picture_.plain : Vec3f{1.0f, 1.0f, 1.0f});
+    const std::optional<Vec3f> behind = backdrop_light(sky, sky_scale(sky) * plain_sky);
     return {vec4(eye, panorama ? 2.0f : (f.orthographic ? 1.0f : 0.0f)), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
             {width, height, s.aperture, f.distance},
             {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
@@ -321,7 +323,7 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
             vec4(sky_scale(sky), sky_turn(sky)), vec4(s.ground_color, 0.0f),
             vec4(s.fog_color, fog_density(s, scene_size)),
             {s.fog_height * scene_size, std::clamp(s.fog_forward, -0.95f, 0.95f), static_cast<float>(s.scatter_bounces), s.sun_disk ? 1.0f : 0.0f},
-            vec4(s.backdrop_color, backdrop),
+            vec4(behind.value_or(Vec3f{}), behind ? 1.0f : (s.backdrop == Backdrop::Transparent ? 2.0f : 0.0f)),
             vec4(s.grid_color, s.show_grid ? s.grid_width : 0.0f), vec4(s.edge_color, s.show_edges ? s.edge_width : 0.0f),
             {static_cast<float>(s.blades), s.blade_rotation * 2.0f * std::numbers::pi_v<float>, s.grid_spacing, gap}};
 }

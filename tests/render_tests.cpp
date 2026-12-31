@@ -478,6 +478,40 @@ TEST_CASE("bloom looks alike in small and large images") {
     }
 }
 
+TEST_CASE("a backdrop like the ground is as bright as open ground, in any light") {
+    Scene s = ground_scene({400.0f, 0.0f, 0.0f});
+    s.settings.backdrop = Backdrop::Ground;
+    s.settings.bounces = 5;
+    s.settings.ground_color = {0.4f, 0.6f, 0.9f};
+    s.settings.sun_intensity = 0.8f;
+    s.settings.sun_color = {1.0f, 0.8f, 0.6f};
+    s.settings.sky_intensity = 0.4f;
+    SUBCASE("plain sky") {}
+    SUBCASE("large sun, partly below the ground") {
+        s.settings.sun_elevation = 5.0f;
+        s.settings.sun_size = 1.0f;
+    }
+    SUBCASE("atmosphere") {
+        s.settings.sky = SkyKind::Atmosphere;
+        s.settings.sun_elevation = 20.0f;
+    }
+    SUBCASE("image sky") {
+        s.settings.sky = SkyKind::Image;
+        s.sky = {64, 32, std::vector<float>(64 * 32 * 3, 0.2f)};
+        for (size_t c = 0; c < 3; ++c) s.sky.rgb[(6 * 64 + 20) * 3 + c] = 40.0f * static_cast<float>(c + 1);
+    }
+    SUBCASE("without its image, that sky is plain") {
+        renderer().drop_sky_image();
+        s.settings.sky = SkyKind::Image;
+    }
+    const Vec3f ground = center_light(s, 32, 12, 512);
+    s.camera.target.z = 500.0f;
+    s.camera.pitch = -0.35f;
+    const Vec3f behind = center_light(s, 32, 12, 1);
+    for (int c = 0; c < 3; ++c) CHECK(behind[c] == doctest::Approx(ground[c]).epsilon(0.015f));
+    CHECK(ground.y > 0.01f);
+}
+
 TEST_CASE("transparent and colored backdrops") {
     Scene s = white_cube({});
     s.settings.filmic = false;

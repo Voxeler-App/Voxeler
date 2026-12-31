@@ -72,12 +72,13 @@ bool ImageExport::render_shot() {
         const auto sky_image = sky_file(order_.settings);
         const std::optional<SkyImage> sky = order_.settings.sky == SkyKind::Image && sky_image ? std::optional(read_hdr(*sky_image)) : std::nullopt;
         const OfflineScene scene = offline_scene(order_.doc, frame, {camera, order_.width, order_.height, order_.samples, order_.denoise}, order_.settings, sky);
+        behind_ = backdrop_light(scene);
         program_.emplace(tools_.host, order_.engine->name, [&](const std::filesystem::path& folder) { return write_job(*order_.engine, scene, folder, *files); });
     }
     if (!program_->update()) return false;
     const LightImage light = read_light(program_->folder(), order_.width, order_.height);
     program_.reset();
-    picture_ = tools_.renderer.picture_of(before_backdrop(light, order_.settings), camera, order_.settings);
+    picture_ = tools_.renderer.picture_of(before_backdrop(light, behind_), camera, order_.settings);
     return true;
 }
 

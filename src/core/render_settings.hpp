@@ -5,7 +5,7 @@
 namespace vxl {
 
 enum class SkyKind { Uniform, Atmosphere, Image };
-enum class Backdrop { Sky, Color, Transparent };
+enum class Backdrop { Sky, Color, Transparent, Ground };  // Ground: as bright as open ground, so that no horizon shows
 
 struct RenderSettings {
     Vec3f sun_color{1.0f, 1.0f, 1.0f};
@@ -60,10 +60,13 @@ struct RenderSettings {
     friend bool operator==(const RenderSettings&, const RenderSettings&) = default;
 };
 
-// Ready light. Camera, lines, backdrop and quality stay as they are.
+// Ready light. Camera, lines and quality stay as they are, and so does a backdrop that is a color or transparent.
 enum class Look { Studio, Daylight, Sunset, Night };
 RenderSettings with_look(const RenderSettings& s, Look look);
+// For new scenes.
+RenderSettings usual_settings();
 
+// The usual ones when the file has none.
 RenderSettings render_settings_from(const std::vector<Dict>& objects);
 // Updates known keys in place and keeps everything else.
 std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const RenderSettings& s);

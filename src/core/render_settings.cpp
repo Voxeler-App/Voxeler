@@ -74,6 +74,7 @@ constexpr Entry<bool> kFlags[]{
 }  // namespace
 
 RenderSettings render_settings_from(const std::vector<Dict>& objects) {
+    if (objects.empty()) return usual_settings();
     RenderSettings s;
     const Dict none;
     const auto object = [&](const char* type) -> const Dict& {
@@ -90,7 +91,8 @@ RenderSettings render_settings_from(const std::vector<Dict>& objects) {
     const float mode = number_or(object("_env"), "_mode", 0.0f);
     s.sky = mode == 2.0f ? SkyKind::Atmosphere : (mode == 1.0f ? SkyKind::Image : SkyKind::Uniform);
     const auto on = [&](const char* key) { return number_or(object("_setting"), key, 0.0f) != 0.0f; };
-    s.backdrop = on("_bg_a") ? Backdrop::Transparent : (on("_bg_c") ? Backdrop::Color : Backdrop::Sky);
+    const bool as_ground = number_or(object("_vxl_backdrop"), "_ground", 0.0f) != 0.0f;
+    s.backdrop = on("_bg_a") ? Backdrop::Transparent : (on("_bg_c") ? Backdrop::Color : (as_ground ? Backdrop::Ground : Backdrop::Sky));
     const auto whole = [&](const char* type, const char* key, int missing, float low, float high) { return static_cast<int>(std::clamp(number_or(object(type), key, static_cast<float>(missing)), low, high)); };
     s.blades = whole("_lens", "_blade_n", s.blades, 0.0f, 16.0f);
     s.bounces = whole("_bounce", "_specular", s.bounces, 1.0f, 16.0f);
@@ -113,6 +115,7 @@ std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const R
     object_ref(out, "_env")["_mode"] = s.sky == SkyKind::Atmosphere ? "2" : (s.sky == SkyKind::Image ? "1" : "0");
     object_ref(out, "_setting")["_bg_c"] = flag(s.backdrop == Backdrop::Color);
     object_ref(out, "_setting")["_bg_a"] = flag(s.backdrop == Backdrop::Transparent);
+    object_ref(out, "_vxl_backdrop")["_ground"] = flag(s.backdrop == Backdrop::Ground);
     object_ref(out, "_lens")["_blade_n"] = std::to_string(s.blades);
     object_ref(out, "_bounce")["_specular"] = std::to_string(s.bounces);
     object_ref(out, "_bounce")["_scatter"] = std::to_string(s.scatter_bounces);
@@ -143,14 +146,19 @@ RenderSettings with_look(const RenderSettings& s, Look look) {
     out.mie_color = plain.mie_color;
     out.mie_forward = plain.mie_forward;
     out.ozone = plain.ozone;
+    if (out.backdrop == Backdrop::Sky || out.backdrop == Backdrop::Ground) out.backdrop = look == Look::Studio || look == Look::Night ? Backdrop::Ground : Backdrop::Sky;
     switch (look) {
         case Look::Studio:
-            out.sun_intensity = 0.55f;
-            out.sun_elevation = 55.0f;
-            out.sun_size = 0.5f;
+            out.sun_intensity = 0.85f;
+            out.sun_elevation = 45.0f;
+            out.sun_azimuth = 350.0f;  // from the side of the usual view, so that the sides of a box differ
+            out.sun_size = 0.3f;
             out.sky_color = {1.0f, 1.0f, 1.0f};
-            out.sky_intensity = 0.45f;
-            out.ground_color = {0.7f, 0.7f, 0.7f};
+            out.sky_intensity = 0.4f;
+            out.ground_color = {0.36f, 0.38f, 0.42f};
+            out.exposure = 1.2f;
+            out.vignette = 0.5f;
+            out.bloom_size = 0.15f;
             break;
         case Look::Daylight:
             out.sky = SkyKind::Atmosphere;
@@ -182,5 +190,7 @@ RenderSettings with_look(const RenderSettings& s, Look look) {
     // Exactly as a file would give it back, so that a look can be recognized.
     return render_settings_from(with_render_settings({}, out));
 }
+
+RenderSettings usual_settings() { return with_look({}, Look::Studio); }
 
 }  // namespace vxl

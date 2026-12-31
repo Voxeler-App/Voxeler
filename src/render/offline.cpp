@@ -175,12 +175,13 @@ LightImage read_light(const std::filesystem::path& folder, int width, int height
     return image;
 }
 
-LightImage before_backdrop(LightImage image, const RenderSettings& settings) {
-    if (settings.backdrop != Backdrop::Color) return image;
-    const Vec3f behind = linear(settings.backdrop_color);
+std::optional<Vec3f> backdrop_light(const OfflineScene& scene) { return backdrop_light(scene.settings, scene.sky ? plain_sky_like(*scene.sky) : sky_scale(scene.settings)); }
+
+LightImage before_backdrop(LightImage image, std::optional<Vec3f> behind) {
+    if (!behind) return image;
     for (size_t i = 0; i < image.rgba.size(); i += 4) {
         const float open = 1.0f - std::clamp(image.rgba[i + 3], 0.0f, 1.0f);
-        for (size_t c = 0; c < 3; ++c) image.rgba[i + c] += open * behind[static_cast<int>(c)];
+        for (size_t c = 0; c < 3; ++c) image.rgba[i + c] += open * (*behind)[static_cast<int>(c)];
         image.rgba[i + 3] = 1.0f;
     }
     return image;

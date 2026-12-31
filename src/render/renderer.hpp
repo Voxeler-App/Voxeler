@@ -122,6 +122,7 @@ private:
     };
     struct Sky {
         gpu::TexturePtr image, columns, rows;
+        Vec3f plain;  // lights the ground as much
     };
 
     void ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc);

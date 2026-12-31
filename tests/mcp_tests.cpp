@@ -694,6 +694,7 @@ TEST_CASE("a look changes the light, and is saved with the scene") {
         return render_settings_from(read_vxlr(read_file(d.folder.path / "a.vxlr")).render_objects);
     };
     const RenderSettings before = saved();
+    CHECK(before == usual_settings());
     for (const auto& [name, look] : {std::pair{"studio", Look::Studio}, std::pair{"daylight", Look::Daylight}, std::pair{"sunset", Look::Sunset}, std::pair{"night", Look::Night}}) {
         CHECK(d.on("set_look", {{"look", name}}).at("look").text() == name);
         CHECK(saved() == with_look(before, look));

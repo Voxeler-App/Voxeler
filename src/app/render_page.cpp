@@ -382,7 +382,7 @@ void RenderPage::look_controls() {
         if (s.ground) color("Color##ground", s.ground_color);
         int backdrop = static_cast<int>(s.backdrop);
         ImGui::SetNextItemWidth(-kLabels);
-        const bool changed = ImGui::Combo("Behind", &backdrop, "Sky\0Color\0Transparent\0");
+        const bool changed = ImGui::Combo("Behind", &backdrop, "Sky\0Color\0Transparent\0Same as ground\0");
         s.backdrop = static_cast<Backdrop>(backdrop);
         once(changed);
         if (s.backdrop == Backdrop::Color) color("Color##backdrop", s.backdrop_color);

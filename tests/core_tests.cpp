@@ -1131,6 +1131,7 @@ TEST_CASE("every render setting survives a round trip") {
     CHECK(with_render_settings({}, r) == with_render_settings({}, s));
     CHECK(r.fog_color.y == doctest::Approx(0.4f).epsilon(0.01));
     CHECK(r.backdrop == Backdrop::Transparent);
+    for (const Backdrop b : {Backdrop::Sky, Backdrop::Color, Backdrop::Transparent, Backdrop::Ground}) CHECK(render_settings_from(with_render_settings(with_render_settings({}, s), {.backdrop = b})).backdrop == b);
     CHECK(r.scatter_bounces == 9);
     CHECK(r.blades == 6);
     CHECK(r.show_edges);
@@ -1199,6 +1200,19 @@ TEST_CASE("a look changes the light and nothing else") {
         const RenderSettings loaded = render_settings_from(with_render_settings({}, lit));
         CHECK(with_look(loaded, look) == loaded);
     }
+}
+
+TEST_CASE("each look has the backdrop that suits it, unless another was chosen") {
+    for (const auto& [look, backdrop] : {std::pair{Look::Studio, Backdrop::Ground}, std::pair{Look::Daylight, Backdrop::Sky}, std::pair{Look::Sunset, Backdrop::Sky}, std::pair{Look::Night, Backdrop::Ground}}) {
+        for (const Backdrop before : {Backdrop::Sky, Backdrop::Ground}) CHECK(with_look({.backdrop = before}, look).backdrop == backdrop);
+        for (const Backdrop chosen : {Backdrop::Color, Backdrop::Transparent}) CHECK(with_look({.backdrop = chosen}, look).backdrop == chosen);
+    }
+}
+
+TEST_CASE("only files without render settings get the usual ones") {
+    CHECK(render_settings_from({}) == usual_settings());
+    CHECK(usual_settings() == with_look({}, Look::Studio));
+    CHECK(render_settings_from({{{"_type", "_inf"}}}) == RenderSettings{});
 }
 
 TEST_CASE("flat stamps") {
