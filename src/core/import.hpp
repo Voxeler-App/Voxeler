@@ -9,6 +9,8 @@
 
 namespace vxl {
 
+inline constexpr size_t kMaxVoxels = size_t{1} << 25;  // of one import, 512 MB
+
 struct ColoredVoxel {
     Vec3i cell;
     Rgba color;

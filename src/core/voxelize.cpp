@@ -1,6 +1,7 @@
 #include "voxelize.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 #include "mesh.hpp"
@@ -12,7 +13,7 @@ namespace {
 
 using Point = std::array<double, 3>;
 
-constexpr size_t kMaxPoints = size_t{1} << 25, kMaxSamples = size_t{1} << 26;
+constexpr size_t kMaxPoints = size_t{1} << 25;
 constexpr size_t kMaxCorners = 4096;  // of one face
 
 bool is_option_value(const std::string& word) {
@@ -113,6 +114,21 @@ ColoredVoxel voxel_of(uint64_t sample) {
     return {{part(24, 0xfff), part(36, 0xfff), part(48, 0xfff)}, {static_cast<uint8_t>(part(16, 0xff)), static_cast<uint8_t>(part(8, 0xff)), static_cast<uint8_t>(part(0, 0xff)), 255}};
 }
 
+// What one worker found.
+struct Samples {
+    std::vector<uint64_t> found;
+    size_t counted = 0;  // in the total of all workers
+};
+// Adds to the total only now and then, since the workers share it. False once there are too many.
+bool has_room(Samples& s, std::atomic<size_t>& total) {
+    constexpr size_t kTogether = 4096;
+    if (s.found.size() - s.counted >= kTogether) {
+        total += s.found.size() - s.counted;
+        s.counted = s.found.size();
+    }
+    return total <= kMaxVoxels;
+}
+
 struct Voxelizer {
     const ColoredMesh& mesh;
     std::vector<const std::vector<Image>*> pictures;  // by surface
@@ -120,8 +136,8 @@ struct Voxelizer {
     double scale;
     std::array<int, 3> size;
 
-    // Marks a cell wherever a line through the middle of cells, along any axis, meets the triangle.
-    void add(const ColoredMesh::Triangle& t, std::vector<uint64_t>& out) const {
+    // Marks a cell wherever a line through the middle of cells, along any axis, meets the triangle. Stops when there are too many.
+    void add(const ColoredMesh::Triangle& t, Samples& out, std::atomic<size_t>& total) const {
         std::array<Point, 3> p;
         for (size_t i = 0; i < 3; ++i)
             for (int a = 0; a < 3; ++a) p[i][static_cast<size_t>(a)] = (static_cast<double>(mesh.points[static_cast<size_t>(t.points[i])][a]) - low[static_cast<size_t>(a)]) * scale;
@@ -134,6 +150,7 @@ struct Voxelizer {
             const auto [v0, v1] = std::minmax({p[0][v], p[1][v], p[2][v]});
             const auto [d0, d1] = std::minmax({p[0][axis], p[1][axis], p[2][axis]});
             for (int j = first_cell(v0); j <= std::min(last_cell(v1), size[v] - 1); ++j) {
+                if (!has_room(out, total)) return;
                 const double y = j + 0.5;
                 double u0 = 1e30, u1 = -1e30;
                 for (size_t i = 0; i < 3; ++i) {
@@ -150,7 +167,7 @@ struct Voxelizer {
                     cell[axis] = std::clamp(static_cast<int>(std::floor(depth - std::copysign(1e-3, normal[axis]))), 0, size[axis] - 1);
                     cell[u] = i, cell[v] = j;
                     const double second = ((x - p[0][u]) * f[v] - (y - p[0][v]) * f[u]) / normal[axis], third = (e[u] * (y - p[0][v]) - e[v] * (x - p[0][u])) / normal[axis];
-                    if (const Rgba c = color_at(t, picture, std::clamp(second, 0.0, 1.0), std::clamp(third, 0.0, 1.0)); c.a >= 128) out.push_back(sample_of(cell, c));
+                    if (const Rgba c = color_at(t, picture, std::clamp(second, 0.0, 1.0), std::clamp(third, 0.0, 1.0)); c.a >= 128) out.found.push_back(sample_of(cell, c));
                 }
             }
         }
@@ -315,21 +332,29 @@ std::vector<ColoredVoxel> voxels_from_mesh(const ColoredMesh& mesh, const std::m
     std::vector<uint64_t> samples;
     constexpr size_t kTogether = 256, kParts = 64;
     for (size_t first = 0; first < mesh.triangles.size(); first += kTogether * kParts) {
-        std::array<std::vector<uint64_t>, kParts> found;
+        std::array<Samples, kParts> parts;
+        std::atomic<size_t> total = samples.size();
         parallel_for(static_cast<int>(kParts), [&](int part) {
             const size_t from = first + static_cast<size_t>(part) * kTogether;
-            for (size_t i = from; i < std::min(from + kTogether, mesh.triangles.size()); ++i) to_voxels.add(mesh.triangles[i], found[static_cast<size_t>(part)]);
+            for (size_t i = from; i < std::min(from + kTogether, mesh.triangles.size()); ++i) to_voxels.add(mesh.triangles[i], parts[static_cast<size_t>(part)], total);
         });
-        for (const std::vector<uint64_t>& f : found) samples.insert(samples.end(), f.begin(), f.end());
-        if (samples.size() > kMaxSamples) throw ImportError("the mesh has too much surface. Import it at a smaller size");
+        for (Samples& part : parts) {
+            if (total > kMaxVoxels || samples.size() + part.found.size() > kMaxVoxels) throw ImportError("the mesh has too much surface. Import it at a smaller size");
+            samples.insert(samples.end(), part.found.begin(), part.found.end());
+            part = {};
+        }
     }
     std::sort(samples.begin(), samples.end());
 
+    const auto same_cell = [](uint64_t a, uint64_t b) { return a >> 24 == b >> 24; };
+    size_t cells = 0;
+    for (size_t i = 0; i < samples.size(); ++i) cells += i == 0 || !same_cell(samples[i], samples[i - 1]) ? 1 : 0;
     // Of several colors in a cell, the most frequent one.
     std::vector<ColoredVoxel> out;
+    out.reserve(cells);
     for (size_t i = 0; i < samples.size();) {
         size_t best = i, most = 0, at = i;
-        while (at < samples.size() && samples[at] >> 24 == samples[i] >> 24) {
+        while (at < samples.size() && same_cell(samples[at], samples[i])) {
             const size_t start = at;
             while (at < samples.size() && samples[at] == samples[start]) ++at;
             if (at - start > most) most = at - start, best = start;

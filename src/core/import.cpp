@@ -10,7 +10,6 @@
 namespace vxl {
 namespace {
 
-constexpr size_t kMaxVoxels = 32u << 20;
 constexpr int kMaxExtent = kMaxModelSize;
 
 void add_voxel(std::vector<ColoredVoxel>& out, const ColoredVoxel& v) {

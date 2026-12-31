@@ -539,6 +539,12 @@ TEST_CASE("meshes become thin, closed voxels of the right color") {
     CHECK_THROWS_AS(voxels_from_mesh(read_obj("v 0 0 0\nf 1 1 1\n", true), {}, 8), ImportError);
 }
 
+TEST_CASE("a mesh with too much surface is refused before it fills the memory") {
+    std::string text = "v 0 0 0\nv 1 0 0.9\nv 0 1 0.9\n";
+    for (int i = 0; i < 400; ++i) text += "f 1 2 3\n";
+    CHECK_THROWS_AS(voxels_from_mesh(read_obj(text, false), {}, 1024), ImportError);
+}
+
 TEST_CASE("damaged imports fail cleanly") {
     std::vector<std::vector<std::byte>> seeds{qubicle_file(false), qubicle_file(true)};
     const auto add_text = [&](const std::string& s) { const auto b = bytes_of(s); seeds.emplace_back(b.begin(), b.end()); };
