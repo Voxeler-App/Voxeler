@@ -25,6 +25,8 @@ public:
     // Keeps the texture alive until this frame is drawn.
     ImTextureID show(const gpu::TexturePtr& texture);
     void end_frame(const gpu::TexturePtr& target);
+    // After a failure of the device: the next frame uploads the letters again.
+    void forget_all();
 
 private:
     void update_texture(ImTextureData& data);

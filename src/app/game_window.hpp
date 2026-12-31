@@ -19,6 +19,7 @@ public:
     Save draw(UiBackend& ui);
     // True while the model does not match the settings yet.
     bool busy() const { return open_ && making_.valid(); }
+    void forget_picture() { drawn_.reset(); }
 
     const GameModel& model() const { return made_->model; }
     const GameTextures& textures() const { return made_->textures; }

@@ -322,9 +322,11 @@ private:
         friend bool operator==(const TracedScene& a, const TracedScene& b) { return a.objects == b.objects && (a.materials == b.materials || *a.materials == *b.materials); }
     };
     std::vector<Placed> placed(std::span<const Instance> instances) const;
+    void send_all_again();
+    int failures_ = 0;  // of the device, dealt with
     void show_palette();
     int objects_revision_ = -1, scene_revision_ = -1;
-    std::vector<Placed> shown_others_;
+    std::optional<std::vector<Placed>> shown_others_;
     std::optional<TracedScene> shown_scene_;
     std::optional<Palette> shown_palette_;
     Placement placement_;

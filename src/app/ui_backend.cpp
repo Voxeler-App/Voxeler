@@ -72,6 +72,15 @@ UiBackend::~UiBackend() {
     ImGui::DestroyContext();
 }
 
+void UiBackend::forget_all() {
+    for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
+        if (t->WantDestroyNextFrame || (t->Status != ImTextureStatus_OK && t->Status != ImTextureStatus_WantUpdates)) continue;
+        atlases_.erase(t->TexID);
+        t->SetTexID(ImTextureID_Invalid);
+        t->SetStatus(ImTextureStatus_WantCreate);
+    }
+}
+
 void UiBackend::feed(const platform::Event& event) {
     ImGuiIO& io = ImGui::GetIO();
     std::visit(Overloaded{

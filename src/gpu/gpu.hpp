@@ -90,15 +90,21 @@ struct Rows {
     int first = 0, count = 0;
 };
 
-// Seconds the GPU worked on a submission. 0 until it has finished, and where the GPU has no timer.
+// Seconds the GPU worked on a submission. 0 until it has finished, when it failed, and where the GPU has no timer.
 using WorkTime = std::shared_ptr<const std::atomic<double>>;
 
+// A submission can fail after it was sent. The next work or read_back then throws a GpuError, once. After that
+// the device works again, but every texture may hold anything until it is uploaded or drawn anew.
+// Only a lost device throws from then on.
 class Device {
 public:
     Device() = default;
     virtual ~Device() = default;
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
+
+    // Grows with every failure that was reported.
+    int failures() const { return failures_; }
 
     virtual TexturePtr create_texture(const TextureDesc& desc) = 0;
     // Samples nearest and does not blend.
@@ -121,6 +127,9 @@ public:
     virtual TexturePtr acquire_backbuffer(Vec3i window_pixels) = 0;
     virtual Format backbuffer_format() const = 0;
     virtual void present() = 0;
+
+protected:
+    int failures_ = 0;
 };
 
 // Opaque handles, so windowing code and gpu code never see each other's types.

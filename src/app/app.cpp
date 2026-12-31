@@ -255,7 +255,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
 
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
-    return playing_ || turning_ || (flying_ && drag_ == Drag::Orbit) || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
+    return playing_ || turning_ || (flying_ && drag_ == Drag::Orbit) || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
 }
 
 void App::load_interface_size() {
@@ -307,8 +307,24 @@ void App::show_palette() {
     renderer_.set_palette(*shown_palette_);
 }
 
+// A failure of the graphics device leaves nothing to rely on there.
+void App::send_all_again() {
+    failures_ = device_.failures();
+    ui_.forget_all();
+    games_.forget_picture();
+    objects_revision_ = scene_revision_ = -1;
+    shown_others_.reset();
+    shown_scene_.reset();
+    shown_palette_.reset();
+    shown_.reset();
+    live_.forget_shown();
+    renderer_.forget_all();
+    if (!sky_path_.empty()) renderer_.set_sky_image(read_hdr(sky_path_));
+}
+
 void App::draw_view() {
     refining_ = false;
+    if (failures_ != device_.failures()) send_all_again();
     if (!view_texture_) return;
     if (editor_.mode == Mode::Render) draw_render();
     else draw_sculpt();

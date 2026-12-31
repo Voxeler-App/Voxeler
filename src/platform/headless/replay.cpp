@@ -2,7 +2,7 @@
 //   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
 //   press LABEL | row LABEL (its name in a list) | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
-//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | fingers Y X (on a trackpad) | pinch SCALE | remember_view (for "expect moved": no, turned, aside, closer, away) | sign KEY TEXT (on the user's keyboard) | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
+//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | fingers Y X (on a trackpad) | pinch SCALE | remember_view (for "expect moved": no, turned, aside, closer, away) | sign KEY TEXT (on the user's keyboard) | break_gpu (the next command fails, and all textures are damaged) | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
 //     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
@@ -23,6 +23,7 @@
 
 #include "app/app.hpp"
 #include "app/ui_names.hpp"
+#include "core/errors.hpp"
 #include "core/paths.hpp"
 #include "core/tags.hpp"
 #include "core/vox_io.hpp"
@@ -74,9 +75,51 @@ public:
     std::map<platform::Key, std::string> signs;
 };
 
+// Fails when told to, as after a command that took the graphics chip too long.
+class FragileDevice final : public gpu::Device {
+public:
+    void break_now() {
+        broken_ = true;
+        for (const std::weak_ptr<gpu::Texture>& known : textures_)
+            if (const gpu::TexturePtr texture = known.lock()) real_->upload_all(texture, std::vector(gpu::texture_bytes(texture->desc()), std::byte{0x3f}));
+    }
+
+    gpu::TexturePtr create_texture(const gpu::TextureDesc& desc) override {
+        gpu::TexturePtr texture = real_->create_texture(desc);
+        textures_.push_back(texture);
+        return texture;
+    }
+    gpu::PipelinePtr create_fullscreen_pipeline(const gpu::PipelineDesc& desc) override { return real_->create_fullscreen_pipeline(desc); }
+    gpu::PipelinePtr create_ui_pipeline(const gpu::PipelineDesc& desc) override { return real_->create_ui_pipeline(desc); }
+    void upload(const gpu::TexturePtr& texture, std::span<const gpu::TexelBlock> blocks) override { working().upload(texture, blocks); }
+    void draw_fullscreen(std::span<const gpu::TexturePtr> targets, const gpu::Pipeline& pipeline, std::span<const gpu::TexturePtr> inputs,
+                         std::span<const std::byte> uniforms, std::optional<gpu::Rows> rows) override {
+        working().draw_fullscreen(targets, pipeline, inputs, uniforms, rows);
+    }
+    void draw_ui(const gpu::TexturePtr& target, const gpu::Pipeline& pipeline, const gpu::UiDraw& draw) override { working().draw_ui(target, pipeline, draw); }
+    gpu::WorkTime submit() override { return real_->submit(); }
+    std::vector<std::byte> read_back(const gpu::TexturePtr& texture) override { return working().read_back(texture); }
+    gpu::TexturePtr acquire_backbuffer(Vec3i window_pixels) override { return real_->acquire_backbuffer(window_pixels); }
+    gpu::Format backbuffer_format() const override { return real_->backbuffer_format(); }
+    void present() override { real_->present(); }
+
+private:
+    gpu::Device& working() {
+        if (std::exchange(broken_, false)) {
+            ++failures_;
+            throw GpuError("the graphics chip gave up");
+        }
+        return *real_;
+    }
+
+    std::unique_ptr<gpu::Device> real_ = gpu::create_offscreen_device();
+    std::vector<std::weak_ptr<gpu::Texture>> textures_;
+    bool broken_ = false;
+};
+
 class Replay {
 public:
-    Replay() : device_(gpu::create_offscreen_device()) {
+    Replay() {
         resize(1280, 800, 1.0f);
         start();
     }
@@ -106,6 +149,8 @@ public:
         } else if (command == "setting") {
             const std::string name = read<std::string>(in);
             host_.settings[name] = rest_of(in);
+        } else if (command == "break_gpu") {
+            device_.break_now();
         } else if (command == "quit") {
             app_->handle(platform::QuitRequest{});
         } else if (command == "wait") {
@@ -202,7 +247,7 @@ public:
             for (int i = read<int>(in); i > 1; --i) draw();
         } else if (command == "shot") {
             draw();
-            std::vector<std::byte> pixels = device_->read_back(target_);
+            std::vector<std::byte> pixels = device_.read_back(target_);
             for (size_t i = 0; i < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);
             write_file(read<std::string>(in), png_bytes(target_->desc().size.x, target_->desc().size.y, pixels));
             return;
@@ -288,7 +333,7 @@ private:
     }
 
     void start() {
-        app_.emplace(*device_, host_);
+        app_.emplace(device_, host_);
         track_widgets(true);
         // Docked panels take a few frames to appear.
         for (int i = 0; i < 3; ++i) draw();
@@ -297,18 +342,18 @@ private:
         platform::FrameInfo later = info_;
         later.seconds = seconds;
         app_->frame(target_, later);
-        device_->submit();
+        device_.submit();
     }
 
     void resize(int w, int h, float scale) {
         info_ = {static_cast<float>(w), static_cast<float>(h), scale, 1.0 / 60.0};
         const auto pixels = [&](int units) { return static_cast<int>(static_cast<float>(units) * scale); };
-        target_ = device_->create_texture({{pixels(w), pixels(h), 1}, device_->backbuffer_format(), false, true});
+        target_ = device_.create_texture({{pixels(w), pixels(h), 1}, device_.backbuffer_format(), false, true});
     }
     void draw() {
         wants_more_ = app_->frame(target_, info_);
         ++frames_;
-        device_->submit();
+        device_.submit();
     }
 
     void drag(std::istringstream& in) {
@@ -414,7 +459,7 @@ private:
     }
 
     ScriptedHost host_;
-    std::unique_ptr<gpu::Device> device_;
+    FragileDevice device_;
     std::optional<App> app_;
     gpu::TexturePtr target_;
     platform::FrameInfo info_;

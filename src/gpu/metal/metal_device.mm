@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <string>
 
 #include "core/errors.hpp"
@@ -176,12 +177,15 @@ public:
         dispatch_semaphore_t free = free_;
         const std::shared_ptr<Report> report = report_;
         [commands_ addCompletedHandler:^(id<MTLCommandBuffer> done) {
-            // Submissions overlap, so count from the end of the previous one.
-            *time = std::max(done.GPUEndTime - std::max(done.GPUStartTime, report->end), 1e-9);
-            report->end = done.GPUEndTime;
-            if (done.error && !report->failed) {
-                report->reason = done.error.localizedDescription.UTF8String;
-                report->failed = true;
+            {
+                const std::scoped_lock alone(report->lock);
+                if (NSError* error = done.error) {
+                    report->failure = error.localizedDescription.UTF8String;
+                } else {
+                    // Submissions overlap, so count from the end of the previous one.
+                    *time = std::max(done.GPUEndTime - std::max(done.GPUStartTime, report->end), 1e-9);
+                    report->end = std::max(report->end, done.GPUEndTime);
+                }
             }
             dispatch_semaphore_signal(free);
         }];
@@ -233,15 +237,26 @@ public:
     }
 
 private:
-    // Shared with completion handlers, which run on another thread.
+    // Shared with completion handlers, which run on other threads.
     struct Report {
+        std::mutex lock;
         double end = 0.0;
-        std::string reason;  // written before failed
-        std::atomic<bool> failed = false;
+        std::optional<std::string> failure;  // not reported yet
     };
 
-    void check() const {
-        if (report_->failed) throw GpuError("Metal command failed: " + report_->reason);
+    std::optional<std::string> take_failure() {
+        const std::scoped_lock alone(report_->lock);
+        return std::exchange(report_->failure, std::nullopt);
+    }
+
+    void check() {
+        const std::optional<std::string> failure = take_failure();
+        if (!failure) return;
+        // What was sent since then may have failed with it, which is no news.
+        [last_ waitUntilCompleted];
+        take_failure();
+        ++failures_;
+        throw GpuError("Metal command failed: " + *failure);
     }
 
     id<MTLCommandBuffer> commands() {

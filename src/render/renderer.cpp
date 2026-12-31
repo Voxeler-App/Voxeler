@@ -95,11 +95,20 @@ Renderer::Renderer(gpu::Device& device, gpu::Format output_format) : device_(dev
     bloom_down_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::bloom_down_frag, {Format::RGBA32F}, 1});
     bloom_up_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::bloom_up_frag, {Format::RGBA32F}, 2});
     film_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::film_frag, {output_format}, 2});
-    upload_sky(picture_, {1, 1, {0.0f, 0.0f, 0.0f}});
     no_bloom_ = device.create_texture({{1, 1, 1}, Format::RGBA32F});
-    device.upload_all(no_bloom_, bytes(std::vector<Vec4>(1)));
     palette_ = device.create_texture({{256, 1, 1}, Format::RGBA8});
     materials_ = device.create_texture({{256, 2, 1}, Format::RGBA32F});
+    forget_all();
+}
+
+void Renderer::forget_all() {
+    device_.upload_all(no_bloom_, bytes(std::vector<Vec4>(1)));
+    upload_sky(picture_, {1, 1, {0.0f, 0.0f, 0.0f}});
+    has_sky_image_ = false;
+    baked_air_.reset();
+    model_bricks_ = {};
+    model_ = {};
+    set_palette({});
     set_model(nullptr, nullptr);
     const BrickMap nothing = brickmap_of_instances({}, {});
     set_surroundings(nothing);

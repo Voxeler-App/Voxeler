@@ -1,0 +1,30 @@
+# A command that fails on the graphics chip is reported once. Everything it may have damaged is sent again.
+size 1280 1600
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+move 1 1
+frames 5
+shot sculpt.png
+press Render
+press Sampling
+set Samples = 24
+frames 40
+expect resting yes
+shot render.png
+set Samples = 64
+break_gpu
+expect error yes
+key Escape
+frames 2
+expect error no
+set Samples = 24
+frames 40
+expect resting yes
+expect samples 24
+shot render_again.png
+same render.png render_again.png
+press Sculpt
+move 1 1
+frames 5
+shot sculpt_again.png
+same sculpt.png sculpt_again.png

@@ -79,6 +79,8 @@ private:
 class Renderer {
 public:
     Renderer(gpu::Device& device, gpu::Format output_format);
+    // After a failure of the device: everything has to be set again, and pictures start over.
+    void forget_all();
 
     // Edit view
     void set_palette(const Palette& palette);
