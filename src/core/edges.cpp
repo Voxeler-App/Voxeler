@@ -127,7 +127,7 @@ Patch dilated(const VoxelModel& model, int reach) {
     if (!content) return {{}, model};
     Vec3i size = model.size(), before;
     for (int a = 0; a < 3; ++a) {
-        const int room = kMaxModelSize - size[a];
+        const int room = longest_side(size, a) - size[a];
         before[a] = std::clamp(reach - content->lo[a], 0, room);
         size[a] += before[a] + std::clamp(content->hi[a] + reach - size[a], 0, room - before[a]);
     }

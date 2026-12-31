@@ -739,6 +739,16 @@ TEST_CASE("tags are added, renamed, joined and removed") {
     CHECK_THROWS_AS(with_renamed_tag(d, "garden", ""), InvalidArgument);
 }
 
+TEST_CASE("an object only grows as far as it can") {
+    const auto grown = [](Vec3i size, const Box& cells) {
+        const Patch p = with_room({{}, VoxelModel(size)}, cells);
+        return moved(p.voxels.box(), p.origin);
+    };
+    CHECK(grown({4, 4, 4}, {{-3, 1, 1}, {2, 9, 2}}) == Box{{-3, 0, 0}, {4, 9, 4}});
+    CHECK(grown({kMaxModelSize - 2, 4, 4}, {{-5, 0, 0}, {kMaxModelSize, 1, 1}}) == Box{{-2, 0, 0}, {kMaxModelSize - 2, 4, 4}});
+    CHECK(grown({4096, 4096, 2000}, {{0, -4, 0}, {4099, 1, 3000}}) == Box{{0, -4, 0}, {4099, 4096, 2044}});
+}
+
 TEST_CASE("filling closes exactly what cannot be reached from outside") {
     std::mt19937 rng(3);
     const Vec3i size{70, 40, 55}, one{1, 1, 1};
@@ -799,6 +809,9 @@ TEST_CASE("edges move by round distances") {
     CHECK(dilated(solid({4, 4, 4}, 3), 2).origin == Vec3i{-2, -2, -2});
     CHECK(dilated(with_box(VoxelModel({9, 9, 9}), {4, 4, 4}, {4, 4, 4}, 3), 2).voxels.size() == Vec3i{9, 9, 9});
     CHECK(dilated(solid({kMaxModelSize, 1, 3}, 3), 2).voxels.size() == Vec3i{kMaxModelSize, 5, 7});
+    VoxelModel widest({kMaxModelSize, kMaxModelSize, 128});
+    widest.set({9, 9, 127}, 1);
+    CHECK(dilated(widest, 2).voxels.size() == widest.size());
     // Everything selected has no edge.
     const VoxelModel block = solid({5, 5, 5}, 2), all = solid({5, 5, 5}, 1);
     CHECK(eroded_marks(block, all, 3) == all);

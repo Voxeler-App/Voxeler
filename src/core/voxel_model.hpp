@@ -16,6 +16,9 @@ inline constexpr int kMaxModelSize = 16384;
 // What the renderer can walk through, empty or not: 4096 x 4096 x 2048, or as much in another shape.
 inline constexpr int64_t kMaxModelSpace = int64_t{1} << 35;
 
+// How long one side may become while the others stay.
+constexpr int longest_side(Vec3i size, int axis) { return static_cast<int>(std::min(int64_t{kMaxModelSize}, kMaxModelSpace / (volume(size) / size[axis]))); }
+
 inline constexpr int kBlockSize = 16;
 inline constexpr size_t kMaxBlocks = size_t{1} << 17;  // 512 MB
 // Cells along x, then y, then z.

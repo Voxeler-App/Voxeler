@@ -133,10 +133,11 @@ VoxelModel cropped(const VoxelModel& model, const Box& kept) {
 
 Patch with_room(Patch patch, const Box& cells) {
     const Box now = moved(patch.voxels.box(), patch.origin);
-    Box grown = joined(now, cells);
+    Box grown = now;
     for (int a = 0; a < 3; ++a) {
-        grown.lo[a] = std::max(grown.lo[a], now.hi[a] - kMaxModelSize);
-        grown.hi[a] = std::min(grown.hi[a], grown.lo[a] + kMaxModelSize);
+        const int most = longest_side(grown.size(), a);
+        grown.lo[a] = std::max(std::min(now.lo[a], cells.lo[a]), now.hi[a] - most);
+        grown.hi[a] = std::min(std::max(now.hi[a], cells.hi[a]), grown.lo[a] + most);
     }
     if (grown == now) return patch;
     return {grown.lo, resized(patch.voxels, grown.size(), now.lo - grown.lo)};
