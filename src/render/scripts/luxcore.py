@@ -9,7 +9,7 @@ import time
 sys.path.insert(0, sys.argv[1])
 import pyluxcore
 
-from voxeler_scene import SCENE, absorption, ground_ply, kept_per_turn, parts, place, say
+from voxeler_scene import BRIGHTEST, GLASS_BOUNCES, SCENE, SMOOTH, WAX_TURNS, absorption, ground_ply, kept_per_turn, parts, place, say
 
 VIEW = SCENE["camera"]
 PASSES = SCENE["samples"]
@@ -46,7 +46,7 @@ def add_part(put, name, part, mesh):
         put(inside + "absorption", absorption(part))
         put(inside + "ior", part["refraction"])
         clear, matte = f"scene.materials.{name}clear.", f"scene.materials.{name}matte."
-        put(clear + "type", "glass" if part["roughness"] < 0.03 else "roughglass")
+        put(clear + "type", "glass" if part["roughness"] < SMOOTH else "roughglass")
         put(clear + "kr", [1.0, 1.0, 1.0])
         put(clear + "kt", [1.0, 1.0, 1.0])
         put(clear + "uroughness", rough)
@@ -126,8 +126,7 @@ def scene_properties():
 
 def config_properties():
     bounces = SCENE["bounces"]
-    # Every turn inside wax counts as a bounce.
-    turns = 64 if any(part["kind"] == "wax" for part in SCENE["parts"]) else 0
+    turns = WAX_TURNS if any(part["kind"] == "wax" for part in SCENE["parts"]) else 0
     properties = pyluxcore.Properties()
     settings = {
         "renderengine.type": "PATHCPU",
@@ -137,8 +136,8 @@ def config_properties():
         "path.pathdepth.total": bounces + 32 + turns,
         "path.pathdepth.diffuse": bounces + turns,
         "path.pathdepth.glossy": bounces,
-        "path.pathdepth.specular": bounces + 12,
-        "path.clamping.variance.maxvalue": 24.0,
+        "path.pathdepth.specular": bounces + GLASS_BOUNCES,
+        "path.clamping.variance.maxvalue": BRIGHTEST,
         "path.forceblackbackground.enable": not SCENE["open_sky"],
         "batch.haltspp": PASSES,
         "film.imagepipelines.0.0.type": "INTEL_OIDN" if SCENE["denoise"] else "NOP",

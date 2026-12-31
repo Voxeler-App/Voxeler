@@ -9,9 +9,20 @@ FOLDER = sys.argv[-1]
 with open(os.path.join(FOLDER, "scene.json"), encoding="utf-8") as file:
     SCENE = json.load(file)
 
+# The same as in Voxeler's own renderer, path_trace.frag.
+BRIGHTEST = 24.0  # of light by way of other surfaces. More would leave lone bright dots.
+SMOOTH = 0.03  # Below this roughness, surfaces are mirrors.
+# Crossing glass and turning inside wax count as bounces, which Voxeler does not limit the same way.
+GLASS_BOUNCES = 12
+WAX_TURNS = 64
+
 
 def say(kind, text):
-    print(f"@{kind} {text}", flush=True)
+    try:
+        print(f"@{kind} {text}", flush=True)
+    except BrokenPipeError:
+        # Voxeler is gone. Blender would go on without it.
+        os._exit(1)
 
 
 def place(name):
@@ -40,12 +51,15 @@ def parts():
             yield part, write_ply(f"part{i}.ply", corners.read(part["faces"] * 48))
 
 
-def ground_ply():
+def ground_corners():
     x, y, _ = SCENE["center"]
     # Voxels stand on it, so it lies a little lower than their undersides.
     reach, z = 200.0 * SCENE["size"], SCENE["ground"]["height"] - 2e-3
-    corners = [c for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)) for c in (x + a * reach, y + b * reach, z)]
-    return write_ply("ground.ply", struct.pack("<12f", *corners))
+    return [(x + a * reach, y + b * reach, z) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+
+def ground_ply():
+    return write_ply("ground.ply", b"".join(struct.pack("<3f", *corner) for corner in ground_corners()))
 
 
 def kept_per_turn(color):

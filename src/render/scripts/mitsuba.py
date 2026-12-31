@@ -2,7 +2,6 @@
 # Renders the scene Voxeler left in a folder with Mitsuba 3.
 import ctypes
 import math
-import os
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -11,12 +10,11 @@ import mitsuba as mi
 
 mi.set_variant("metal_ad_rgb", "cuda_ad_rgb", "llvm_ad_rgb", "scalar_rgb")
 
-from voxeler_scene import SCENE, absorption, ground_ply, kept_per_turn, parts, place, say
+from voxeler_scene import BRIGHTEST, GLASS_BOUNCES, SCENE, SMOOTH, WAX_TURNS, absorption, ground_ply, kept_per_turn, parts, place, say
 
 VIEW = SCENE["camera"]
-WAX_TURNS = 64
 WAX_SHINE = 0.08
-BRIGHTEST = max([24.0] + [part["light"] * max(part["color"]) for part in SCENE["parts"]])  # of one path. More would leave lone bright dots.
+LIMIT = max([BRIGHTEST] + [part["light"] * max(part["color"]) for part in SCENE["parts"]])  # of one path, which may see a lamp directly
 TURNS = 8  # at least, to see how much the light varies
 WAVE = 1 << 22  # paths at once
 
@@ -49,7 +47,7 @@ def shape_of(part, mesh):
         shape["bsdf"] = {"type": "twosided", "bsdf": {"type": "principled", "base_color": rgb(color), "metallic": part["metalness"], "roughness": part["roughness"], "specular": 0.0}}
     elif kind == "glass":
         surface = {"int_ior": max(part["refraction"], 1.01)}
-        surface |= {"type": "dielectric"} if part["roughness"] < 0.03 else {"type": "roughdielectric", "distribution": "ggx", "alpha": alpha}
+        surface |= {"type": "dielectric"} if part["roughness"] < SMOOTH else {"type": "roughdielectric", "distribution": "ggx", "alpha": alpha}
         shape["bsdf"] = surface if part["clarity"] >= 1.0 else {"type": "blendbsdf", "weight": part["clarity"], "matte": matte, "clear": surface}
         shape["interior"] = medium([0.0] * 3, absorption(part))
     elif kind == "wax":
@@ -117,7 +115,7 @@ class Seen(mi.SamplingIntegrator):
         if "ground" in SCENE and not SCENE["ground"]["shown"]:
             solid &= hit.shape != mi.ShapePtr(next(s for s in scene.shapes() if s.id() == "ground"))
         color, _ = self.inner.sample(scene, sampler, ray, medium, active & solid)
-        color = dr.minimum(dr.select(dr.isfinite(color), color, 0.0), BRIGHTEST)
+        color = dr.minimum(dr.select(dr.isfinite(color), color, 0.0), LIMIT)
         behind = 0.0
         if SCENE["open_sky"]:
             miss = dr.zeros(mi.SurfaceInteraction3f)
@@ -144,8 +142,7 @@ def save(tensor, name):
 def main():
     say("doing", "Building the scene")
     kinds = {part["kind"] for part in SCENE["parts"]}
-    # Crossing glass and turning inside wax count as bounces.
-    depth = SCENE["bounces"] + 1 + (12 if "glass" in kinds else 0) + (WAX_TURNS if "wax" in kinds else 0)
+    depth = SCENE["bounces"] + 1 + (GLASS_BOUNCES if "glass" in kinds else 0) + (WAX_TURNS if "wax" in kinds else 0)
     scene = {
         "type": "scene",
         "integrator": {"type": "seen", "inner": {"type": "volpath", "max_depth": depth, "rr_depth": SCENE["bounces"]}},

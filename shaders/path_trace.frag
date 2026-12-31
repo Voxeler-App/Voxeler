@@ -41,6 +41,8 @@ const float PI = 3.14159265;
 const float SPECULAR = -1.0;
 const uint METAL = 1u, GLASS = 2u, EMISSIVE = 3u, PLASTIC = 4u, WAX = 5u, GROUND = 256u;
 const int WAX_TURNS = 256;
+const float BRIGHTEST = 24.0;  // of light by many bounces. More comes as lone bright dots
+const float SMOOTH = 0.03;     // below this roughness, surfaces are mirrors
 
 uvec4 random_state;
 vec4 random() {
@@ -323,10 +325,9 @@ vec3 around(mat3 frame, vec2 u) {
 // How much one turn inside wax must keep for the whole to show this color. Kulla and Conty, 2017.
 vec3 kept_per_turn(vec3 color) { return 1.0 - exp(color * (-5.09406 + color * (2.61188 - color * 4.31805))); }
 
-// Light by many bounces is cut, as it comes in rare bright dots.
 vec3 limited(vec3 light, int depth) {
     float peak = max(light.r, max(light.g, light.b));
-    return depth == 0 || peak <= 24.0 ? light : light * (24.0 / peak);
+    return depth == 0 || peak <= BRIGHTEST ? light : light * (BRIGHTEST / peak);
 }
 
 // Lines between voxels, and where the surface bends.
@@ -455,7 +456,7 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
         bool interface_hit = air || (kind == GLASS && u.w < material(s.color, 1).x);
         if (interface_hit) {
             float rough = air ? material(medium, 0).y : look.y;
-            vec3 facet = rough < 0.03 ? vec3(0.0, 0.0, 1.0) : visible_normal(view, rough * rough, u.xy);
+            vec3 facet = rough < SMOOTH ? vec3(0.0, 0.0, 1.0) : visible_normal(view, rough * rough, u.xy);
             float ratio = refraction_of(medium) / refraction_of(s.color);
             float cosine = clamp(dot(view, facet), 0.0, 1.0);
             float sine2 = ratio * ratio * (1.0 - cosine * cosine);
@@ -497,7 +498,7 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
                     }
                 }
             }
-            bool mirror = lobe.kind == GLOSSY_LOBE && look.y < 0.03;
+            bool mirror = lobe.kind == GLOSSY_LOBE && look.y < SMOOTH;
             if (!mirror && medium == 0u) total += limited(weight * direct_light(s.point, s.outside, s.in_grid, frame, view, lobe), depth + scatters);
             vec3 local;
             if (mirror) {

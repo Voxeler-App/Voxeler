@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Renders the scene Voxeler left in a folder with Cycles, which comes as a part of Blender.
-import json
 import math
-import os
 import re
 import sys
 
@@ -11,17 +9,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-FOLDER = sys.argv[-1]
-with open(os.path.join(FOLDER, "scene.json"), encoding="utf-8") as file:
-    SCENE = json.load(file)
-
-
-def say(kind, text):
-    try:
-        print(f"@{kind} {text}", flush=True)
-    except BrokenPipeError:
-        # Voxeler is gone. Blender would go on without it.
-        os._exit(1)
+from voxeler_scene import BRIGHTEST, GLASS_BOUNCES, SCENE, ground_corners, place, say
 
 
 def tree_of(owner):
@@ -91,7 +79,7 @@ def add_faces(name, corners, material):
 
 
 def add_parts():
-    corners = np.fromfile(os.path.join(FOLDER, "corners.raw"), "<f4").reshape(-1, 3)
+    corners = np.fromfile(place("corners.raw"), "<f4").reshape(-1, 3)
     at = 0
     for i, part in enumerate(SCENE["parts"]):
         count = part["faces"] * 4
@@ -103,12 +91,7 @@ def add_ground():
     ground = SCENE.get("ground")
     if not ground:
         return
-    x, y, _ = SCENE["center"]
-    reach = 200.0 * SCENE["size"]
-    corners = np.array([(x + a * reach, y + b * reach, ground["height"]) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))], dtype=np.float32)
-    # Voxels stand on it, so it lies a little lower than their undersides.
-    corners[:, 2] -= 2e-3
-    plane = add_faces("ground", corners, material_of({"kind": "matte", "color": ground["color"]}, "ground"))
+    plane = add_faces("ground", np.array(ground_corners(), dtype=np.float32), material_of({"kind": "matte", "color": ground["color"]}, "ground"))
     plane.visible_camera = ground["shown"]
 
 
@@ -119,9 +102,9 @@ def add_fog():
     material = bpy.data.materials.new("fog")
     tree = tree_of(material)
     output = tree.nodes.new("ShaderNodeOutputMaterial")
-    place = tree.nodes.new("ShaderNodeNewGeometry")
+    position = tree.nodes.new("ShaderNodeNewGeometry")
     split = tree.nodes.new("ShaderNodeSeparateXYZ")
-    tree.links.new(place.outputs["Position"], split.inputs[0])
+    tree.links.new(position.outputs["Position"], split.inputs[0])
 
     def math_node(kind, first, second):
         node = tree.nodes.new("ShaderNodeMath")
@@ -158,7 +141,7 @@ def add_lights():
     tree.links.new(light.outputs[0], output.inputs["Surface"])
     if "image" in SCENE["sky"]:
         image = tree.nodes.new("ShaderNodeTexEnvironment")
-        image.image = bpy.data.images.load(os.path.join(FOLDER, SCENE["sky"]["image"]))
+        image.image = bpy.data.images.load(place(SCENE["sky"]["image"]))
         tree.links.new(image.outputs["Color"], light.inputs["Color"])
     sun = SCENE.get("sun")
     if not sun:
@@ -238,11 +221,10 @@ def set_up():
         cycles.denoising_use_gpu = gpu
     bounces = SCENE["bounces"]
     cycles.diffuse_bounces = cycles.glossy_bounces = bounces
-    # Light needs several to cross glass, however few the rest gets.
-    cycles.transmission_bounces = bounces + 12
+    cycles.transmission_bounces = bounces + GLASS_BOUNCES
     cycles.volume_bounces = SCENE["scatter_bounces"]
-    cycles.max_bounces = bounces + 12
-    cycles.sample_clamp_indirect = 24.0
+    cycles.max_bounces = bounces + GLASS_BOUNCES
+    cycles.sample_clamp_indirect = BRIGHTEST
 
 
 STEP = re.compile(r"Sample (\d+)/(\d+)")
@@ -262,13 +244,13 @@ def save_picture():
     output.file_format = "OPEN_EXR"
     output.color_mode = "RGBA"
     output.color_depth = "32"
-    path = os.path.join(FOLDER, "picture.exr")
+    path = place("picture.exr")
     bpy.data.images["Render Result"].save_render(path)
     image = bpy.data.images.load(path)
     pixels = np.empty(SCENE["width"] * SCENE["height"] * 4, dtype=np.float32)
     image.pixels.foreach_get(pixels)
     rows = pixels.reshape(SCENE["height"], -1)[::-1]
-    rows.astype("<f4").tofile(os.path.join(FOLDER, "picture.raw"))
+    rows.astype("<f4").tofile(place("picture.raw"))
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
