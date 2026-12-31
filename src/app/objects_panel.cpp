@@ -21,7 +21,7 @@ const std::string& App::label_of(int node) {
 void App::objects_panel() {
     ImGui::BeginDisabled(editor_.active_node() < 0);
     if (icon_choice(Icon::Move, "Move##object", arranging(), column_width(1))) toggle_moving();
-    ImGui::SetItemTooltip("Drag objects around the scene (Q)");
+    ImGui::SetItemTooltip("%s", keys_.help("Drag objects around the scene", Command::MoveObjects).c_str());
     ImGui::EndDisabled();
     object_actions();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.11f, 0.12f, 0.14f, 1.0f});
@@ -37,7 +37,7 @@ void App::objects_panel() {
     ImGui::BeginDisabled(editor_.active_node() < 0);
     bool alone = editor_.alone();
     if (ImGui::Checkbox("Only this object", &alone)) editor_.set_alone(alone);
-    ImGui::SetItemTooltip("Hide the others while you work (Tab)");
+    ImGui::SetItemTooltip("%s", keys_.help("Hide the others while you work", Command::OnlyThis).c_str());
     ImGui::EndDisabled();
 }
 
@@ -130,6 +130,17 @@ void App::tag_row(int node) {
     ImGui::Dummy({ImGui::GetFrameHeight(), 0.0f});
 }
 
+bool App::any_shown(std::span<const int> nodes) const {
+    return std::any_of(nodes.begin(), nodes.end(), [&](int n) { return !is_hidden(transform_node(editor_.document(), n).attributes); });
+}
+
+void App::toggle_shown(std::span<const int> nodes) {
+    const bool shown = any_shown(nodes);
+    Document next = editor_.document();
+    for (const int n : nodes) next = with_visibility(next, n, !shown);
+    editor_.apply(std::move(next));
+}
+
 std::vector<int> App::meant_with(int node) const {
     const std::vector<int>& selected = editor_.selected_nodes();
     return std::find(selected.begin(), selected.end(), node) == selected.end() ? std::vector<int>{node} : selected;
@@ -145,12 +156,8 @@ void App::tag_menu(int node, const std::string& tag) {
     }
     ImGui::SetItemTooltip("Enter renames it on every object");
     const std::vector<int> tagged = tagged_nodes(editor_.document(), tag);
-    const bool shown = std::any_of(tagged.begin(), tagged.end(), [&](int n) { return !is_hidden(transform_node(editor_.document(), n).attributes); });
-    if (ImGui::MenuItem(shown ? "Hide all with this tag" : "Show all with this tag")) {
-        Document next = editor_.document();
-        for (const int n : tagged) next = with_visibility(next, n, !shown);
-        editor_.apply(std::move(next));
-    }
+    const bool shown = any_shown(tagged);
+    if (ImGui::MenuItem(shown ? "Hide all with this tag" : "Show all with this tag")) toggle_shown(tagged);
     const std::vector<int> meant = meant_with(node);
     if (ImGui::MenuItem(meant.size() > 1 ? "Remove from selected" : "Remove from this one")) editor_.apply(without_tag(editor_.document(), meant, tag));
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
@@ -330,7 +337,7 @@ void App::combine_controls() {
         if (tool_tile(e.icon, e.label, false, width)) editor_.combine_selected(e.how);
         std::string help = e.help;
         if (const size_t at = help.find("%s"); at != std::string::npos) help.replace(at, 2, first);
-        explain(help.c_str());
+        explain(e.how == Boolean::Union ? keys_.help(help.c_str(), Command::Union).c_str() : help.c_str());
     }
 }
 

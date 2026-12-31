@@ -89,6 +89,7 @@ App::App(gpu::Device& device, platform::Host& host)
     apply_theme();
     guarded([&] { backup_.look_for_left_over(); });
     guarded([&] { load_interface_size(); });
+    guarded([&] { keys_.restore(host_.load_setting("shortcuts")); });
     guarded([&] {
         std::istringstream hidden(host_.load_setting("hidden_panels"));
         for (std::string name; std::getline(hidden, name);) hidden_panels_.insert(name);
@@ -233,6 +234,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     dialogs();
     recovery_dialog();
     import_dialog();
+    keys_dialog();
     guarded_ui([&] { export_game(games_.draw(ui_)); });
     update_title();
     guarded([&] { draw_view(); });

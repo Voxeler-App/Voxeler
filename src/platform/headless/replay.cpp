@@ -2,10 +2,10 @@
 //   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
 //   press LABEL | row LABEL (its name in a list) | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
-//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | wait SECONDS | quit | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
+//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
-//     undo|mode|tool|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
+//     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
 // X and Y are window units, or percentages of the view ("50% 40%") or of the widget.
 // "@/" at the start of a path is the folder of the script.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
@@ -98,6 +98,9 @@ public:
             host_.fetch_script = read<std::string>(in);
         } else if (command == "python") {
             std::filesystem::copy_file(read<std::string>(in), host_.own_renderers / "python/bin/python3", std::filesystem::copy_options::overwrite_existing);
+        } else if (command == "setting") {
+            const std::string name = read<std::string>(in);
+            host_.settings[name] = rest_of(in);
         } else if (command == "quit") {
             app_->handle(platform::QuitRequest{});
         } else if (command == "wait") {
@@ -351,6 +354,10 @@ private:
         if (what == "nodes") return std::to_string(e.selected_nodes().size());
         if (what == "undo") return e.can_undo() ? "yes" : "no";
         if (what == "tool") return e.brush.tool == Tool::Object ? "object" : (is_brush(e.brush.tool) ? "brush" : "selector");
+        if (what == "holding") {
+            constexpr std::array kNames{"pen", "box", "line", "face", "region", "stamp", "area", "linked", "same_color", "move", "pick", "object"};
+            return kNames.at(static_cast<size_t>(e.brush.tool));
+        }
         if (what == "mode") return e.mode == Mode::Sculpt ? "sculpt" : "render";
         if (what == "title") return host_.title;
         const auto text = [](Vec3i v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); };

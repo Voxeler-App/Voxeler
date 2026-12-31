@@ -84,7 +84,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
 add_library(voxeler_app STATIC src/app/app.cpp src/app/backup.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
-  src/app/objects_panel.cpp src/app/render_panel.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
+  src/app/objects_panel.cpp src/app/render_panel.cpp src/app/shortcuts.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
 

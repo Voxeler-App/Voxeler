@@ -1,0 +1,84 @@
+# Change shortcuts, take keys from another command, keep them, and reset. Hide, turn and merge objects by key.
+size 1280 1000
+key V
+expect holding pen
+press Edit
+press Shortcuts...
+frames 2
+shot shortcuts.png
+press V##Voxel
+frames 2
+shot waiting.png
+key B
+frames 2
+shot taken.png
+key Escape
+frames 2
+key E
+expect holding same_color
+key B
+expect holding pen
+key L
+key V
+expect holding line
+restart
+key L
+key B
+expect holding pen
+
+# Escape gives up, Backspace takes the keys away.
+press Edit
+press Shortcuts...
+frames 2
+press L##Line
+key Escape
+press R##Erase
+key Backspace
+key Escape
+frames 2
+key L
+expect holding line
+key R
+key B
+click 49.0% 75.0%
+expect voxels 1
+chord Command+Z
+
+# Keys of the voxels and of whole objects may be the same.
+press Edit
+press Shortcuts...
+frames 2
+press Reset all
+frames 2
+key Escape
+frames 2
+key B
+expect holding box
+drag 0 45.4% 61.4% 62.4% 61.4%
+chord LeftShift+X
+expect size 32 32 32
+expect error no
+chord LeftShift+H
+frames 2
+expect shown 0
+chord LeftShift+H
+frames 2
+expect shown 1
+chord LeftShift+Z
+key Q
+chord Command+D
+expect instances 2
+drag 0 2% 5% 98% 97%
+expect nodes 2
+chord Command+E
+expect instances 1
+expect error no
+
+# A damaged setting is reported and ignored.
+setting shortcuts Voxel=Ctrl+Banana
+restart
+expect error yes
+key Escape
+key B
+expect holding box
+expect error no

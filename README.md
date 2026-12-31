@@ -38,6 +38,8 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Arrows, Page Up, Page Down | Nudge voxels, or objects with Q, by 1. With Shift by 8 |
 | Cmd/Ctrl + Z, C, X, V, A, D, I | Undo, copy, cut, paste, select all, deselect, invert the selection. With Q: D duplicates, G groups |
 | Cmd/Ctrl + Shift + Z, or Y | Redo |
+| Shift + H; Shift + X, Y, Z; Cmd/Ctrl + E | Hide or show the selected objects, turn them around an axis, merge them |
+| Edit menu, Shortcuts | Change any of these keys, except arrows, digits, Delete, Escape and what goes with the mouse |
 | Render page: left drag | Orbit, or turn and raise the sun while "Move sun" is on |
 | Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
 | View menu, Panels | Show or hide each panel |

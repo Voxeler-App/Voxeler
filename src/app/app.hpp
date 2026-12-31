@@ -7,6 +7,7 @@
 #include <numbers>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <variant>
 
@@ -18,6 +19,7 @@
 #include "live_render.hpp"
 #include "program_run.hpp"
 #include "renderer_download.hpp"
+#include "shortcuts.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
@@ -105,6 +107,9 @@ private:
     void add_tag_menu(int node, float top);
     // The selected objects when this is one of them.
     std::vector<int> meant_with(int node) const;
+    bool any_shown(std::span<const int> nodes) const;
+    // Hides all of them, or shows them when all are hidden.
+    void toggle_shown(std::span<const int> nodes);
     void object_controls();
     void voxel_controls();
     void object_size_controls();
@@ -132,7 +137,11 @@ private:
     void import_dialog();
     void dialogs();
     void shortcuts();
-    void sculpt_shortcuts();
+    bool reaches(Reach reach) const;
+    void run(Command command);
+    void object_keys();
+    void keys_dialog();
+    void take_keys();
 
     // View
     void view_panel(ImVec2 origin, ImVec2 size, float scale);
@@ -248,6 +257,10 @@ private:
     std::vector<std::filesystem::path> recent_;  // the last one first
     std::string title_;
     float interface_size_ = 1.0f;
+    Shortcuts keys_;
+    bool choosing_keys_ = false;
+    std::optional<Command> keys_for_;  // waits for its new keys
+    std::string keys_note_;
     int cursor_ = 0;
     bool finished_ = false;
     std::string error_;

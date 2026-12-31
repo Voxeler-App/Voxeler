@@ -4,17 +4,13 @@
 #include <span>
 #include <utility>
 
+#include <imgui_internal.h>
+
 #include "app.hpp"
 #include "core/paths.hpp"
 #include "render/image_io.hpp"
 #include "widgets.hpp"
 #include "workspace.hpp"
-
-#ifdef __APPLE__
-#define VOXELER_COMMAND "Cmd"
-#else
-#define VOXELER_COMMAND "Ctrl"
-#endif
 
 namespace vxl {
 namespace {
@@ -24,38 +20,41 @@ struct ToolEntry {
     const char* label;
     const char* help;
     Tool tool;
-    ImGuiKey key;
+    Command command;
 };
-constexpr std::array kBrushes{ToolEntry{Icon::Voxel, "Voxel", "Draw freely (V)", Tool::Pen, ImGuiKey_V},
-                              ToolEntry{Icon::Box, "Box", "Drag from corner to corner. Pull it onto a wall or other voxels to raise it (B)", Tool::Box, ImGuiKey_B},
-                              ToolEntry{Icon::Line, "Line", "Drag a line (L)", Tool::Line, ImGuiKey_L},
-                              ToolEntry{Icon::Face, "Face", "Click or pull a flat side (F)", Tool::Face, ImGuiKey_F},
-                              ToolEntry{Icon::Region, "Region", "Connected voxels of one color (H)", Tool::Region, ImGuiKey_H},
-                              ToolEntry{Icon::Stamp, "Stamp", "Place a drawing or a model (P)", Tool::Stamp, ImGuiKey_P}};
-constexpr std::array kSelectors{ToolEntry{Icon::Area, "Area", "Drag on screen (S). Shift adds, Alt removes", Tool::SelectArea, ImGuiKey_S},
-                                ToolEntry{Icon::Linked, "Linked", "Connected voxels of one color (W)", Tool::SelectRegion, ImGuiKey_W},
-                                ToolEntry{Icon::SameColor, "Color", "Every voxel of one color (E)", Tool::SelectColor, ImGuiKey_E},
-                                ToolEntry{Icon::Move, "Move", "Drag the selected voxels inside the object (M)", Tool::Move, ImGuiKey_M},
-                                ToolEntry{Icon::Pick, "Pick", "Take a color, or hold Alt (I)", Tool::PickColor, ImGuiKey_I}};
+constexpr std::array kBrushes{ToolEntry{Icon::Voxel, "Voxel", "Draw freely", Tool::Pen, Command::Voxel},
+                              ToolEntry{Icon::Box, "Box", "Drag from corner to corner. Pull it onto a wall or other voxels to raise it", Tool::Box, Command::Box},
+                              ToolEntry{Icon::Line, "Line", "Drag a line", Tool::Line, Command::Line},
+                              ToolEntry{Icon::Face, "Face", "Click or pull a flat side", Tool::Face, Command::Face},
+                              ToolEntry{Icon::Region, "Region", "Connected voxels of one color", Tool::Region, Command::Region},
+                              ToolEntry{Icon::Stamp, "Stamp", "Place a drawing or a model", Tool::Stamp, Command::Stamp}};
+constexpr std::array kSelectors{ToolEntry{Icon::Area, "Area", "Drag on screen. Shift adds, Alt removes", Tool::SelectArea, Command::Area},
+                                ToolEntry{Icon::Linked, "Linked", "Connected voxels of one color", Tool::SelectRegion, Command::Linked},
+                                ToolEntry{Icon::SameColor, "Color", "Every voxel of one color", Tool::SelectColor, Command::SameColor},
+                                ToolEntry{Icon::Move, "Move", "Drag the selected voxels inside the object", Tool::Move, Command::Move},
+                                ToolEntry{Icon::Pick, "Pick", "Take a color, or hold Alt", Tool::PickColor, Command::Pick}};
 struct ActionEntry {
     Icon icon;
     const char* label;
     const char* help;
     Action action;
-    ImGuiKey key;
+    Command command;
 };
-constexpr std::array kActions{ActionEntry{Icon::Add, "Add", "Add voxels (T)", Action::Attach, ImGuiKey_T},
-                              ActionEntry{Icon::Erase, "Erase", "Remove voxels (R)", Action::Erase, ImGuiKey_R},
-                              ActionEntry{Icon::Paint, "Paint", "Recolor voxels (G)", Action::Paint, ImGuiKey_G},
-                              ActionEntry{Icon::Script, "Script", "Let a formula fill the shape (C)", Action::Script, ImGuiKey_C}};
+constexpr std::array kActions{ActionEntry{Icon::Add, "Add", "Add voxels", Action::Attach, Command::Add},
+                              ActionEntry{Icon::Erase, "Erase", "Remove voxels", Action::Erase, Command::Erase},
+                              ActionEntry{Icon::Paint, "Paint", "Recolor voxels", Action::Paint, Command::Paint},
+                              ActionEntry{Icon::Script, "Script", "Let a formula fill the shape", Action::Script, Command::Script}};
 
 }  // namespace
 
 void App::menu_bar() {
     if (!ImGui::BeginMainMenuBar()) return;
+    // Dear ImGui wants texts that last until the menu is drawn.
+    std::array<std::string, static_cast<size_t>(Command::Count)> texts;
+    const auto keys = [&](Command c) { return (texts[static_cast<size_t>(c)] = keys_.text(c)).c_str(); };
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("New", VOXELER_COMMAND "+N")) new_scene();
-        if (ImGui::MenuItem("Open...", VOXELER_COMMAND "+O")) open_dialog();
+        if (ImGui::MenuItem("New", keys(Command::New))) new_scene();
+        if (ImGui::MenuItem("Open...", keys(Command::Open))) open_dialog();
         if (ImGui::BeginMenu("Open recent", !recent_.empty())) {
             for (const std::filesystem::path& path : std::vector(recent_)) {
                 ImGui::PushID(to_utf8(path).c_str());
@@ -70,8 +69,8 @@ void App::menu_bar() {
             }
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Save", VOXELER_COMMAND "+S")) save();
-        if (ImGui::MenuItem("Save as...", VOXELER_COMMAND "+Shift+S")) save_as();
+        if (ImGui::MenuItem("Save", keys(Command::Save))) save();
+        if (ImGui::MenuItem("Save as...", keys(Command::SaveAs))) save_as();
         ImGui::Separator();
         if (ImGui::BeginMenu("Add")) {
             for (const auto& [label, type] : {std::pair{"Qubicle...", platform::FileType{"Qubicle model", "qb"}}, std::pair{"Points XYZ...", platform::FileType{"Point cloud", "xyz"}},
@@ -107,25 +106,27 @@ void App::menu_bar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
-        if (ImGui::MenuItem("Undo", VOXELER_COMMAND "+Z", false, editor_.can_undo())) editor_.undo();
-        if (ImGui::MenuItem("Redo", VOXELER_COMMAND "+Shift+Z", false, editor_.can_redo())) editor_.redo();
+        if (ImGui::MenuItem("Undo", keys(Command::Undo), false, editor_.can_undo())) editor_.undo();
+        if (ImGui::MenuItem("Redo", keys(Command::Redo), false, editor_.can_redo())) editor_.redo();
         ImGui::Separator();
         const bool sculpting = editor_.mode == Mode::Sculpt && !arranging() && editor_.active_node() >= 0, selected = sculpting && editor_.has_selection();
-        if (ImGui::MenuItem("Cut", VOXELER_COMMAND "+X", false, selected)) editor_.cut();
-        if (ImGui::MenuItem("Copy##edit", VOXELER_COMMAND "+C", false, selected)) editor_.copy();
-        if (ImGui::MenuItem("Paste", VOXELER_COMMAND "+V", false, sculpting && editor_.can_paste())) editor_.paste();
+        if (ImGui::MenuItem("Cut", keys(Command::Cut), false, selected)) editor_.cut();
+        if (ImGui::MenuItem("Copy##edit", keys(Command::Copy), false, selected)) editor_.copy();
+        if (ImGui::MenuItem("Paste", keys(Command::Paste), false, sculpting && editor_.can_paste())) editor_.paste();
         ImGui::Separator();
-        if (ImGui::MenuItem("Select all", VOXELER_COMMAND "+A", false, sculpting)) editor_.select_all();
-        if (ImGui::MenuItem("Deselect##edit", VOXELER_COMMAND "+D", false, selected)) editor_.clear_selection();
-        if (ImGui::MenuItem("Invert selection", VOXELER_COMMAND "+I", false, editor_.mode == Mode::Sculpt && editor_.active_node() >= 0)) invert_selection();
+        if (ImGui::MenuItem("Select all", keys(Command::SelectAll), false, sculpting)) editor_.select_all();
+        if (ImGui::MenuItem("Deselect##edit", keys(Command::Deselect), false, selected)) editor_.clear_selection();
+        if (ImGui::MenuItem("Invert selection", keys(Command::Invert), false, editor_.mode == Mode::Sculpt && editor_.active_node() >= 0)) invert_selection();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Shortcuts...")) choosing_keys_ = true;
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
-        if (ImGui::MenuItem("Frame all", "Home")) frame_view();
-        if (ImGui::MenuItem("Frame object", ".", false, editor_.active_node() >= 0)) frame_object();
-        if (ImGui::MenuItem("Only this object", "Tab", editor_.alone(), editor_.active_node() >= 0)) editor_.set_alone(!editor_.alone());
+        if (ImGui::MenuItem("Frame all", keys(Command::FrameAll))) frame_view();
+        if (ImGui::MenuItem("Frame object", keys(Command::FrameObject), false, editor_.active_node() >= 0)) frame_object();
+        if (ImGui::MenuItem("Only this object", keys(Command::OnlyThis), editor_.alone(), editor_.active_node() >= 0)) editor_.set_alone(!editor_.alone());
         ImGui::Separator();
-        for (const auto& [label, key, projection] : {std::tuple{"Perspective", "O", Projection::Perspective}, std::tuple{"Orthographic", "O", Projection::Orthographic}, std::tuple{"Isometric", "", Projection::Isometric}})
+        for (const auto& [label, key, projection] : {std::tuple{"Perspective", keys(Command::Orthographic), Projection::Perspective}, std::tuple{"Orthographic", keys(Command::Orthographic), Projection::Orthographic}, std::tuple{"Isometric", "", Projection::Isometric}})
             if (ImGui::MenuItem(label, key, camera_.projection == projection)) camera_.projection = projection;
         ImGui::Separator();
         ImGui::MenuItem("Ground", nullptr, &editor_.ground);
@@ -201,14 +202,14 @@ void App::sculpt_tools() {
         const ActionEntry& e = kActions[i];
         if (i > 0) ImGui::SameLine();
         if (tool_tile(e.icon, e.label, is_brush(b.tool) && b.action == e.action, quarter)) choose_action(e.action);
-        ImGui::SetItemTooltip("%s", e.help);
+        ImGui::SetItemTooltip("%s", keys_.help(e.help, e.command).c_str());
     }
     const auto tiles = [&](std::span<const ToolEntry> entries) {
         for (size_t i = 0; i < entries.size(); ++i) {
             const ToolEntry& e = entries[i];
             if (i % 3) ImGui::SameLine();
             if (tool_tile(e.icon, e.label, b.tool == e.tool, third)) choose_tool(e.tool);
-            ImGui::SetItemTooltip("%s", e.help);
+            ImGui::SetItemTooltip("%s", keys_.help(e.help, e.command).c_str());
         }
     };
     ImGui::SeparatorText("Brush");
@@ -241,13 +242,13 @@ void App::sculpt_tools() {
     ImGui::SeparatorText("Select");
     tiles(kSelectors);
     ImGui::BeginDisabled(!editor_.has_selection());
-    if (icon_button(Icon::Copy, "Copy (" VOXELER_COMMAND "+C)##selection", quarter)) editor_.copy();
+    if (icon_button(Icon::Copy, (keys_.help("Copy", Command::Copy) + "##selection").c_str(), quarter)) editor_.copy();
     ImGui::SameLine();
     if (icon_button(Icon::Recolor, "Recolor", quarter)) editor_.recolor_selected();
     ImGui::SameLine();
     if (icon_button(Icon::Trash, "Delete (Del)##selection", quarter)) editor_.delete_selected();
     ImGui::SameLine();
-    if (icon_button(Icon::Deselect, "Deselect (" VOXELER_COMMAND "+D)##selection", quarter)) editor_.clear_selection();
+    if (icon_button(Icon::Deselect, (keys_.help("Deselect", Command::Deselect) + "##selection").c_str(), quarter)) editor_.clear_selection();
     ImGui::EndDisabled();
 
     ImGui::SeparatorText("Mirror");
@@ -395,6 +396,63 @@ void App::recovery_dialog() {
     ImGui::EndPopup();
 }
 
+void App::keys_dialog() {
+    if (choosing_keys_) ImGui::OpenPopup("Shortcuts");
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Shortcuts", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    constexpr float kColumn = 300.0f, kKeys = 130.0f;
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    choosing_keys_ = false;
+    const bool waiting = keys_for_.has_value(), escape = ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (waiting) take_keys();
+    if (ImGui::BeginChild("commands", {std::min(3.0f * kColumn + 60.0f, screen.x * 0.9f), std::min(600.0f, screen.y * 0.75f)}) && begin_groups(kColumn)) {
+        const char* section = "";
+        for (int i = 0; i < static_cast<int>(Command::Count); ++i) {
+            const Command command = static_cast<Command>(i);
+            const CommandInfo& info = info_of(command);
+            if (command == Command::New || command == Command::Add || command == Command::MoveObjects) next_group();
+            if (std::string(section) != info.section) ImGui::SeparatorText(section = info.section);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(info.name);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - kKeys);
+            const bool chosen = keys_for_ == command;
+            if (choice(((chosen ? "Press keys" : keys_.text(command)) + "##" + info.name).c_str(), chosen, {kKeys, 0.0f})) {
+                keys_for_ = command;
+                keys_note_.clear();
+            }
+        }
+        end_groups();
+    }
+    ImGui::EndChild();
+    ImGui::TextDisabled("%s", !keys_note_.empty() ? keys_note_.c_str() : (keys_for_ ? "Backspace leaves it without keys, Escape cancels" : "Click one to change it"));
+    if (ImGui::Button("Reset all", {120.0f, 0.0f})) {
+        keys_.reset();
+        keys_for_.reset();
+        keys_note_ = "All as they were at first";
+        guarded([&] { host_.save_setting("shortcuts", keys_.saved()); });
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close", {120.0f, 0.0f}) || (escape && !waiting)) {
+        keys_for_.reset();
+        keys_note_.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void App::take_keys() {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) return keys_for_.reset();
+    ImGuiKeyChord chord = ImGuiKey_None;
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
+        if (is_free_key(static_cast<ImGuiKey>(k)) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false)) chord = k | ImGui::GetIO().KeyMods;
+    if (chord == ImGuiKey_None && !ImGui::IsKeyPressed(ImGuiKey_Backspace)) return;
+    const Command command = *keys_for_;
+    keys_for_.reset();
+    for (const Command lost : keys_.set(command, chord)) keys_note_ += (keys_note_.empty() ? "Taken from: " : ", ") + std::string(info_of(lost).name);
+    guarded([&] { host_.save_setting("shortcuts", keys_.saved()); });
+}
+
 void App::import_dialog() {
     if (importing_ && !pending_ && !backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Add file");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
@@ -433,52 +491,78 @@ void App::import_dialog() {
     ImGui::EndPopup();
 }
 
+bool App::reaches(Reach reach) const {
+    if (reach == Reach::Everywhere) return true;
+    if (editor_.mode != Mode::Sculpt) return false;
+    switch (reach) {
+        case Reach::AnObject: return editor_.active_node() >= 0;
+        case Reach::Voxels: return editor_.active_node() >= 0 && !arranging();
+        case Reach::Objects: return editor_.active_node() >= 0 && arranging();
+        default: return true;
+    }
+}
+
+void App::run(Command command) {
+    BrushSettings& b = editor_.brush;
+    switch (command) {
+        case Command::New: return new_scene();
+        case Command::Open: return open_dialog();
+        case Command::Save: save(); return;
+        case Command::SaveAs: save_as(); return;
+        case Command::Undo: return editor_.undo();
+        case Command::Redo:
+        case Command::RedoToo: return editor_.redo();
+        case Command::Cut: return editor_.cut();
+        case Command::Copy: return editor_.copy();
+        case Command::Paste: return editor_.paste();
+        case Command::SelectAll: return editor_.select_all();
+        case Command::Deselect: return editor_.clear_selection();
+        case Command::Invert: return invert_selection();
+        case Command::Smaller: b.size = std::max(1, b.size - 1); return;
+        case Command::Larger: b.size = std::min(32, b.size + 1); return;
+        case Command::MoveObjects: return toggle_moving();
+        case Command::Duplicate: return editor_.duplicate_nodes(false);
+        case Command::Group: return editor_.group_selected();
+        case Command::Hide: return toggle_shown(editor_.selected_nodes());
+        case Command::TurnX: return editor_.turn_nodes(quarter_turn(0));
+        case Command::TurnY: return editor_.turn_nodes(quarter_turn(1));
+        case Command::TurnZ: return editor_.turn_nodes(quarter_turn(2));
+        case Command::Union:
+            if (parts_of(editor_.document(), editor_.selected_nodes()).size() > 1) editor_.combine_selected(Boolean::Union);
+            return;
+        case Command::FrameAll: return frame_view();
+        case Command::FrameObject: return frame_object();
+        case Command::OnlyThis: return editor_.set_alone(!editor_.alone());
+        case Command::Orthographic: return toggle_projection();
+        default: break;
+    }
+    for (const ActionEntry& e : kActions)
+        if (e.command == command) choose_action(e.action);
+    for (const std::span<const ToolEntry> entries : {std::span<const ToolEntry>(kBrushes), std::span<const ToolEntry>(kSelectors)})
+        for (const ToolEntry& e : entries)
+            if (e.command == command) choose_tool(e.tool);
+}
+
 void App::shortcuts() {
     if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) cancel_drag();
     if (drag_ != Drag::None) return;
-    const auto chord = [](ImGuiKeyChord c) { return ImGui::IsKeyChordPressed(c); };
-    if (chord(ImGuiMod_Ctrl | ImGuiKey_Z)) editor_.undo();
-    if (chord(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z) || chord(ImGuiMod_Ctrl | ImGuiKey_Y)) editor_.redo();
-    if (chord(ImGuiMod_Ctrl | ImGuiKey_S)) save();
-    if (chord(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) save_as();
-    if (chord(ImGuiMod_Ctrl | ImGuiKey_N)) new_scene();
-    if (chord(ImGuiMod_Ctrl | ImGuiKey_O)) open_dialog();
-    if (ImGui::IsKeyPressed(ImGuiKey_Home)) frame_view();
-    if (ImGui::IsKeyPressed(ImGuiKey_Period, false)) frame_object();
-    const ImGuiIO& io = ImGui::GetIO();
-    if (io.KeyCtrl || io.KeySuper) {
-        if (editor_.mode == Mode::Sculpt && editor_.active_node() >= 0 && chord(ImGuiMod_Ctrl | ImGuiKey_I)) invert_selection();
-        if (arranging()) {
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_D)) editor_.duplicate_nodes(false);
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_G)) editor_.group_selected();
-        } else if (editor_.mode == Mode::Sculpt && editor_.active_node() >= 0) {
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_C)) editor_.copy();
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_X)) editor_.cut();
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_V)) editor_.paste();
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_A)) editor_.select_all();
-            if (chord(ImGuiMod_Ctrl | ImGuiKey_D)) editor_.clear_selection();
-        }
-        return;
+    for (int i = 0; i < static_cast<int>(Command::Count); ++i) {
+        const Command command = static_cast<Command>(i);
+        const ImGuiKeyChord chord = keys_.of(command);
+        const CommandInfo& info = info_of(command);
+        if (chord == ImGuiKey_None || !reaches(info.reach) || !ImGui::IsKeyChordPressed(chord, info.repeats ? ImGuiInputFlags_Repeat : ImGuiInputFlags_None)) continue;
+        // One command can bring another within reach, such as moving objects.
+        return run(command);
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_O, false)) toggle_projection();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.KeyCtrl || io.KeySuper) return;
     for (int slot = 0; slot < 10; ++slot)
         if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + slot), false)) recall_view(slot);
-    if (editor_.mode == Mode::Sculpt) sculpt_shortcuts();
+    if (reaches(Reach::AnObject)) object_keys();
 }
 
-void App::sculpt_shortcuts() {
-    BrushSettings& b = editor_.brush;
-    for (const ActionEntry& e : kActions)
-        if (ImGui::IsKeyPressed(e.key, false)) choose_action(e.action);
-    for (const std::span<const ToolEntry> entries : {std::span<const ToolEntry>(kBrushes), std::span<const ToolEntry>(kSelectors)})
-        for (const ToolEntry& e : entries)
-            if (ImGui::IsKeyPressed(e.key, false)) choose_tool(e.tool);
-    if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) toggle_moving();
-    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) b.size = std::max(1, b.size - 1);
-    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) b.size = std::min(32, b.size + 1);
-    if (editor_.active_node() < 0) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) editor_.set_alone(!editor_.alone());
+void App::object_keys() {
     if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
         if (arranging()) editor_.delete_nodes();
         else editor_.delete_selected();
