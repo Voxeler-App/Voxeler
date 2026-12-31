@@ -143,7 +143,10 @@ void App::load_file(const std::filesystem::path& path) {
     else if (e == ".hdr") page_.use_sky_image(path);
     else if (e == ".qb") import_voxels(read_qubicle(read_file(path)), path);
     else if (e == ".png" || e == ".xyz" || e == ".ply" || e == ".obj") {
-        if (e == ".obj") mesh_size_ = usual_mesh_size(read_text(path));
+        if (e == ".obj") {
+            importing_mesh_ = read_obj(read_text(path));
+            mesh_size_ = usual_mesh_size(importing_mesh_);
+        }
         importing_ = path;
     }
     else if (e == ".gpl" || e == ".pal" || e == ".hex") apply_palette(palette_from_text(editor_.document().palette, read_small_text(path)));
@@ -170,35 +173,43 @@ void App::import_points(const std::filesystem::path& path) {
 }
 
 void App::import_mesh(const std::filesystem::path& path) {
-    ColoredMesh mesh = read_obj(read_text(path), mesh_y_up_);
+    ColoredMesh mesh = std::move(importing_mesh_);
+    if (mesh_y_up_) mesh = with_z_up(std::move(mesh));
+    std::map<std::string, std::optional<std::filesystem::path>> known;
     std::set<std::string> missing;
-    // Files it names are only taken from its own folder.
     const auto beside = [&](const std::string& name) {
-        std::string plain = name;
-        std::replace(plain.begin(), plain.end(), '\\', '/');
-        const std::filesystem::path relative = from_utf8(plain).lexically_normal();
-        const bool inside = relative.is_relative() && !relative.empty() && *relative.begin() != "..";
-        std::filesystem::path file = path.parent_path() / (inside ? relative : relative.filename());
-        if (std::filesystem::is_regular_file(file)) return std::optional(std::move(file));
-        missing.insert(name);
-        return std::optional<std::filesystem::path>{};
+        const auto [it, added] = known.try_emplace(name);
+        if (added) it->second = file_beside(path, name);
+        if (!it->second) missing.insert(name);
+        return it->second;
     };
+    std::set<std::filesystem::path> libraries, found;
     for (const std::string& name : std::vector(mesh.libraries))
-        if (const auto file = beside(name)) mesh = with_library(std::move(mesh), read_text(*file));
-    std::map<std::string, Image> pictures;
-    for (const MeshSurface& s : mesh.surfaces) {
-        if (s.picture.empty() || pictures.contains(s.picture)) continue;
+        if (const auto file = beside(name); file && libraries.insert(*file).second) mesh = with_library(std::move(mesh), read_small_text(*file));
+    for (MeshSurface& s : mesh.surfaces) {
+        if (s.picture.empty()) continue;
         const auto file = beside(s.picture);
         const std::string type = file ? extension_of(*file) : "";
-        if (type == ".png" || type == ".jpg" || type == ".jpeg") pictures[s.picture] = read_image(*file);
-        else missing.insert(s.picture);
+        if (type == ".png" || type == ".jpg" || type == ".jpeg") {
+            found.insert(*file);
+            s.picture = to_utf8(*file);
+        } else missing.insert(s.picture);
     }
-    Document doc = document_from_voxels(voxels_from_mesh(mesh, pictures, mesh_size_));
+    std::map<std::string, Image> pictures;
+    for (const std::filesystem::path& file : found) pictures[to_utf8(file)] = at_most(read_image(file), kMaxPicturePixels / found.size());
+    Document doc = document_from_voxels(voxels_from_mesh(mesh, std::move(pictures), mesh_size_));
     if (mesh_solid_) doc = with_model(doc, 0, filled(*doc.models.front()));
     add_document(doc, path);
     if (missing.empty()) return;
     std::string names;
-    for (const std::string& name : missing) names += "\n" + name;
+    size_t listed = 0;
+    for (const std::string& name : missing) {
+        if (listed++ == 10) {
+            names += "\nand " + std::to_string(missing.size() - 10) + " more";
+            break;
+        }
+        names += "\n" + name.substr(0, 100);
+    }
     throw ImportError("The mesh was added, but parts of it may have a plain color. These files are not beside it, or not PNG or JPEG:" + names);
 }
 

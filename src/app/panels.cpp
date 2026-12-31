@@ -431,6 +431,7 @@ void App::import_dialog() {
         const std::filesystem::path path = *std::exchange(importing_, std::nullopt);
         ImGui::CloseCurrentPopup();
         guarded([&] { action(path); });
+        importing_mesh_ = {};
     };
     ImGui::TextUnformatted(to_utf8(importing_->filename()).c_str());
     const ImVec2 wide{260.0f, 0.0f};

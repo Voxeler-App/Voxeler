@@ -427,7 +427,7 @@ TEST_CASE("an exported model comes back the same as a mesh") {
     m = with_box(m, {0, 0, 11}, {0, 0, 11}, 8);
     const Palette palette = starter_palette();
     const std::map<std::string, Image> pictures{{"colors.png", palette_image(palette)}};
-    const ColoredMesh mesh = with_library(read_obj(obj_text(greedy_mesh(m), "m.mtl"), true), mtl_text("colors.png"));
+    const ColoredMesh mesh = with_library(with_z_up(read_obj(obj_text(greedy_mesh(m), "m.mtl"))), mtl_text("colors.png"));
     CHECK(mesh.libraries == std::vector<std::string>{"m.mtl"});
     const std::vector<ColoredVoxel> voxels = voxels_from_mesh(mesh, pictures, 23);
     int wrong = 0;
@@ -490,7 +490,7 @@ TEST_CASE("a smooth mesh follows the voxels without their steps") {
     CHECK(pole > 40);
 
     // The file holds the same shape and colors.
-    const ColoredMesh back = with_library(read_obj(obj_text(mesh, "m.mtl"), true), mtl_text("colors.png"));
+    const ColoredMesh back = with_library(with_z_up(read_obj(obj_text(mesh, "m.mtl"))), mtl_text("colors.png"));
     CHECK(back.points.size() == mesh.points.size());
     const Palette palette = starter_palette();
     for (const ColoredVoxel& v : voxels_from_mesh(back, {{"colors.png", palette_image(palette)}}, 40)) CHECK((v.color == palette[3] || v.color == palette[4] || v.color == palette[5]));
@@ -501,15 +501,15 @@ TEST_CASE("meshes from Voxeler come back at their own size") {
     for (const Vec3i size : {Vec3i{3, 2, 1}, Vec3i{13, 40, 6}, Vec3i{2000, 3, 3}}) {
         const VoxelModel m = with_box(VoxelModel(size), {0, 0, 0}, size - Vec3i{1, 1, 1}, 4);
         const std::string text = obj_text(greedy_mesh(m), "m.mtl");
-        CHECK(usual_mesh_size(text) == std::max({size.x, size.y, size.z}));
-        CHECK(document_from_voxels(voxels_from_mesh(read_obj(text, true), {}, usual_mesh_size(text))).models.front()->size() == size);
+        CHECK(usual_mesh_size(read_obj(text)) == std::max({size.x, size.y, size.z}));
+        CHECK(document_from_voxels(voxels_from_mesh(with_z_up(read_obj(text)), {}, usual_mesh_size(read_obj(text)))).models.front()->size() == size);
     }
-    CHECK(usual_mesh_size(obj_text(mesh_of(with_box(VoxelModel({20, 20, 20}), {2, 2, 2}, {13, 9, 9}, 4)), "m.mtl")) == 12);
+    CHECK(usual_mesh_size(read_obj(obj_text(mesh_of(with_box(VoxelModel({20, 20, 20}), {2, 2, 2}, {13, 9, 9}, 4)), "m.mtl"))) == 12);
     // From elsewhere: a unit is often a meter, or a millimeter.
     const auto triangle = [](const std::string& side) { return "v 0 0 0\nv " + side + " 0 0\nv 0 1 0\nf 1 2 3\n"; };
-    CHECK(usual_mesh_size(triangle("2")) == 128);
-    CHECK(usual_mesh_size(triangle("180.2")) == 180);
-    CHECK(usual_mesh_size(triangle("90000")) == 128);
+    CHECK(usual_mesh_size(read_obj(triangle("2"))) == 128);
+    CHECK(usual_mesh_size(read_obj(triangle("180.2"))) == 180);
+    CHECK(usual_mesh_size(read_obj(triangle("90000"))) == 128);
 }
 
 TEST_CASE("meshes become thin, closed voxels of the right color") {
@@ -526,7 +526,7 @@ TEST_CASE("meshes become thin, closed voxels of the right color") {
             const auto at = [&](int x, int y) { return " " + std::to_string(y * kAround + x % kAround + 1); };
             ball += "f" + at(i, j) + at(i, j + 1) + at(i + 1, j + 1) + at(i + 1, j) + "\n";
         }
-    const std::vector<ColoredVoxel> voxels = voxels_from_mesh(read_obj(ball, true), {}, 40);
+    const std::vector<ColoredVoxel> voxels = voxels_from_mesh(with_z_up(read_obj(ball)), {}, 40);
     VoxelModel shell({40, 40, 40});
     for (const ColoredVoxel& v : voxels) {
         shell.set(v.cell, 1);
@@ -546,7 +546,7 @@ TEST_CASE("meshes become thin, closed voxels of the right color") {
     // z up, on its side, a hollow corner, a hole in the picture, and names with spaces.
     const std::string corner = "mtllib a b.mtl\nv 0 0 0\nv 4 0 0\nv 4 0 1\nv 1 0 1\nv 1 0 4\nv 0 0 4\nvt 0.25 0.5\nvt 0.75 0.5\nusemtl my red\nf 1/1 2/1 3/1 \\\n4/1 5/1 -1/1\n";
     const std::string library = "newmtl other\nKd 0 1 0\nnewmtl my red\nKd 1 0 0\nmap_Kd -s 1 1 1 -clamp on my picture 2.png\n";
-    const ColoredMesh l = with_library(read_obj(corner, false), library);
+    const ColoredMesh l = with_library(read_obj(corner), library);
     CHECK(l.libraries.front() == "a b.mtl");
     CHECK(l.surfaces.back().picture == "my picture 2.png");
     const std::vector<ColoredVoxel> plain = voxels_from_mesh(l, {}, 8);
@@ -557,35 +557,88 @@ TEST_CASE("meshes become thin, closed voxels of the right color") {
     }
     const Image half{2, 1, {{10, 20, 30, 255}, {0, 0, 0, 0}}};
     CHECK(voxels_from_mesh(l, {{"my picture 2.png", half}}, 8).front().color == Rgba{10, 20, 30, 255});
-    const ColoredMesh seen_through = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0.75 0.5\nusemtl my red\nf 1/1 2/1 3/1\n", false), library);
+    const ColoredMesh seen_through = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0.75 0.5\nusemtl my red\nf 1/1 2/1 3/1\n"), library);
     CHECK(voxels_from_mesh(seen_through, {{"my picture 2.png", half}}, 8).empty());
 
     // A detailed picture is averaged rather than picked at random.
     Image noise{256, 256, {}};
     for (int i = 0; i < 256 * 256; ++i) noise.pixels.push_back((i + i / 256) % 2 ? Rgba{255, 255, 255, 255} : Rgba{0, 0, 0, 255});
-    const ColoredMesh sheet = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl my red\nf 1/1 2/2 3/3 4/4\n", false), library);
+    const ColoredMesh sheet = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl my red\nf 1/1 2/2 3/3 4/4\n"), library);
     for (const ColoredVoxel& v : voxels_from_mesh(sheet, {{"my picture 2.png", noise}}, 16)) CHECK(std::abs(v.color.r - 128) < 3);
 
-    for (const char* bad : {"", "v 0 0 0\n", "v 0 0\nf 1 1 1\n", "v 0 0 0\nf 1 2 3\n", "v 0 0 0\nf 1 1\n", "v 0 0 nan\nf 1 1 1\n", "v 0 0 0\nf 1/2 1/2 1/2\n", "v 0 0 0\nf 0 0 0\n", "v 0 0 0\nf a b c\n", "v 0 0 0\nvt 1e300 0\nf 1 1 1\n", "v 0 0 0\nvt 0 inf\nf 1 1 1\n"}) CHECK_THROWS_AS(read_obj(bad, true), ImportError);
-    CHECK_THROWS_AS(voxels_from_mesh(read_obj("v 0 0 0\nf 1 1 1\n", true), {}, 8), ImportError);
+    for (const char* bad : {"", "v 0 0 0\n", "v 0 0\nf 1 1 1\n", "v 0 0 0\nf 1 2 3\n", "v 0 0 0\nf 1 1\n", "v 0 0 nan\nf 1 1 1\n", "v 0 0 0\nf 1/2 1/2 1/2\n", "v 0 0 0\nf 0 0 0\n", "v 0 0 0\nf a b c\n", "v 0 0 0\nvt 1e300 0\nf 1 1 1\n", "v 0 0 0\nvt 0 inf\nf 1 1 1\n"}) CHECK_THROWS_AS(read_obj(bad), ImportError);
+    CHECK_THROWS_AS(voxels_from_mesh(read_obj("v 0 0 0\nf 1 1 1\n"), {}, 8), ImportError);
 }
 
 TEST_CASE("faces of a mesh may leave out numbers and go on in the next line") {
     const std::string points = "v 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\n";
     for (const char* face : {"f 1 2 3\n", "f 1/ 2/ 3/\n", "f 1// 2// 3//\n", "f 1//1 2//1 3//1\n", "f 1 2 \\\n3\n", "f 1 2 \\\r\n3\r\n"}) {
         CAPTURE(face);
-        const ColoredMesh mesh = read_obj(points + face, false);
+        const ColoredMesh mesh = read_obj(points + face);
         REQUIRE(mesh.triangles.size() == 1);
         CHECK(mesh.triangles[0].points == std::array{0, 1, 2});
         CHECK(mesh.triangles[0].places == std::array{-1, -1, -1});
     }
-    for (const char* face : {"f 1/3 2/2 3/1\n", "f 1/3/ 2/2/ 3/1/\n"}) CHECK(read_obj(points + face, false).triangles.at(0).places == std::array{2, 1, 0});
+    for (const char* face : {"f 1/3 2/2 3/1\n", "f 1/3/ 2/2/ 3/1/\n"}) CHECK(read_obj(points + face).triangles.at(0).places == std::array{2, 1, 0});
+}
+
+TEST_CASE("files that a mesh names are only taken from its own folder") {
+    namespace fs = std::filesystem;
+    const fs::path top = fs::temp_directory_path() / "voxeler_beside_test";
+    fs::remove_all(top);
+    fs::create_directories(top / "mesh/pictures");
+    for (const char* file : {"secret.png", "mesh/a.png", "mesh/pictures/b.png"}) write_text(top / file, "x");
+    const fs::path mesh = top / "mesh/a.obj", folder = fs::canonical(top / "mesh");
+    for (const char* same : {"a.png", "./a.png", "pictures/../a.png", ".\\a.png", "/somewhere/else/a.png", "../a.png"}) {
+        CAPTURE(same);
+        CHECK(file_beside(mesh, same) == folder / "a.png");
+    }
+    CHECK(file_beside(mesh, "pictures\\b.png") == folder / "pictures/b.png");
+    for (const std::string& none : {std::string{}, std::string{"."}, std::string{"pictures"}, std::string{"c.png"}, std::string{"../secret.png"}, std::string(5000, 'a') + ".png"}) CHECK_FALSE(file_beside(mesh, none));
+#ifndef _WIN32
+    fs::create_symlink(top / "secret.png", top / "mesh/link.png");
+    fs::create_directory_symlink(top, top / "mesh/up");
+    fs::create_symlink(top / "mesh/a.png", top / "mesh/same.png");
+    CHECK_FALSE(file_beside(mesh, "link.png"));
+    CHECK_FALSE(file_beside(mesh, "up/secret.png"));
+    CHECK(file_beside(mesh, "same.png") == folder / "a.png");
+#endif
+    fs::remove_all(top);
+}
+
+TEST_CASE("large pictures of a mesh are halved until they fit") {
+    Image checkered{64, 16, {}};
+    for (int i = 0; i < 64 * 16; ++i) checkered.pixels.push_back((i + i / 64) % 2 ? Rgba{255, 0, 0, 255} : Rgba{0, 0, 255, 255});
+    CHECK(at_most(checkered, 64 * 16).pixels == checkered.pixels);
+    const Image small = at_most(checkered, 100);
+    CHECK(small.width == 16);
+    CHECK(small.height == 4);
+    CHECK(small.pixels == std::vector<Rgba>(64, Rgba{128, 0, 128, 255}));
+    CHECK(at_most(checkered, 0).pixels.size() == 1);
+}
+
+TEST_CASE("materials of a mesh are read in no time") {
+    std::string mesh = "v 0 0 0\nv 1 0 0\nv 0 0 1\n", library;
+    for (int i = 0; i < 30000; ++i) {
+        const std::string name = "m" + std::to_string(i) + "\n";
+        mesh += "usemtl " + name + "f 1 2 3\n";
+        library += "newmtl " + name + "Kd 1 0 0\n";
+    }
+    library += "map_Kd";
+    for (int i = 0; i < 300000; ++i) library += " -s 1";
+    library += " last one.png\n";
+    const auto start = std::chrono::steady_clock::now();
+    const ColoredMesh read = with_library(read_obj(mesh), library);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    CHECK(read.surfaces.size() == 30001);
+    CHECK(read.surfaces.back().color == Rgba{255, 0, 0, 255});
+    CHECK(read.surfaces.back().picture == "last one.png");
 }
 
 TEST_CASE("a mesh with too much surface is refused before it fills the memory") {
     std::string text = "v 0 0 0\nv 1 0 0.9\nv 0 1 0.9\n";
     for (int i = 0; i < 400; ++i) text += "f 1 2 3\n";
-    CHECK_THROWS_AS(voxels_from_mesh(read_obj(text, false), {}, 1024), ImportError);
+    CHECK_THROWS_AS(voxels_from_mesh(read_obj(text), {}, 1024), ImportError);
 }
 
 TEST_CASE("a face with thousands of corners is cut in no time") {
@@ -599,7 +652,7 @@ TEST_CASE("a face with thousands of corners is cut in no time") {
         face += " " + std::to_string(i + 1);
     }
     const auto start = std::chrono::steady_clock::now();
-    CHECK(read_obj(text + face + "\n", false).triangles.size() == kCorners - 2);
+    CHECK(read_obj(text + face + "\n").triangles.size() == kCorners - 2);
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 
     // A comb. Hollow corners stay hollow, whichever corner comes first.
@@ -608,7 +661,7 @@ TEST_CASE("a face with thousands of corners is cut in no time") {
         for (int i = 11; i >= 0; --i) comb += "v " + std::to_string(i) + (i % 2 ? " 9 0\n" : " 0 0\n");
         for (int i = 0; i < 14; ++i) around += " " + std::to_string((i + first) % 14 + 1);
         double area = 0.0;
-        const ColoredMesh mesh = read_obj(comb + around + "\n", false);
+        const ColoredMesh mesh = read_obj(comb + around + "\n");
         for (const ColoredMesh::Triangle& t : mesh.triangles) {
             const auto at = [&](size_t i) { return mesh.points[static_cast<size_t>(t.points[i])]; };
             const float twice = cross(at(1) - at(0), at(2) - at(0)).z;
@@ -646,7 +699,7 @@ TEST_CASE("damaged imports fail cleanly") {
             else if (kind < 4) read_ply(bytes, 0, false);
             else if (kind == 4) read_xyz(text, 0, false);
             else if (kind == 5) palette_from_text(starter_palette(), text);
-            else if (kind == 6) voxels_from_mesh(with_library(read_obj(text, true), text), {}, 40);
+            else if (kind == 6) voxels_from_mesh(with_library(read_obj(text), text), {}, 40);
             else run(text, small);
             ++accepted;
         } catch (const ImportError&) {

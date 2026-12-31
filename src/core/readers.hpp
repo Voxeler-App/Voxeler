@@ -78,9 +78,10 @@ public:
         while (*at_ && !std::isspace(static_cast<unsigned char>(*at_))) ++at_;
         return {start, at_};
     }
-    std::string rest() {
+    // Ends like a string of C, and is good until the next line.
+    std::string_view rest() {
         skip_spaces();
-        return at_;
+        return {at_, static_cast<size_t>(line_.data() + line_.size() - at_)};
     }
     std::optional<double> number() { return next_number(at_); }
     // Only one that begins right here, since what comes after a space is something else.

@@ -6,6 +6,7 @@
 
 #include "mesh.hpp"
 #include "parallel.hpp"
+#include "paths.hpp"
 #include "readers.hpp"
 
 namespace vxl {
@@ -17,10 +18,12 @@ constexpr size_t kMaxPoints = size_t{1} << 25;
 constexpr size_t kMaxCorners = 4096;  // of one face
 constexpr double kFar = 1e15;
 
-bool is_option_value(const std::string& word) {
+// Whether the text begins with a value of an option. The text must end like a string of C.
+bool is_option_value(std::string_view text) {
+    const std::string_view word = text.substr(0, text.find(' '));
     char* end = nullptr;
-    std::strtod(word.c_str(), &end);
-    return word == "on" || word == "off" || (!word.empty() && *end == '\0');
+    std::strtod(text.data(), &end);
+    return word == "on" || word == "off" || (!word.empty() && end == word.data() + word.size());
 }
 
 int surface_named(ColoredMesh& mesh, std::map<std::string, int>& known, const std::string& name) {
@@ -80,25 +83,27 @@ void add_face(ColoredMesh& mesh, std::vector<Corner> face, int surface) {
     add(face[0], face[1], face[2]);
 }
 
-// The picture, and the same at half the size, down to one pixel.
-std::vector<Image> shrunk_copies(const Image& picture) {
-    std::vector<Image> out{picture};
-    while (out.back().width > 1 || out.back().height > 1) {
-        const Image& from = out.back();
-        Image half{std::max(from.width / 2, 1), std::max(from.height / 2, 1), {}};
-        half.pixels.reserve(static_cast<size_t>(half.width) * static_cast<size_t>(half.height));
-        for (int y = 0; y < half.height; ++y)
-            for (int x = 0; x < half.width; ++x) {
-                std::array<int, 4> sum{};
-                for (const auto& [dx, dy] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
-                    const Rgba c = from.at(std::min(2 * x + dx, from.width - 1), std::min(2 * y + dy, from.height - 1));
-                    sum[0] += c.r * c.a, sum[1] += c.g * c.a, sum[2] += c.b * c.a, sum[3] += c.a;
-                }
-                const auto mean = [&](size_t i) { return static_cast<uint8_t>(sum[3] == 0 ? 0 : (sum[i] + sum[3] / 2) / sum[3]); };
-                half.pixels.push_back({mean(0), mean(1), mean(2), static_cast<uint8_t>((sum[3] + 2) / 4)});
+Image halved(const Image& from) {
+    Image half{std::max(from.width / 2, 1), std::max(from.height / 2, 1), {}};
+    half.pixels.reserve(static_cast<size_t>(half.width) * static_cast<size_t>(half.height));
+    for (int y = 0; y < half.height; ++y)
+        for (int x = 0; x < half.width; ++x) {
+            std::array<int, 4> sum{};
+            for (const auto& [dx, dy] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
+                const Rgba c = from.at(std::min(2 * x + dx, from.width - 1), std::min(2 * y + dy, from.height - 1));
+                sum[0] += c.r * c.a, sum[1] += c.g * c.a, sum[2] += c.b * c.a, sum[3] += c.a;
             }
-        out.push_back(std::move(half));
-    }
+            const auto mean = [&](size_t i) { return static_cast<uint8_t>(sum[3] == 0 ? 0 : (sum[i] + sum[3] / 2) / sum[3]); };
+            half.pixels.push_back({mean(0), mean(1), mean(2), static_cast<uint8_t>((sum[3] + 2) / 4)});
+        }
+    return half;
+}
+
+// The picture, and the same at half the size, down to one pixel.
+std::vector<Image> shrunk_copies(Image picture) {
+    std::vector<Image> out;
+    out.push_back(std::move(picture));
+    while (out.back().width > 1 || out.back().height > 1) out.push_back(halved(out.back()));
     return out;
 }
 
@@ -233,8 +238,9 @@ Extent extent_of(const ColoredMesh& mesh) {
 
 }  // namespace
 
-ColoredMesh read_obj(const std::string& text, bool y_is_up) {
+ColoredMesh read_obj(const std::string& text) {
     ColoredMesh mesh;
+    mesh.in_voxels = text.starts_with(kVoxelUnits);
     std::map<std::string, int> known;
     int surface = surface_named(mesh, known, "");
     Lines in(text);
@@ -255,7 +261,7 @@ ColoredMesh read_obj(const std::string& text, bool y_is_up) {
             }
             if (found < 3 || !std::all_of(v.begin(), v.begin() + 3, [](double x) { return std::abs(x) < kFar; })) in.fail("not a point");
             if (mesh.points.size() == kMaxPoints) in.fail("too many points");
-            mesh.points.push_back(y_is_up ? Vec3f{static_cast<float>(v[0]), static_cast<float>(-v[2]), static_cast<float>(v[1])} : Vec3f{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
+            mesh.points.push_back({static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
             if (found == 6 || !mesh.point_colors.empty()) {
                 mesh.point_colors.resize(mesh.points.size(), {200, 200, 200, 255});
                 if (found == 6) mesh.point_colors.back() = {channel_of(v[3] * 255.0), channel_of(v[4] * 255.0), channel_of(v[5] * 255.0), 255};
@@ -281,9 +287,9 @@ ColoredMesh read_obj(const std::string& text, bool y_is_up) {
             if (mesh.triangles.size() + face.size() > kMaxPoints) in.fail("too many faces");
             add_face(mesh, std::move(face), surface);
         } else if (what == "usemtl") {
-            surface = surface_named(mesh, known, in.rest());
+            surface = surface_named(mesh, known, std::string(in.rest()));
         } else if (what == "mtllib") {
-            mesh.libraries.push_back(in.rest());
+            mesh.libraries.emplace_back(in.rest());
         }
     }
     if (mesh.triangles.empty()) throw ImportError("the file has no faces");
@@ -292,43 +298,68 @@ ColoredMesh read_obj(const std::string& text, bool y_is_up) {
 }
 
 ColoredMesh with_library(ColoredMesh mesh, const std::string& text) {
+    std::map<std::string, size_t> known;
+    for (size_t i = 0; i < mesh.surfaces.size(); ++i) known.try_emplace(mesh.surfaces[i].name, i);
     MeshSurface* current = nullptr;
     Lines in(text);
     while (in.next()) {
         const std::string what = in.word();
         if (what == "newmtl") {
-            const std::string name = in.rest();
-            const auto it = std::find_if(mesh.surfaces.begin(), mesh.surfaces.end(), [&](const MeshSurface& s) { return s.name == name; });
-            current = it == mesh.surfaces.end() ? nullptr : &*it;
+            const auto it = known.find(std::string(in.rest()));
+            current = it == known.end() ? nullptr : &mesh.surfaces[it->second];
         } else if (what == "Kd" && current) {
             const auto r = in.number(), g = in.number(), b = in.number();
             if (r) current->color = {channel_of(*r * 255.0), channel_of(g.value_or(*r) * 255.0), channel_of(b.value_or(*r) * 255.0), 255};
         } else if (what == "map_Kd" && current) {
             // Options such as "-s 1 1 1" come before the name, which may have spaces.
-            std::string name = in.rest();
-            for (bool option = false; name.starts_with('-') || (option && is_option_value(name.substr(0, name.find(' ')))); name = in.rest()) option = true, in.word();
-            current->picture = name;
+            for (bool option = false; in.rest().starts_with('-') || (option && is_option_value(in.rest()));) option = true, in.word();
+            current->picture = in.rest();
         }
     }
     return mesh;
 }
 
-int usual_mesh_size(const std::string& text) {
+ColoredMesh with_z_up(ColoredMesh mesh) {
+    for (Vec3f& p : mesh.points) p = {p.x, -p.z, p.y};
+    return mesh;
+}
+
+std::optional<std::filesystem::path> file_beside(const std::filesystem::path& file, const std::string& name) {
+    std::string plain = name;
+    std::replace(plain.begin(), plain.end(), '\\', '/');
+    const std::filesystem::path relative = from_utf8(plain).lexically_normal();
+    const bool inside = !relative.has_root_path() && !relative.empty() && *relative.begin() != "..";
+    // Names that no file can have fail like those of files that are not there.
+    std::error_code problem;
+    const std::filesystem::path folder = std::filesystem::canonical(std::filesystem::absolute(file).parent_path(), problem);
+    if (problem) return std::nullopt;
+    const std::filesystem::path found = std::filesystem::canonical(folder / (inside ? relative : relative.filename()), problem);
+    if (problem || !std::filesystem::is_regular_file(found, problem)) return std::nullopt;
+    if (std::mismatch(folder.begin(), folder.end(), found.begin(), found.end()).first != folder.end()) return std::nullopt;
+    return found;
+}
+
+Image at_most(Image picture, size_t pixels) {
+    while (picture.pixels.size() > std::max(pixels, size_t{1})) picture = halved(picture);
+    return picture;
+}
+
+int usual_mesh_size(const ColoredMesh& mesh) {
     constexpr double kTiny = 8.0, kHuge = 1024.0;
-    const double units = extent_of(read_obj(text, true)).longest;
-    if (!text.starts_with(kVoxelUnits) && (units < kTiny || units > kHuge)) return 128;
+    const double units = extent_of(mesh).longest;
+    if (!mesh.in_voxels && (units < kTiny || units > kHuge)) return 128;
     return static_cast<int>(std::clamp(std::round(units), 1.0, static_cast<double>(kMaxMeshSide)));
 }
 
-std::vector<ColoredVoxel> voxels_from_mesh(const ColoredMesh& mesh, const std::map<std::string, Image>& pictures, int longest_side) {
+std::vector<ColoredVoxel> voxels_from_mesh(const ColoredMesh& mesh, std::map<std::string, Image> pictures, int longest_side) {
     if (longest_side < 1 || longest_side > kMaxMeshSide) throw InvalidArgument("the longest side must be 1 to " + std::to_string(kMaxMeshSide));
     const auto [low, high, extent] = extent_of(mesh);
     Voxelizer to_voxels{mesh, {}, low, longest_side / extent, {}};
     // A hair over a whole number of voxels is still that number.
     for (size_t a = 0; a < 3; ++a) to_voxels.size[a] = std::clamp(static_cast<int>(std::ceil((high[a] - low[a]) * to_voxels.scale - 1e-3)), 1, longest_side);
     std::map<std::string, std::vector<Image>> copies;
-    for (const auto& [name, picture] : pictures)
-        if (!picture.pixels.empty()) copies[name] = shrunk_copies(picture);
+    for (auto& [name, picture] : pictures)
+        if (!picture.pixels.empty()) copies[name] = shrunk_copies(std::move(picture));
     for (const MeshSurface& s : mesh.surfaces) {
         const auto it = copies.find(s.picture);
         to_voxels.pictures.push_back(s.picture.empty() || it == copies.end() ? nullptr : &it->second);

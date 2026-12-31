@@ -14,6 +14,7 @@
 
 #include "backup.hpp"
 #include "core/import.hpp"
+#include "core/voxelize.hpp"
 #include "editor.hpp"
 #include "game_window.hpp"
 #include "keys_dialog.hpp"
@@ -249,6 +250,7 @@ private:
     ScriptPanel script_;
     std::set<std::string> hidden_panels_;
     std::optional<std::filesystem::path> importing_;
+    ColoredMesh importing_mesh_;
     std::deque<std::filesystem::path> dropped_;
     int cloud_size_ = 0, relief_height_ = 32, mesh_size_ = 128;
     bool mesh_solid_ = true, mesh_y_up_ = true, cloud_y_up_ = false;
