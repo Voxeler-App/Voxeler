@@ -5,8 +5,38 @@
 namespace vxl {
 namespace {
 
+constexpr size_t kMapEntry = 4 * sizeof(void*);  // links and color of the tree
+
+size_t bytes_of(const Dict& d) {
+    size_t bytes = 0;
+    for (const auto& [key, value] : d) bytes += kMapEntry + sizeof(Dict::value_type) + key.size() + value.size();
+    return bytes;
+}
+size_t bytes_of(const TransformKey& k) { return sizeof(TransformKey) + bytes_of(k.extra); }
+size_t bytes_of(const ModelKey& k) { return sizeof(ModelKey) + bytes_of(k.extra); }
+size_t bytes_of(const CameraSlot& c) { return sizeof(CameraSlot) + bytes_of(c.attributes); }
+size_t bytes_of(int) { return sizeof(int); }
+
+template <typename T>
+size_t sum_of(const std::vector<T>& parts) {
+    size_t bytes = 0;
+    for (const T& p : parts) bytes += bytes_of(p);
+    return bytes;
+}
+
+size_t bytes_of(const TransformNode& n) { return bytes_of(n.attributes) + sum_of(n.keys); }
+size_t bytes_of(const GroupNode& n) { return bytes_of(n.attributes) + sum_of(n.children); }
+size_t bytes_of(const ShapeNode& n) { return bytes_of(n.attributes) + sum_of(n.keys); }
+
+// About what every step has its own copy of.
+size_t bytes_of(const Document& doc) {
+    size_t bytes = sizeof(Document) + doc.models.size() * sizeof(ModelPtr) + sum_of(doc.render_objects) + sum_of(doc.cameras);
+    for (const auto& [id, node] : doc.nodes) bytes += kMapEntry + sizeof(std::pair<const int, SceneNode>) + std::visit([](const auto& n) { return bytes_of(n); }, node);
+    return bytes;
+}
+
 size_t added_bytes(const Document& before, const Document& after) {
-    size_t bytes = sizeof(Document) + (before.materials == after.materials ? 0 : sizeof(Materials));
+    size_t bytes = bytes_of(after) + (before.materials == after.materials ? 0 : sizeof(Materials));
     for (size_t i = 0; i < after.models.size(); ++i) {
         const ModelPtr& m = after.models[i];
         // Nearly always in the same place.

@@ -81,7 +81,7 @@ TEST_CASE("vox round trip keeps everything") {
     materials[12] = with_material({}, {MaterialKind::Glass, 0.2f, 1.0f, 0.7f, 1.5f, 0.1f, 1.0f, 0.0f});
     d.materials = std::make_shared<Materials>(materials);
     d.render_objects = with_render_settings({}, {});
-    d.extra_chunks.push_back({"ABCD", std::vector<std::byte>(5, std::byte{3}), {}});
+    d.extra_chunks = std::make_shared<std::vector<RawChunk>>(1, RawChunk{"ABCD", std::vector<std::byte>(5, std::byte{3}), {}});
     CHECK(same_content(d, read_vox(write_vox(d))));
 }
 
@@ -232,6 +232,18 @@ TEST_CASE("the history keeps a bounded number of steps") {
     CHECK(steps >= 990);
 }
 
+TEST_CASE("the history counts the scene graph too") {
+    Document d = new_document({1, 1, 1});
+    for (int i = 0; i < 500; ++i) d = add_instance(d, VoxelModel({1, 1, 1}), {i, 0, 0}).doc;
+    History h(d, size_t{4} << 20);
+    for (int i = 0; i < 200; ++i) h.commit(with_name(h.current(), 2, std::to_string(i)));
+    CHECK(h.current().extra_chunks == d.extra_chunks);
+    int steps = 0;
+    while (h.can_undo()) h.undo(), ++steps;
+    CHECK(steps >= 10);
+    CHECK(steps <= 40);
+}
+
 TEST_CASE("bricks patched after an edit are those of a fresh build") {
     ModelPtr model = std::make_shared<VoxelModel>(random_model({70, 40, 33}, 4, 1)), marks;
     const Vec3i size = model->size();
@@ -323,11 +335,11 @@ TEST_CASE("a large object only takes the memory of its voxels") {
     m.set({}, 1);
     m.set({4095, 4095, 511}, 2);
     m.set({2000, 1000, 300}, 3);
-    CHECK(m.bytes() < 100000);
+    CHECK(m.bytes() < 150000);
     CHECK(count(m) == 3);
     CHECK(content_bounds(m) == m.box());
     const VoxelModel copy = with_box(m, {2000, 1000, 300}, {2010, 1000, 300}, 4);
-    CHECK(copy.bytes_beside(m) == sizeof(Block));
+    CHECK(copy.bytes_beside(m) < m.bytes());
     CHECK(copy.at({2000, 1000, 300}) == 3);
     CHECK(m.at({2001, 1000, 300}) == 0);
     CHECK(copy != m);

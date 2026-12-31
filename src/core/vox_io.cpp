@@ -384,6 +384,7 @@ Document read_vox(std::span<const std::byte> bytes) {
     std::vector<Vec3i> sizes;
     size_t total_bytes = 0;
     bool has_palette = false;
+    std::vector<RawChunk> unknown;
     Materials materials{};
     Layers layers;
     Reader r(main.children);
@@ -426,7 +427,7 @@ Document read_vox(std::span<const std::byte> bytes) {
             camera.attributes = content.dict("camera");
             doc.cameras.push_back(std::move(camera));
         } else if (c.id != "PACK") {
-            doc.extra_chunks.push_back({c.id, {c.content.begin(), c.content.end()}, {c.children.begin(), c.children.end()}});
+            unknown.push_back({c.id, {c.content.begin(), c.content.end()}, {c.children.begin(), c.children.end()}});
         }
     }
     if (doc.models.size() != sizes.size()) throw VoxFormatError("SIZE chunk without XYZI");
@@ -437,6 +438,7 @@ Document read_vox(std::span<const std::byte> bytes) {
     turn_layers_into_tags(doc, layers);
     give_root_a_group(doc);
     doc.materials = std::make_shared<Materials>(std::move(materials));
+    doc.extra_chunks = std::make_shared<std::vector<RawChunk>>(std::move(unknown));
     return without_tiles(doc);
 }
 
@@ -514,7 +516,7 @@ std::vector<std::byte> write_vox(const Document& whole) {
                 w.i32(c.id);
                 w.dict(c.attributes);
             });
-        for (const RawChunk& c : doc.extra_chunks) {
+        for (const RawChunk& c : *doc.extra_chunks) {
             w.text(c.id);
             w.i32(Writer::size_of(c.content.size()));
             w.i32(Writer::size_of(c.children.size()));

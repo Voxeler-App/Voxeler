@@ -61,17 +61,23 @@ void VoxelModel::share_block(Vec3i b, const VoxelModel& from, Vec3i source) {
     place = shared;
 }
 
+size_t VoxelModel::bytes() const {
+    const auto missing = std::count(chunks_.begin(), chunks_.end(), nullptr);
+    return filled_ * sizeof(Block) + (chunks_.size() - static_cast<size_t>(missing)) * sizeof(Chunk) + chunks_.size() * sizeof(chunks_[0]);
+}
+
 size_t VoxelModel::bytes_beside(const VoxelModel& other) const {
     if (other.size_ != size_) return bytes();
-    size_t own = 0;
+    size_t own = chunks_.size() * sizeof(chunks_[0]);
     for (size_t c = 0; c < chunks_.size(); ++c) {
         if (!chunks_[c] || chunks_[c] == other.chunks_[c]) continue;
+        own += sizeof(Chunk);
         for (size_t i = 0; i < chunks_[c]->size(); ++i) {
             const std::shared_ptr<Block>& block = (*chunks_[c])[i];
-            own += block && !(other.chunks_[c] && (*other.chunks_[c])[i] == block) ? 1 : 0;
+            if (block && !(other.chunks_[c] && (*other.chunks_[c])[i] == block)) own += sizeof(Block);
         }
     }
-    return own * sizeof(Block);
+    return own;
 }
 
 bool operator==(const VoxelModel& a, const VoxelModel& b) {

@@ -56,8 +56,8 @@ public:
     // Takes over a block of another model without copying it. It must be empty past the end of this one.
     void share_block(Vec3i b, const VoxelModel& from, Vec3i source);
 
-    size_t bytes() const { return filled_ * sizeof(Block) + chunks_.size() * sizeof(chunks_[0]); }
-    // Leaves out the blocks that the other one has in the same place.
+    size_t bytes() const;
+    // Leaves out what the other one has in the same place.
     size_t bytes_beside(const VoxelModel& other) const;
 
     friend bool operator==(const VoxelModel& a, const VoxelModel& b);
