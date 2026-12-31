@@ -1,0 +1,62 @@
+# The animation waits while something is being changed, so that the change stays in its frame.
+key B
+drag 0 45.4% 65.2% 62.4% 65.2%
+panel Animation
+press Key voxels
+press Key position
+set ##frame = 5
+press Key voxels
+press Key position
+press Fit
+expect bounds -7 -6 16 8 6 17
+set ##frame = 0
+expect voxels 180
+
+# The voxels of frame 5 have another size than those being moved.
+key M
+press Play
+move 53% 60%
+down 0
+frames 6
+move 55% 60%
+frames 40
+expect frame 0
+move 58% 62%
+up 0
+frames 34
+expect frame 4
+press Stop
+expect error no
+set ##frame = 5
+expect voxels 180
+set ##frame = 0
+
+expect voxels 165
+key V
+press Play
+move 50% 60%
+down 0
+frames 6
+move 51% 60%
+frames 40
+expect frame 0
+up 0
+press Stop
+set ##frame = 5
+expect voxels 180
+set ##frame = 0
+expect voxels 167
+
+key Q
+expect bounds -16 -16 0 16 16 32
+press Play
+move 53% 60%
+down 0
+frames 4
+move 60% 60%
+frames 40
+expect frame 0
+up 0
+press Stop
+set ##frame = 5
+expect bounds -7 -6 16 8 6 17

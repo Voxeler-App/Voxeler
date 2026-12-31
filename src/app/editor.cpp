@@ -123,6 +123,7 @@ void Editor::apply(Document doc) {
 void Editor::set_frame(int frame) {
     if (frame < 0) throw InvalidArgument("negative frame");
     if (frame == frame_) return;
+    cancel_stroke();
     frame_ = frame;
     refresh_after_change();
 }
@@ -197,13 +198,18 @@ void Editor::select_area(const CameraFrame& view, const ScreenArea& a, Combine c
     select(marks, combine);
 }
 
-// Lifts the selection off the model, so repeated moves do not eat the voxels they pass over.
-void Editor::float_selection() {
+std::optional<Editor::Floating> Editor::floated_selection() const {
     const ModelPtr current = model_ptr();
-    if (floating_ && floating_->result == current) return;
+    if (floating_ && floating_->result == current) return floating_;
     auto patch = lifted(*current, *selection_);
-    if (patch) floating_ = Floating{current, std::make_shared<VoxelModel>(without_marked(*current, *selection_)), std::move(*patch)};
-    else floating_.reset();
+    if (!patch) return std::nullopt;
+    return Floating{current, std::make_shared<VoxelModel>(without_marked(*current, *selection_)), std::move(*patch)};
+}
+
+void Editor::drop(Floating f) {
+    commit_draft();
+    f.result = model_ptr();
+    floating_ = std::move(f);
 }
 
 void Editor::nudge(Vec3i scene_delta) {
@@ -212,14 +218,11 @@ void Editor::nudge(Vec3i scene_delta) {
         edit_model(shifted_wrapping(model(), delta));
         return;
     }
-    float_selection();
-    if (!floating_) return;
-    Floating next = *floating_;
-    next.patch.origin = next.patch.origin + delta;
-    next.low = draft_floating(next);
-    commit_draft();
-    next.result = model_ptr();
-    floating_ = std::move(next);
+    auto next = floated_selection();
+    if (!next) return;
+    next->patch.origin = next->patch.origin + delta;
+    next->low = draft_floating(*next);
+    drop(std::move(*next));
 }
 
 void Editor::delete_selected() {
@@ -245,9 +248,7 @@ void Editor::paste() {
     if (!clipboard_) return;
     Floating next{nullptr, model_ptr(), *clipboard_};
     next.low = draft_floating(next);
-    commit_draft();
-    next.result = model_ptr();
-    floating_ = std::move(next);
+    drop(std::move(next));
 }
 
 Vec3i Editor::draft_floating(const Floating& f) {
@@ -625,8 +626,10 @@ void Editor::begin_stroke(const Ray& ray) {
         const auto hit = raycast(m, to_model(ray));
         if (!hit) return;
         if (!has_selection()) select_all();
-        float_selection();
-        if (floating_) stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, hit->cell, hit->normal, hit->cell, hit->normal};
+        auto floated = floated_selection();
+        if (!floated) return;
+        stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, hit->cell, hit->normal, hit->cell, hit->normal};
+        stroke_->lifted = std::move(floated);
         return;
     }
     const auto hit = aim(m, ray).hit;
@@ -651,9 +654,10 @@ void Editor::drag_selection(const Ray& ray) {
     const Vec3i delta = plane_cell(stroke_->start + stroke_->moved, stroke_->normal, to_model(ray)) - stroke_->start;
     if (delta == stroke_->moved) return;
     stroke_->moved = delta;
-    Floating next = *floating_;
+    Floating next = *stroke_->lifted;
     next.patch.origin = next.patch.origin + delta;
-    stroke_->low = draft_floating(next);
+    next.low = draft_floating(next);
+    stroke_->dropped = std::move(next);
 }
 
 void Editor::continue_stroke(const Ray& ray) { continue_stroke(std::span(&ray, 1)); }
@@ -689,17 +693,11 @@ void Editor::continue_stroke(std::span<const Ray> path) {
 
 void Editor::end_stroke() {
     if (!stroke_) return;
-    const Stroke done = std::move(*stroke_);
+    Stroke done = std::move(*stroke_);
     stroke_.reset();
-    if (!draft_ || model() == *done.base) {
-        cancel_draft();
-        return;
-    }
-    commit_draft();
-    if (done.tool != Tool::Move) return;
-    floating_->patch.origin = floating_->patch.origin + done.moved;
-    floating_->low = done.low;
-    floating_->result = model_ptr();
+    if (!draft_ || model() == *done.base) cancel_draft();
+    else if (done.dropped) drop(std::move(*done.dropped));
+    else commit_draft();
 }
 
 void Editor::cancel_stroke() {

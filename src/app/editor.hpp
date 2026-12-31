@@ -70,6 +70,8 @@ public:
     void commit_draft();
     void cancel_draft();
     void apply(Document doc);
+    // While a stroke or another live edit is under way.
+    bool editing() const { return stroke_ || draft_; }
 
     Mode mode = Mode::Sculpt;
     BrushSettings brush;
@@ -176,6 +178,12 @@ public:
     void add_scene(const Document& other, const std::string& name);
 
 private:
+    struct Floating {
+        ModelPtr result;
+        ModelPtr background;
+        Patch patch;
+        Vec3i low{};  // where the result starts in the background
+    };
     struct Stroke {
         Tool tool;
         // The object before the stroke. All cells below are its cells, also when it grows.
@@ -192,16 +200,10 @@ private:
         std::vector<Vec3i> trail{};  // where the pen or stamp has been
         std::optional<Patch> result{};
         std::optional<VoxelModel> marks{};  // the cells a script may change
+        std::optional<Floating> lifted{}, dropped{};  // the voxels being moved, where they were and where they are now
         Vec3i moved{};
-        Vec3i low{};  // of the object with the moved voxels, in the background
         bool on_sheet = false;
         Box room{};
-    };
-    struct Floating {
-        ModelPtr result;
-        ModelPtr background;
-        Patch patch;
-        Vec3i low{};  // where the result starts in the background
     };
 
     // What a ray meets first: a place to work in the edited model, or another object.
@@ -255,7 +257,10 @@ private:
     void refresh_after_change();
     void find_active(int node);
     void follow_selection();
-    void float_selection();
+    // The selection lifted off the model, so repeated moves do not eat the voxels they pass over.
+    std::optional<Floating> floated_selection() const;
+    // Commits the live edit that shows the voxels here.
+    void drop(Floating f);
 
     History history_;
     std::optional<Document> draft_;

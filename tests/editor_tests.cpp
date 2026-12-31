@@ -111,6 +111,29 @@ TEST_CASE("a missed or empty stroke leaves no undo step") {
     CHECK(count(e.model()) == 0);
 }
 
+TEST_CASE("changing the frame ends a stroke without a trace") {
+    Editor e = slab_editor();
+    e.apply(with_model_key(e.document(), e.active_node(), 5));
+    e.set_frame(5);
+    e.fit();
+    const VoxelModel later = e.model();
+    e.set_frame(0);
+    const VoxelModel first = e.model();
+    for (const Tool tool : {Tool::Move, Tool::Pen}) {
+        e.brush.tool = tool;
+        e.begin_stroke(down(4.5f, 4.5f));
+        e.continue_stroke(down(6.5f, 4.5f));
+        CHECK(e.editing());
+        e.set_frame(5);
+        CHECK_FALSE(e.editing());
+        e.continue_stroke(down(9.5f, 4.5f));
+        e.end_stroke();
+        CHECK(e.model() == later);
+        e.set_frame(0);
+        CHECK(e.model() == first);
+    }
+}
+
 TEST_CASE("moving a selection over other voxels does not destroy them") {
     Editor e = slab_editor();
     e.brush.tool = Tool::Pen;

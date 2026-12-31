@@ -212,7 +212,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     // Laid out as in a smaller window with larger pixels, so that everything grows alike and stays sharp.
     const platform::FrameInfo info{window.width / interface_size_, window.height / interface_size_, window.scale * interface_size_, window.seconds, window.gpu_time};
     playing_ = playing_ && editor_.mode == Mode::Sculpt && last_frame(editor_.document()) > 0;
-    if (playing_) {
+    // A change belongs to the frame it was started in.
+    if (playing_ && !editor_.editing()) {
         play_time_ += info.seconds * static_cast<double>(frames_per_second_);
         editor_.set_frame(static_cast<int>(play_time_) % (last_frame(editor_.document()) + 1));
     }
