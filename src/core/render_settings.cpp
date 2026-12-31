@@ -45,6 +45,8 @@ std::string color_text(Vec3f c) {
     return out;
 }
 
+constexpr const char* kSkyImage = "_path";
+
 // Where the file keeps each setting. Kinds that need more than reading and writing are handled below.
 template <typename T>
 struct Entry {
@@ -84,6 +86,7 @@ RenderSettings render_settings_from(const std::vector<Dict>& objects) {
     const auto angles = numbers<2>(object("_inf"), "_angle", {s.sun_elevation, s.sun_azimuth});
     s.sun_elevation = angles[0];
     s.sun_azimuth = angles[1];
+    if (const Dict& image = object("_ibl"); image.contains(kSkyImage)) s.sky_image = image.at(kSkyImage);
     const float mode = number_or(object("_env"), "_mode", 0.0f);
     s.sky = mode == 2.0f ? SkyKind::Atmosphere : (mode == 1.0f ? SkyKind::Image : SkyKind::Uniform);
     const auto on = [&](const char* key) { return number_or(object("_setting"), key, 0.0f) != 0.0f; };
@@ -113,7 +116,14 @@ std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const R
     object_ref(out, "_lens")["_blade_n"] = std::to_string(s.blades);
     object_ref(out, "_bounce")["_specular"] = std::to_string(s.bounces);
     object_ref(out, "_bounce")["_scatter"] = std::to_string(s.scatter_bounces);
-    return out;
+    return with_sky_image(std::move(out), s.sky_image);
+}
+
+std::vector<Dict> with_sky_image(std::vector<Dict> objects, const std::string& file) {
+    Dict& image = object_ref(objects, "_ibl");
+    if (file.empty()) image.erase(kSkyImage);
+    else image[kSkyImage] = file;
+    return objects;
 }
 
 RenderSettings with_look(const RenderSettings& s, Look look) {

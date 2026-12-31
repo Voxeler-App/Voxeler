@@ -16,6 +16,7 @@ struct RenderSettings {
     SkyKind sky = SkyKind::Uniform;
     Vec3f sky_color{1.0f, 1.0f, 1.0f};
     float sky_intensity = 0.7f;
+    std::string sky_image{};  // file of the picture around the scene
     float image_intensity = 1.0f;
     float image_rotation = 0.0f;  // turns
     bool ground = true;
@@ -66,5 +67,7 @@ RenderSettings with_look(const RenderSettings& s, Look look);
 RenderSettings render_settings_from(const std::vector<Dict>& objects);
 // Updates known keys in place and keeps everything else.
 std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const RenderSettings& s);
+// Names another picture, and changes nothing else.
+std::vector<Dict> with_sky_image(std::vector<Dict> objects, const std::string& file);
 
 }  // namespace vxl

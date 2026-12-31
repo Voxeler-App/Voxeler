@@ -54,6 +54,8 @@ public:
     void stop_export();
 
     void use_sky_image(const std::filesystem::path& path);
+    // Shows the image that the scene names, also after undo or when another scene was opened.
+    void follow_sky() { show_sky(editor_.render_settings()); }
     // Whether a drag in the view moves the sun.
     bool moves_sun() const { return moving_sun_ && !exporting_; }
     void drag_sun(float dx, float dy);
@@ -64,6 +66,7 @@ public:
     void remove_renderer(const OfflineEngine& engine) { renderers_.remove(engine); }
 
 private:
+    void show_sky(const RenderSettings& settings);
     void result_controls(Vec3i view_pixels);
     void renderer_choice();
     void size_controls(Vec3i view_pixels);
@@ -103,7 +106,7 @@ private:
     const OfflineEngine* engine_ = nullptr;  // none for Voxeler's own
     const OfflineEngine* unwanted_ = nullptr;
     std::optional<Picture> made_;  // by another program, shown until the scene or view change
-    std::filesystem::path sky_path_;
+    std::string shown_sky_;  // or tried to
     Output output_ = Output::Image;
     int turntable_images_ = 4 * kVideoRate;
     bool turntable_video_ = true;

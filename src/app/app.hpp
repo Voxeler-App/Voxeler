@@ -143,6 +143,8 @@ private:
     void open_dialog();
     bool save();
     bool save_as();
+    // Opens it in the editor, with its sky image if that is still there.
+    void show_scene(const std::filesystem::path& path);
     void write_document(const std::filesystem::path& path);
     void load_file(const std::filesystem::path& path);
     void load_dialog(const platform::FileType& type);

@@ -30,7 +30,6 @@ struct ImageOrder {
     RenderSettings settings{};
     bool denoise = true;
     const OfflineEngine* engine = nullptr;  // none for Voxeler's own
-    std::filesystem::path sky_image{};
 };
 
 // What a picture looks like when it is saved.

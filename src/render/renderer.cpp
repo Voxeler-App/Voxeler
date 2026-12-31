@@ -253,6 +253,11 @@ void Renderer::set_sky_image(const SkyImage& image) {
     ++scene_version_;
 }
 
+void Renderer::drop_sky_image() {
+    has_sky_image_ = false;
+    ++scene_version_;
+}
+
 void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camera, const Placement& placement, const EditViewOptions& options) {
     const Vec3i size = target->desc().size;
     const Vec3f low = to_float(placement.bounds.lo), box = to_float(placement.bounds.hi - placement.bounds.lo);

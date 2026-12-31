@@ -1,0 +1,5 @@
+#?RADIANCE
+FORMAT=32-bit_rle_rgbe
+
+-Y 4 +X 8
+»x(Å»x(Å»x(Å»x(Å(Z‹Å(Z‹Å(Z‹Å(Z‹Å»x(Å»x(Å»x(Å»x(Å(Z‹Å(Z‹Å(Z‹Å(Z‹Å»x(Ä»x(Ä»x(Ä»x(Ä(Z‹Ä(Z‹Ä(Z‹Ä(Z‹Ä»x(Ä»x(Ä»x(Ä»x(Ä(Z‹Ä(Z‹Ä(Z‹Ä(Z‹Ä

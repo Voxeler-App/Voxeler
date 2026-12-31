@@ -17,9 +17,11 @@
 #include "core/material.hpp"
 #include "core/mesh.hpp"
 #include "core/parallel.hpp"
+#include "core/paths.hpp"
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
 #include "core/script.hpp"
+#include "core/sky_file.hpp"
 #include "core/stamp.hpp"
 #include "core/tags.hpp"
 #include "core/tiles.hpp"
@@ -1194,6 +1196,7 @@ TEST_CASE("every render setting survives a round trip") {
     s.grid_spacing = 4.0f;
     s.show_edges = true;
     s.edge_width = 0.125f;
+    s.sky_image = "skies/dusk.hdr";
     const RenderSettings r = render_settings_from(with_render_settings({}, s));
     CHECK(with_render_settings({}, r) == with_render_settings({}, s));
     CHECK(r.fog_color.y == doctest::Approx(0.4f).epsilon(0.01));
@@ -1201,6 +1204,45 @@ TEST_CASE("every render setting survives a round trip") {
     CHECK(r.scatter_bounces == 9);
     CHECK(r.blades == 6);
     CHECK(r.show_edges);
+    CHECK(r.sky_image == s.sky_image);
+}
+
+TEST_CASE("a scene finds its sky image from its own folder") {
+    namespace fs = std::filesystem;
+    const fs::path top = fs::canonical(fs::temp_directory_path()) / "voxeler_sky_test";
+    fs::remove_all(top);
+    for (const char* folder : {"project/scenes", "project/skies", "elsewhere"}) fs::create_directories(top / folder);
+    for (const char* file : {"project/skies/dusk.hdr", "project/scenes/near.hdr", "elsewhere/other.hdr", "elsewhere/secret.txt"}) write_text(top / file, "x");
+    const fs::path scene = top / "project/scenes/house.vxlr";
+    const auto with = [](const std::string& image) {
+        RenderSettings s;
+        s.sky_image = image;
+        Document d = new_document({2, 2, 2});
+        d.render_objects = with_render_settings({}, s);
+        return d;
+    };
+    const auto name_in = [](const Document& d) { return render_settings_from(d.render_objects).sky_image; };
+    const auto found = [&](const std::string& image) { return sky_file(render_settings_from(with_sky_found(with(image), scene).render_objects)); };
+
+    CHECK(name_in(with_sky_beside(with(to_utf8(top / "project/skies/dusk.hdr")), scene)) == "../skies/dusk.hdr");
+    CHECK(name_in(with_sky_beside(with(to_utf8(top / "project/scenes/near.hdr")), scene)) == "near.hdr");
+    CHECK(found("../skies/dusk.hdr") == top / "project/skies/dusk.hdr");
+    CHECK(found("..\\skies\\dusk.hdr") == top / "project/skies/dusk.hdr");
+    CHECK(found("near.hdr") == top / "project/scenes/near.hdr");
+
+    // Whole paths are not followed, other files not read, and what is missing keeps its name.
+    CHECK_FALSE(found(to_utf8(top / "elsewhere/other.hdr")));
+    CHECK_FALSE(found("//server/share/other.hdr"));
+    CHECK_FALSE(found("../../elsewhere/secret.txt"));
+    CHECK_FALSE(found("../skies"));
+    CHECK_FALSE(found(""));
+    CHECK(found(to_utf8(top / "elsewhere/near.hdr")) == top / "project/scenes/near.hdr");
+    fs::create_symlink(top / "elsewhere/secret.txt", top / "project/scenes/link.hdr");
+    CHECK_FALSE(found("link.hdr"));
+    const Document missing = with_sky_found(with("../skies/dawn.hdr"), scene);
+    CHECK(name_in(missing) == "../skies/dawn.hdr");
+    CHECK(name_in(with_sky_beside(missing, scene)) == "../skies/dawn.hdr");
+    fs::remove_all(top);
 }
 
 TEST_CASE("a look changes the light and nothing else") {

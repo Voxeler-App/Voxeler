@@ -7,6 +7,7 @@
 
 #include "core/errors.hpp"
 #include "core/paths.hpp"
+#include "core/sky_file.hpp"
 #include "core/vox_io.hpp"
 #include "render/image_io.hpp"
 
@@ -68,7 +69,8 @@ bool ImageExport::render_shot() {
         tools_.renderers.look_again();
         const auto& files = tools_.renderers.files_of(*order_.engine).folder;
         if (!files) throw ProgramError(std::string(order_.engine->name) + " is not on this computer yet. Download it under Renderer first.");
-        const std::optional<SkyImage> sky = order_.settings.sky == SkyKind::Image && !order_.sky_image.empty() ? std::optional(read_hdr(order_.sky_image)) : std::nullopt;
+        const auto sky_image = sky_file(order_.settings);
+        const std::optional<SkyImage> sky = order_.settings.sky == SkyKind::Image && sky_image ? std::optional(read_hdr(*sky_image)) : std::nullopt;
         const OfflineScene scene = offline_scene(order_.doc, frame, {camera, order_.width, order_.height, order_.samples, order_.denoise}, order_.settings, sky);
         program_.emplace(tools_.host, order_.engine->name, [&](const std::filesystem::path& folder) { return write_job(*order_.engine, scene, folder, *files); });
     }

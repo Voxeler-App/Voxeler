@@ -100,6 +100,7 @@ public:
     // Of the same voxels. False when others than before give light or let it through. Then the scene has to be set again.
     bool set_materials(const Materials& materials);
     void set_sky_image(const SkyImage& image);
+    void drop_sky_image();
     bool has_sky_image() const { return has_sky_image_; }
     Picture create_picture(int width, int height);
     // Sets what the picture shows. True when that is new, so the light starts over.

@@ -1,0 +1,117 @@
+# The scene remembers its sky image, and undo covers it. Saved pictures show which one is in use.
+size 800 600
+key B
+drag 0 41.8% 67.7% 62.4% 72.6%
+press Render
+press Draft
+press Sampling
+set ##width = 64
+set ##height = 48
+dialog plain.png
+press Save image...
+finish_export
+make_folder skies
+copy @/helpers/sky.hdr skies/dusk.hdr
+drop skies/dusk.hdr
+frames 2
+dialog dusk.png
+press Save image...
+finish_export
+different plain.png dusk.png
+chord Command+Z
+frames 2
+dialog undone.png
+press Save image...
+finish_export
+same plain.png undone.png
+chord Command+LeftShift+Z
+frames 2
+dialog again.png
+press Save image...
+finish_export
+same dusk.png again.png
+expect error no
+
+# After a failure of the graphics chip it is sent again.
+set Samples = 65
+break_gpu
+expect error yes
+key Escape
+press Draft
+frames 2
+dialog resent.png
+press Save image...
+finish_export
+same dusk.png resent.png
+dialog scene.vxlr
+chord Command+S
+dialog scene.vox
+press File
+press Export
+press VOX...
+expect error no
+# A picture depends on the view, which opening a scene sets anew.
+open scene.vxlr
+frames 2
+dialog reopened.png
+press Save image...
+finish_export
+
+# A new scene does not take the image over.
+chord Command+N
+frames 4
+press Sky
+press Type
+press HDR image
+frames 4
+shot fresh.png
+press Sky
+chord Command+Z
+
+# The .vox file names it too.
+open scene.vox
+frames 2
+expect error no
+dialog exported.png
+press Save image...
+finish_export
+same reopened.png exported.png
+
+# Without the image the scene still opens, and says what is missing.
+remove skies/dusk.hdr
+open scene.vxlr
+expect error yes
+shot missing.png
+key Escape
+frames 4
+expect error no
+expect title scene.vxlr - Voxeler
+dialog without.png
+press Save image...
+finish_export
+different reopened.png without.png
+press Sky
+shot missing_name.png
+press Sky
+
+# Saving meanwhile does not forget it.
+chord Command+S
+copy @/helpers/sky.hdr skies/dusk.hdr
+open scene.vxlr
+frames 2
+expect error no
+dialog back.png
+press Save image...
+finish_export
+same reopened.png back.png
+
+# A backup finds it as well.
+press Sculpt
+key V
+click 49.0% 75.0%
+wait 70
+restart
+exists own/backup.vxlr
+press Open it
+frames 2
+expect error no

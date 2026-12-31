@@ -328,6 +328,8 @@ void App::draw_view() {
     if (editor_.mode == Mode::Render) {
         if (!scene_.show_picture(editor_)) return;
         shown_.reset();
+        // Without it the picture has a plain sky.
+        guarded([&] { page_.follow_sky(); });
         refining_ = page_.draw(view_texture_);
     } else {
         draw_sculpt();

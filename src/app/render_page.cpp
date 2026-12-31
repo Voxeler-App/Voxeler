@@ -6,6 +6,8 @@
 #include <utility>
 
 #include "core/errors.hpp"
+#include "core/paths.hpp"
+#include "core/sky_file.hpp"
 #include "core/vox_io.hpp"
 #include "render/image_io.hpp"
 #include "save_target.hpp"
@@ -92,7 +94,8 @@ void RenderPage::begin_frame(double seconds, double gpu_time) {
 
 void RenderPage::send_again() {
     live_.forget_shown();
-    if (!sky_path_.empty()) renderer_.set_sky_image(read_hdr(sky_path_));
+    shown_sky_.clear();
+    show_sky(exporting_ ? exporting_->order().settings : editor_.render_settings());
 }
 
 bool RenderPage::draw(const gpu::TexturePtr& target) {
@@ -151,10 +154,18 @@ void RenderPage::drag_sun(float dx, float dy) {
 void RenderPage::use_sky_image(const std::filesystem::path& path) {
     if (exporting_) throw InvalidArgument("The sky image cannot be changed while images are being made.");
     renderer_.set_sky_image(read_hdr(path));
-    sky_path_ = path;
     RenderSettings settings = editor_.render_settings();
     settings.sky = SkyKind::Image;
+    settings.sky_image = shown_sky_ = to_utf8(std::filesystem::absolute(path));
     editor_.apply(editor_.document_with(settings));
+}
+
+void RenderPage::show_sky(const RenderSettings& settings) {
+    if (settings.sky != SkyKind::Image || settings.sky_image == shown_sky_) return;
+    // Before it can fail, so that this is tried and reported once.
+    shown_sky_ = settings.sky_image;
+    renderer_.drop_sky_image();
+    if (const auto file = sky_file(settings)) renderer_.set_sky_image(read_hdr(*file));
 }
 
 // What the picture is for and the way to get it stay in sight. Everything about how it looks scrolls below.
@@ -350,6 +361,7 @@ void RenderPage::look_controls() {
         if (s.sky == SkyKind::Image) {
             if (ImGui::Button(renderer_.has_sky_image() ? "Replace image..." : "Choose image...", {-1.0f, 0.0f}))
                 if (const auto path = host_.choose_open({"HDR image", "hdr"})) use_sky_image(*path);
+            if (!s.sky_image.empty()) ImGui::TextDisabled("%s%s", renderer_.has_sky_image() ? "" : "Missing: ", to_utf8(from_utf8(s.sky_image).filename()).c_str());
             slider("Brightness##sky", s.image_intensity, 0.0f, 5.0f);
             slider("Turn", s.image_rotation, 0.0f, 1.0f);
         } else if (s.sky == SkyKind::Atmosphere) {
@@ -501,11 +513,11 @@ void RenderPage::export_progress() {
 // Files
 
 void RenderPage::start_export(ImageOrder order) {
+    follow_sky();
     order.engine = engine_;
     order.doc = editor_.document();
     order.settings = editor_.render_settings();
     order.denoise = denoise_;
-    order.sky_image = sky_path_;
     exporting_.emplace(ImageExport::Tools{device_, host_, renderer_, live_, scene_, renderers_}, std::move(order));
     made_.reset();
 }

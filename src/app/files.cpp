@@ -9,6 +9,7 @@
 #include "core/export.hpp"
 #include "core/material.hpp"
 #include "core/paths.hpp"
+#include "core/sky_file.hpp"
 #include "core/vox_io.hpp"
 #include "core/voxelize.hpp"
 #include "core/vxlr_io.hpp"
@@ -61,17 +62,23 @@ void App::new_scene() {
 
 void App::open(const std::filesystem::path& path) {
     guarded([&] {
-        Document doc = checked_scene(path);
-        page_.stop_export();
-        editor_.load(std::move(doc));
+        show_scene(path);
         path_ = path;
         remember_file(path);
         frame_view();
     });
 }
 
+void App::show_scene(const std::filesystem::path& path) {
+    Document doc = with_sky_found(checked_scene(path), path);
+    page_.stop_export();
+    editor_.load(std::move(doc));
+    const RenderSettings s = editor_.render_settings();
+    if (s.sky == SkyKind::Image && !s.sky_image.empty() && !sky_file(s)) report("The scene is open, but its sky image is missing: " + s.sky_image + "\nYou can choose it again on the Render page, under Sky.");
+}
+
 void App::load_backup(const std::filesystem::path& original) {
-    editor_.load(checked_scene(backup_.file()));
+    show_scene(backup_.file());
     editor_.mark_unsaved();
     backup_.keep();
     path_ = original;
@@ -107,7 +114,8 @@ void App::open_dialog() {
 }
 
 void App::write_document(const std::filesystem::path& path) {
-    write_file(path, extension_of(path) == ".vox" ? write_vox(editor_.document()) : write_vxlr(editor_.document()));
+    const Document doc = with_sky_beside(editor_.document(), path);
+    write_file(path, extension_of(path) == ".vox" ? write_vox(doc) : write_vxlr(doc));
     editor_.mark_saved();
     path_ = path;
     remember_file(path);
@@ -277,7 +285,7 @@ void App::export_smooth_obj() {
 }
 
 void App::export_vox() {
-    if (const auto path = choose_target(host_, path_, {"MagicaVoxel scene", "vox"}, "untitled")) write_file(*path, write_vox(editor_.document()));
+    if (const auto path = choose_target(host_, path_, {"MagicaVoxel scene", "vox"}, "untitled")) write_file(*path, write_vox(with_sky_beside(editor_.document(), *path)));
 }
 
 void App::export_ply() {
