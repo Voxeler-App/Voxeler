@@ -1,7 +1,6 @@
 // Two-level grid walk over a brickmap. Rays are in grid space, where one unit is one voxel.
 
 const uint OCCUPIED = 0x80000000u;
-const int MAX_STEPS = 1024;
 
 struct Hit {
     float t;
@@ -23,6 +22,9 @@ uvec2 voxel_at(usampler3D brick_index, usampler3D brick_atlas, ivec3 cell, ivec3
     return texelFetch(brick_atlas, atlas_origin(entry) + (cell & 7), 0).rg;
 }
 
+// Every step enters another cell, and rays never turn back.
+int most_steps(ivec3 bricks) { return (bricks.x + bricks.y + bricks.z) * 8; }
+
 vec3 safe_direction(vec3 d) {
     return vec3(abs(d.x) < 1e-6 ? 1e-6 : d.x, abs(d.y) < 1e-6 ? 1e-6 : d.y, abs(d.z) < 1e-6 ? 1e-6 : d.z);
 }
@@ -38,7 +40,7 @@ bool march(usampler3D brick_index, usampler3D brick_atlas, vec3 origin, vec3 dir
     ivec3 brick = cell >> 3, to_atlas = ivec3(0);
     uint entry = 0u;
     bool entered = true;
-    for (int i = 0; i < MAX_STEPS; ++i) {
+    for (int i = most_steps(bricks); i > 0; --i) {
         if (entered) {
             if (any(greaterThanEqual(uvec3(brick), uvec3(bricks)))) return false;
             entry = texelFetch(brick_index, brick, 0).r;

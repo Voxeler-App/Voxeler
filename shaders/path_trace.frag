@@ -169,13 +169,18 @@ struct Surface {
 // Stops after `reach`, in the cell it leaves in `cell`.
 bool march_inside(vec3 origin, vec3 direction, inout ivec3 cell, uint medium, float reach, out Surface s) {
     vec3 inverse = 1.0 / direction, ahead = step(0.0, direction);
-    ivec3 onward = ivec3(ahead) * 2 - 1;
-    for (int i = 0; i < MAX_STEPS; ++i) {
+    ivec3 onward = ivec3(ahead) * 2 - 1, brick = ivec3(-1);
+    uint entry = 0u;
+    for (int i = most_steps(bricks.xyz); i > 0; --i) {
         vec3 exits = (vec3(cell) + ahead - origin) * inverse;
         float t = max(min(exits.x, min(exits.y, exits.z)), 0.0);
         if (t >= reach) return false;
         ivec3 crossed = nearest_axis(exits) * onward, next = cell + crossed;
-        uint color = voxel_at(brick_index, brick_atlas, next, bricks.xyz).x;
+        if ((next >> 3) != brick) {
+            brick = next >> 3;
+            entry = any(greaterThanEqual(uvec3(brick), uvec3(bricks.xyz))) ? 0u : texelFetch(brick_index, brick, 0).r;
+        }
+        uint color = (entry & OCCUPIED) == 0u ? 0u : texelFetch(brick_atlas, atlas_origin(entry) + (next & 7), 0).r;
         if (color != medium) {
             s = Surface(origin + direction * t, -vec3(crossed), cell, next, color, t, true);
             return true;

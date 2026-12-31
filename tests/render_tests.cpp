@@ -509,6 +509,23 @@ TEST_CASE("camera slots") {
     CHECK_THROWS_AS(camera_from({{"_radius", "40"}, {"_focus", "a b c"}}), VoxFormatError);
 }
 
+TEST_CASE("rays cross a long scene to its end") {
+    // A channel one voxel wide has no empty bricks to skip.
+    Scene s = white_cube({});
+    s.settings.sky_intensity = 0.0f;
+    s.palette[2] = s.palette[3] = {255, 255, 255, 255};
+    s.materials[2] = with_material({}, {.kind = MaterialKind::Emissive});
+    s.materials[3] = with_material({}, {.kind = MaterialKind::Glass, .roughness = 0.0f, .transparency = 1.0f, .refraction = 1.0f});
+    s.camera = {{0.0f, 1.5f, 1.5f}, kPi, 0.0f, 2.0f, 0.001f};
+    for (const uint8_t filling : {uint8_t{0}, uint8_t{3}})
+        for (const int length : {600, 2000}) {
+            s.model = solid({length, 3, 3}, 1);
+            for (int x = 0; x < length; ++x) s.model.set({x, 1, 1}, filling);
+            s.model.set({length - 1, 1, 1}, 2);
+            CHECK(center_light(s, 8, 4, 1).x == doctest::Approx(1.0f));
+        }
+}
+
 TEST_CASE("objects around the edited one are drawn as part of the same scene") {
     const Document d = showcase();
     const std::vector<Instance> all = flatten(d, 0);
