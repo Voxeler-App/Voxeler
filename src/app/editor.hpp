@@ -205,6 +205,7 @@ private:
         std::vector<Vec3i> trail{};  // where the pen or stamp has been
         std::optional<Patch> result{};
         std::optional<VoxelModel> marks{};  // the cells a script may change
+        std::optional<VoxelModel> seen{};   // the base in the axes of the scene, for scripts
         std::optional<Floating> lifted{}, dropped{};  // the voxels being moved, where they were and where they are now
         Vec3i moved{};
         bool on_sheet = false;
@@ -249,7 +250,8 @@ private:
     Vec3i stamp_corner(Vec3i cell, Vec3i normal, Vec3i size) const;
     Vec3i stamp_anchor(const Stroke& s, const Ray& local) const;
     ScriptInputs script_inputs(int frame) const;
-    // Changes the marked cells, or all of them without marks.
+    // Changes the marked cells, or all of them without marks. `seen` and the result are in the axes of the scene.
+    VoxelModel script_result(const VoxelModel& seen, const VoxelModel* marks, int frame) const;
     VoxelModel scripted(const VoxelModel& model, const VoxelModel* marks, int frame) const;
     Boxes shape(Stroke& s, const Ray& ray) const;
     std::vector<Vec3i> follow(Stroke& s, std::span<const Ray> path) const;

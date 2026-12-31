@@ -638,6 +638,21 @@ TEST_CASE("the selection box surrounds the selected voxels in the scene") {
     CHECK(e.selection_box()->hi == high + Vec3i{1, 1, 1});
 }
 
+TEST_CASE("the script brush draws the same on a turned object") {
+    const auto drawn = [](bool turned) {
+        Editor e(with_model(new_document({16, 16, 16}), 0, solid({16, 16, 16}, 5)));
+        if (turned) {
+            e.turn_nodes(quarter_turn(2));
+            e.turn_nodes(quarter_turn(1));
+        }
+        e.brush.size = 2;
+        set_script(e, "z > 12 && x % 3 ? 60 + x + y * 2 : old");
+        stroke(e, {{{-4.5f, -6.5f, 50.0f}, {0.0f, 0.0f, -1.0f}}, {{0.5f, -4.5f, 50.0f}, {0.0f, 0.0f, -1.0f}}});
+        return scene_voxels(e);
+    };
+    CHECK(drawn(true) == drawn(false));
+}
+
 TEST_CASE("a box runs from corner to corner") {
     Editor e = empty_editor();
     e.brush.tool = Tool::Box;

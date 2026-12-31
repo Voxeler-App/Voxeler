@@ -524,11 +524,13 @@ ScriptInputs Editor::script_inputs(int frame) const {
 }
 
 // Scripts see the scene's axes, whichever way the object is turned.
-VoxelModel Editor::scripted(const VoxelModel& m, const VoxelModel* marks, int frame) const {
+VoxelModel Editor::script_result(const VoxelModel& seen, const VoxelModel* marks, int frame) const {
     const ScriptInputs inputs = script_inputs(frame);
-    const Rotation& turn = active_->transform.rotation;
-    const std::optional<VoxelModel> seen = marks ? std::optional(transformed(*marks, turn)) : std::nullopt;
-    return transformed(run_script(*brush.script, transformed(m, turn), seen ? &*seen : nullptr, inputs), scene_to_model());
+    const std::optional<VoxelModel> meant = marks ? std::optional(transformed(*marks, active_->transform.rotation)) : std::nullopt;
+    return run_script(*brush.script, seen, meant ? &*meant : nullptr, inputs);
+}
+VoxelModel Editor::scripted(const VoxelModel& m, const VoxelModel* marks, int frame) const {
+    return transformed(script_result(transformed(m, active_->transform.rotation), marks, frame), scene_to_model());
 }
 
 Print Editor::inked(Boxes boxes, Vec3i normal) const {
@@ -563,9 +565,16 @@ Patch Editor::brushed(Stroke& s, std::vector<Print> originals) const {
             return {onto.origin, attach(onto.voxels, prints)};
         case Action::Erase: return {{}, erase(onto.voxels, prints)};
         case Action::Paint: return {{}, paint(onto.voxels, prints)};
-        case Action::Script:
+        case Action::Script: {
             s.marks = marked(adds ? *s.marks : VoxelModel(size), prints);
-            return {{}, scripted(*s.base, &*s.marks, frame_)};
+            if (!s.seen) s.seen = transformed(*s.base, s.placed.transform.rotation);
+            const VoxelModel changed = script_result(*s.seen, &*s.marks, frame_);
+            // Only the marked cells are turned back, since the object can be much larger.
+            Patch next{{}, *s.base};
+            const Vec3i low = world_box(s.placed, size, s.base->box()).lo;
+            for_each_voxel(*s.marks, [&](Vec3i p, uint8_t) { next.voxels.set(p, changed.at(world_cell(s.placed, size, p) - low)); });
+            return next;
+        }
     }
     throw InvalidArgument("unknown brush action");
 }
