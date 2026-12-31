@@ -127,13 +127,13 @@ TEST_CASE("balls hold the cells within their radius") {
     }
 }
 
-TEST_CASE("attach, erase and paint only touch the cells they should") {
+TEST_CASE("add, erase and paint only touch the cells they should") {
     VoxelModel m({4, 4, 4});
     m.set({1, 1, 1}, 5);
     const std::array row{colored({box_between({-3, 0, 0}, {9, 0, 0})}, 3)};
     const std::array both{colored({box_between({0, 1, 1}, {1, 1, 1})}, 3)};
-    CHECK(count(attach(m, row)) == 5);
-    CHECK(attach(m, both).at({1, 1, 1}) == 5);
+    CHECK(count(add(m, row)) == 5);
+    CHECK(add(m, both).at({1, 1, 1}) == 5);
     CHECK(paint(m, both).at({1, 1, 1}) == 3);
     CHECK(count(paint(m, both)) == 1);
     CHECK(count(erase(m, both)) == 0);
@@ -257,7 +257,7 @@ TEST_CASE("bricks patched after an edit are those of a fresh build") {
         return std::array{colored({{a, min(a + Vec3i{static_cast<int>(1 + rng() % 40), static_cast<int>(1 + rng() % 40), 12}, size)}}, static_cast<uint8_t>(1 + rng() % 255))};
     };
     for (int i = 0; i < 40; ++i) {
-        model = std::make_shared<VoxelModel>(i % 3 == 0 ? attach(*model, any_box()) : erase(*model, any_box()));
+        model = std::make_shared<VoxelModel>(i % 3 == 0 ? add(*model, any_box()) : erase(*model, any_box()));
         if (i % 4 == 1) marks = std::make_shared<VoxelModel>(marked(VoxelModel(size), any_box()));
         if (i % 8 == 7) marks.reset();
         live.show(model, marks);
@@ -318,7 +318,7 @@ TEST_CASE("bricks of a large object never let a ray skip a voxel") {
     for (int i = 0; i < 12; ++i) {
         const Vec3i a = any_cell();
         const std::array box{colored({{a, min(a + Vec3i{60, 50, 40}, size)}}, 9)};
-        model = i % 3 == 2 ? erase(model, box) : attach(model, box);
+        model = i % 3 == 2 ? erase(model, box) : add(model, box);
         live.show(std::make_shared<VoxelModel>(model), nullptr);
     }
     ModelBricks fresh;
@@ -772,7 +772,7 @@ TEST_CASE("filling closes exactly what cannot be reached from outside") {
         VoxelModel m(size);
         for (int i = 0; i < 4; ++i) {
             const Box box = box_between(cell(), cell()), inside{box.lo + one, box.hi - one};
-            m = attach(m, std::array{colored({box}, 4)});
+            m = add(m, std::array{colored({box}, 4)});
             if (touches(inside, inside)) m = erase(m, std::array{colored({inside}, 1)});
         }
         for (int i = 0; i < round; ++i) m.set(cell(), 0);

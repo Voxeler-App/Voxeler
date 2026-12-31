@@ -11,7 +11,7 @@ inline int count(const VoxelModel& m) {
     return n;
 }
 
-inline VoxelModel with_boxes(const VoxelModel& m, Boxes boxes, uint8_t color) { return attach(m, std::array{colored(std::move(boxes), color)}); }
+inline VoxelModel with_boxes(const VoxelModel& m, Boxes boxes, uint8_t color) { return add(m, std::array{colored(std::move(boxes), color)}); }
 // Both corners included.
 inline VoxelModel with_box(const VoxelModel& m, Vec3i a, Vec3i b, uint8_t color) { return with_boxes(m, {box_between(a, b)}, color); }
 inline VoxelModel with_ball(const VoxelModel& m, Vec3i center, int diameter, uint8_t color) {

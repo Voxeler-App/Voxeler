@@ -171,7 +171,7 @@ std::vector<Print> with_mirrors(Print print, Vec3i model_size, std::array<bool, 
     return out;
 }
 
-VoxelModel attach(const VoxelModel& model, std::span<const Print> prints) {
+VoxelModel add(const VoxelModel& model, std::span<const Print> prints) {
     return printed(model, prints, true, [](uint8_t old, uint8_t color) { return old ? old : color; });
 }
 VoxelModel paint(const VoxelModel& model, std::span<const Print> prints) {

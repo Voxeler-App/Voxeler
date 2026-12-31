@@ -128,7 +128,7 @@ Patch Brushwork::brushed(BrushStroke& s, std::vector<Print> originals) const {
         case Action::Add:
             if (const auto reach = bounds_of(prints); reach && grows_ && touches(*reach, s.room)) onto = with_room(std::move(onto), overlap(*reach, s.room));
             for (Print& p : prints) p = moved(std::move(p), -onto.origin);
-            return {onto.origin, attach(onto.voxels, prints)};
+            return {onto.origin, add(onto.voxels, prints)};
         case Action::Erase: return {{}, erase(onto.voxels, prints)};
         case Action::Paint: return {{}, paint(onto.voxels, prints)};
         case Action::Script: {

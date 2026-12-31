@@ -40,7 +40,7 @@ std::optional<Box> bounds_of(std::span<const Print> prints);
 // Adds the reflection across each enabled axis' mid-plane.
 std::vector<Print> with_mirrors(Print print, Vec3i model_size, std::array<bool, 3> axes);
 
-VoxelModel attach(const VoxelModel& model, std::span<const Print> prints);
+VoxelModel add(const VoxelModel& model, std::span<const Print> prints);
 VoxelModel paint(const VoxelModel& model, std::span<const Print> prints);
 VoxelModel erase(const VoxelModel& model, std::span<const Print> prints);
 VoxelModel marked(const VoxelModel& marks, std::span<const Print> prints);
