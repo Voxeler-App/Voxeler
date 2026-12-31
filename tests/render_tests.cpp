@@ -242,6 +242,19 @@ TEST_CASE("a glowing voxel lights the ground by its analytic form factor") {
     }
 }
 
+TEST_CASE("a large lamp gives light in proportion to its power") {
+    Scene s = ground_scene({8.0f, 8.0f, 0.0f});
+    s.model = with_box(VoxelModel({16, 16, 8}), {0, 0, 5}, {15, 15, 5}, 1);
+    const auto light = [&](float power) {
+        const Material lamp{.kind = MaterialKind::Emissive, .emission = 1.0f, .power = power};
+        s.materials[1] = with_material({}, lamp);
+        return center_light(s, 32, 12, 512).x / radiance_of(lamp);
+    };
+    const float dim = light(0.0f);
+    CHECK(light(3.0f) == doctest::Approx(dim).epsilon(0.03f));
+    CHECK(light(4.0f) == doctest::Approx(dim).epsilon(0.03f));
+}
+
 TEST_CASE("an uneven sky image gives the irradiance of its texels") {
     Scene s = ground_scene({4.0f, 4.0f, 0.0f});
     s.settings.sky = SkyKind::Image;

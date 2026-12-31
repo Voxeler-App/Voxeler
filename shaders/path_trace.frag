@@ -322,6 +322,7 @@ vec3 around(mat3 frame, vec2 u) {
 // How much one turn inside wax must keep for the whole to show this color. Kulla and Conty, 2017.
 vec3 kept_per_turn(vec3 color) { return 1.0 - exp(color * (-5.09406 + color * (2.61188 - color * 4.31805))); }
 
+// Light by many bounces is cut, as it comes in rare bright dots.
 vec3 limited(vec3 light, int depth) {
     float peak = max(light.r, max(light.g, light.b));
     return depth == 0 || peak <= 24.0 ? light : light * (24.0 / peak);
@@ -355,6 +356,8 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
     int depth = 0, scatters = 0, turns = 0;
     while (depth <= bricks.w) {
         bool from_camera = depth + scatters == 0;
+        // Light met here may also be sampled from the point before, which counts the same.
+        int bounces = depth + scatters - int(pdf > 0.0);
         Surface s;
         bool in_wax = is_kind(medium, WAX);
         float free = in_wax ? -log(1.0 - random().x) / max(material(medium, 1).y, 1e-6) : 1e30;
@@ -409,7 +412,7 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
                 float sun_pdf = 1.0 / (2.0 * PI * (1.0 - sun.w));
                 light += sun_light.rgb * sun_pdf * (pdf > 0.0 ? power_weight(pdf, sun_pdf / float(kinds)) : 1.0);
             }
-            total += limited(weight * light, depth + scatters);
+            total += limited(weight * light, bounces);
             break;
         }
         if (medium != 0u && !in_wax) weight *= exp(-(1.0 - linear_color(medium)) * material(medium, 1).y * s.distance);
@@ -426,7 +429,7 @@ vec3 path_light(vec3 origin, vec3 direction, out vec4 albedo, out vec4 guide) {
 
         if (kind == EMISSIVE) {
             float share = pdf > 0.0 && s.in_grid ? power_weight(pdf, emitter_pdf(origin, s.inside, s.normal, s.distance, direction) / float(kinds)) : 1.0;
-            total += limited(weight * color * material(s.color, 1).z * share, depth + scatters);
+            total += limited(weight * color * material(s.color, 1).z * share, bounces);
             break;
         }
 
