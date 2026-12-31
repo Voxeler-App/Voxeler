@@ -22,6 +22,7 @@ struct Part {
     size_t object = 0;
     bool clear = false;
     std::vector<TriangleMesh> levels;
+    std::vector<float> errors;  // of each level
 };
 
 double area_of(const TriangleMesh& mesh) {
@@ -30,16 +31,15 @@ double area_of(const TriangleMesh& mesh) {
     return sum;
 }
 
-std::vector<TriangleMesh> levels_of(const TriangleMesh& surface, const GameOptions& options, const StopFlag& stop) {
+void make_levels(Part& part, const TriangleMesh& surface, const GameOptions& options, const StopFlag& stop) {
     Reducer reducer(surface, stop);
     reducer.flatten();
     const auto exact = static_cast<double>(reducer.triangles());
-    std::vector<TriangleMesh> out;
     for (int level = 0; level < options.levels; ++level) {
         if (options.detail < 1.0f || level > 0) reducer.reduce_to(static_cast<size_t>(exact * std::clamp(options.detail, 0.0f, 1.0f) / (1 << level)));
-        out.push_back(reducer.mesh());
+        part.levels.push_back(reducer.mesh());
+        part.errors.push_back(static_cast<float>(reducer.error()));
     }
-    return out;
 }
 
 std::pair<Vec3f, Vec3f> bounds_of(const GameObject& object) {
@@ -186,7 +186,7 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options,
         part.clear = n % 2 == 1;
         const TriangleMesh surface = surface_of(maps[part.object], part.clear ? clear : solid);
         areas[n] = area_of(surface);
-        part.levels = levels_of(surface, options, stop);
+        make_levels(part, surface, options, stop);
     });
     go_on_unless(stop);
 
@@ -195,6 +195,7 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options,
         GameObject& object = objects[part.object];
         object.levels.resize(static_cast<size_t>(options.levels));
         object.plain_triangles += static_cast<size_t>(std::llround(areas[static_cast<size_t>(&part - parts.data())] * 2.0));
+        for (size_t level = 0; level < part.errors.size(); ++level) object.levels[level].error = std::max(object.levels[level].error, part.errors[level]);
         for (TriangleMesh& mesh : part.levels) sources.push_back({std::move(mesh), &maps[part.object], part.clear ? clear : solid});
     }
     if (std::all_of(sources.begin(), sources.end(), [](const TextureSource& s) { return s.mesh.triangles.empty(); })) throw InvalidArgument("there is nothing visible to export");

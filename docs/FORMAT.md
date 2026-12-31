@@ -41,6 +41,9 @@ but for that of the models, which are numbered from 0.
 | `G` | Group | `i32` count, `i32` id of each child, which are transforms |
 | `S` | Shape | `i32` count of keys, at least 1. Each key: `i32` frame, `i32` model, `dict` |
 
+Attributes that Voxeler knows: `_name`, `_hidden` (1 when it is), `_vxl_tags` (one per line), and on the root `_vxl_rate` (frames per second of the
+animation, 1 to 60, 8 without it).
+
 Node 0 is the root, a transform. The child of a transform is a group or a shape. Every node has one parent. A key holds until the next one; the first
 one also holds before its own frame.
 

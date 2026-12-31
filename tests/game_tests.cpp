@@ -105,9 +105,13 @@ TEST_CASE("reducing keeps the body closed and close to its shape") {
     Reducer reducer(around(m), kNever);
     reducer.flatten();
     const size_t exact = reducer.triangles();
+    CHECK(reducer.error() == 0.0);
     for (const size_t share : {2u, 8u, 32u}) {
         CAPTURE(share);
+        const double before = reducer.error();
         reducer.reduce_to(exact / share);
+        CHECK(reducer.error() > before);
+        CHECK(reducer.error() < 2.0);
         const TriangleMesh mesh = reducer.mesh();
         CHECK(mesh.triangles.size() <= exact / share);
         CHECK(mesh.triangles.size() + 8 > exact / share);

@@ -27,6 +27,8 @@ public:
     void flatten();  // drops what the shape does not need
     void reduce_to(size_t target);
     size_t triangles() const { return left_; }
+    // About how far the surface has moved at most, by the planes that met in each point.
+    double error() const { return error_; }
     TriangleMesh mesh() const;
 
 private:
@@ -61,6 +63,7 @@ private:
     std::vector<std::vector<uint32_t>> around_;  // triangles at a point
     std::vector<Merge> queue_;                   // a heap, cheapest first
     size_t left_ = 0;
+    double error_ = 0.0;
 };
 
 }  // namespace vxl

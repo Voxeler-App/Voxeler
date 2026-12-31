@@ -19,6 +19,7 @@ struct GameOptions {
 
 struct GameLevel {
     TexturedMesh solid, clear;  // clear is glass
+    float error = 0.0f;         // about how far it strays from the exact shape, in voxels
     size_t triangles() const { return (solid.indices.size() + clear.indices.size()) / 3; }
 };
 // In voxels, z up, around its pivot.

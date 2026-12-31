@@ -45,6 +45,10 @@ file(GLOB core_sources CONFIGURE_DEPENDS src/core/*.cpp)
 add_library(voxeler_core STATIC ${core_sources})
 target_link_libraries(voxeler_core PUBLIC voxeler_format PRIVATE voxeler_options)
 
+# What plugins for game engines call.
+add_library(voxeler_plugin STATIC src/plugin/voxeler.cpp)
+target_link_libraries(voxeler_plugin PUBLIC voxeler_core PRIVATE voxeler_options)
+
 add_library(voxeler_gpu STATIC src/gpu/gpu.cpp)
 target_link_libraries(voxeler_gpu PUBLIC voxeler_core PRIVATE voxeler_options)
 if(APPLE)
@@ -183,6 +187,10 @@ add_executable(game_tests tests/game_tests.cpp)
 target_link_libraries(game_tests PRIVATE voxeler_core voxeler_options)
 target_include_directories(game_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 add_test(NAME game COMMAND game_tests)
+
+add_executable(plugin_tests tests/plugin_tests.c tests/plugin_scene.cpp)
+target_link_libraries(plugin_tests PRIVATE voxeler_plugin voxeler_options)
+add_test(NAME plugin COMMAND plugin_tests)
 
 add_executable(import_tests tests/import_tests.cpp)
 target_link_libraries(import_tests PRIVATE voxeler_core voxeler_options)

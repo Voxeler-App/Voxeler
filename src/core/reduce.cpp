@@ -186,6 +186,8 @@ bool Reducer::allowed(const Merge& m) const {
 void Reducer::apply(const Merge& m) {
     points_[m.a] = m.to;
     errors_[m.a] += errors_[m.b];
+    const auto& e = errors_[m.a].m;
+    if (m.cost > kFlat) error_ = std::max(error_, std::sqrt(m.cost / (e[0] + e[4] + e[7])));
     for (const uint32_t t : around_[m.b]) {
         auto& corners = triangles_[t];
         if (std::find(corners.begin(), corners.end(), m.a) != corners.end()) {
