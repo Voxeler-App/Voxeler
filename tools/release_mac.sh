@@ -11,6 +11,7 @@ trap 'rm -rf "$stage"' EXIT
 # Copies share their storage until one of them changes.
 cp -Rc "$1" "$app"
 mkdir -p "$resources"
+cp "$root/LICENSE" "$resources/LICENSE.txt"
 cp -R "$root/packaging/licenses" "$resources/licenses"
 [ $# -lt 3 ] || cp -Rc "$3" "$resources/renderers"
 codesign --force --sign - "$app"
