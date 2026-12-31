@@ -1,6 +1,8 @@
 #include "vox_io.hpp"
 
 #include "paths.hpp"
+#include "scene.hpp"
+#include "tags.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -8,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -213,7 +216,13 @@ void insert_node(Document& doc, int id, SceneNode node) {
     if (!doc.nodes.emplace(id, std::move(node)).second) throw VoxFormatError("duplicate node id " + std::to_string(id));
 }
 
-void read_node(Document& doc, const Chunk& c) {
+// Files put each object on one of a few layers, which have a name and can be hidden.
+struct Layers {
+    std::map<int, Dict> attributes;
+    std::map<int, int> by_node;
+};
+
+void read_node(Document& doc, Layers& layers, const Chunk& c) {
     Reader r(c.content);
     const int id = r.i32("node id");
     Dict attributes = r.dict("node attributes");
@@ -222,7 +231,7 @@ void read_node(Document& doc, const Chunk& c) {
         n.attributes = std::move(attributes);
         n.child = r.i32("child id");
         r.i32("reserved");
-        n.layer = r.i32("layer id");
+        layers.by_node[id] = r.i32("layer id");
         const int32_t frames = r.count(4, "frames");
         if (frames < 1) throw VoxFormatError("transform node without frames: " + std::to_string(id));
         n.keys.clear();
@@ -276,11 +285,33 @@ void validate_node(const Document& doc, int id, int depth, std::set<int>& seen) 
     }
 }
 
-// Keeps what the root reaches, and makes sure the root holds a group.
-void tidy_scene(Document& doc) {
+void keep_reached_nodes(Document& doc) {
     std::set<int> seen;
     validate_node(doc, kRootNode, 0, seen);
     std::erase_if(doc.nodes, [&](const auto& entry) { return !seen.contains(entry.first); });
+}
+
+std::string layer_tag(int id, const Dict& attributes) {
+    const auto it = attributes.find("_name");
+    std::string name = it == attributes.end() ? "" : it->second;
+    std::replace_if(name.begin(), name.end(), [](unsigned char c) { return c < ' '; }, ' ');
+    return name.find_first_not_of(' ') == std::string::npos ? "Layer " + std::to_string(id) : name;
+}
+
+// What a layer hid is hidden itself. Names only matter when there are several to tell apart.
+void turn_layers_into_tags(Document& doc, const Layers& layers) {
+    std::map<int, std::vector<int>> used;
+    for (const auto& [node, layer] : layers.by_node)
+        if (node != kRootNode && doc.nodes.contains(node) && layers.attributes.contains(layer)) used[layer].push_back(node);
+    for (const auto& [layer, nodes] : used) {
+        const Dict& attributes = layers.attributes.at(layer);
+        if (is_hidden(attributes))
+            for (const int n : nodes) std::get<TransformNode>(doc.nodes.at(n)).attributes["_hidden"] = "1";
+        if (used.size() > 1) doc = with_tag(doc, nodes, layer_tag(layer, attributes));
+    }
+}
+
+void give_root_a_group(Document& doc) {
     auto* root = std::get_if<TransformNode>(&doc.nodes.at(kRootNode));
     if (!root) throw VoxFormatError("the scene does not start with a transform node");
     if (std::holds_alternative<GroupNode>(doc.nodes.at(root->child))) return;
@@ -295,7 +326,6 @@ void tidy_scene(Document& doc) {
 void build_default_scene(Document& doc) {
     TransformNode root;
     root.child = 1;
-    root.layer = -1;
     GroupNode group;
     int next = 2;
     int x = 0;
@@ -345,6 +375,7 @@ Document read_vox(std::span<const std::byte> bytes) {
     int64_t total_cells = 0;
     bool has_palette = false;
     Materials materials{};
+    Layers layers;
     Reader r(main.children);
     while (!r.done()) {
         const Chunk c = next_chunk(r);
@@ -369,16 +400,14 @@ Document read_vox(std::span<const std::byte> bytes) {
             }
             has_palette = true;
         } else if (c.id == "nTRN" || c.id == "nGRP" || c.id == "nSHP") {
-            read_node(doc, c);
+            read_node(doc, layers, c);
         } else if (c.id == "MATL") {
             const int id = content.i32("material id");
             if (id < 0 || id > 256) throw VoxFormatError("material id out of range: " + std::to_string(id));
             materials[static_cast<size_t>(id % 256)] = content.dict("material");
         } else if (c.id == "LAYR") {
-            Layer layer;
-            layer.id = content.i32("layer id");
-            layer.attributes = content.dict("layer");
-            doc.layers.push_back(std::move(layer));
+            const int id = content.i32("layer id");
+            layers.attributes.emplace(id, content.dict("layer"));
         } else if (c.id == "rOBJ") {
             doc.render_objects.push_back(content.dict("render object"));
         } else if (c.id == "rCAM") {
@@ -394,7 +423,9 @@ Document read_vox(std::span<const std::byte> bytes) {
     if (doc.models.empty()) throw VoxFormatError("file has no models");
     if (!has_palette) doc.palette = vox_fallback_palette();
     if (doc.nodes.empty()) build_default_scene(doc);
-    tidy_scene(doc);
+    keep_reached_nodes(doc);
+    turn_layers_into_tags(doc, layers);
+    give_root_a_group(doc);
     doc.materials = std::make_shared<Materials>(std::move(materials));
     return doc;
 }
@@ -419,7 +450,7 @@ void write_node(Writer& w, int id, const TransformNode& t) {
         w.dict(t.attributes);
         w.i32(t.child);
         w.i32(-1);
-        w.i32(t.layer);
+        w.i32(id == kRootNode ? -1 : 0);  // layer
         w.i32(Writer::size_of(t.keys.size()));
         for (const TransformKey& k : t.keys) w.dict(transform_key_dict(k));
     });
@@ -460,12 +491,6 @@ std::vector<std::byte> write_vox(const Document& doc) {
     w.parent_chunk("MAIN", [&] {
         for (const ModelPtr& m : doc.models) write_model(w, *m);
         for (const auto& [id, node] : doc.nodes) std::visit([&](const auto& n) { write_node(w, id, n); }, node);
-        for (const Layer& l : doc.layers)
-            w.chunk("LAYR", [&] {
-                w.i32(l.id);
-                w.dict(l.attributes);
-                w.i32(-1);
-            });
         w.chunk("RGBA", [&] {
             for (size_t i = 1; i <= 256; ++i) w.bytes(std::bit_cast<std::array<uint8_t, 4>>(doc.palette[i % 256]));
         });

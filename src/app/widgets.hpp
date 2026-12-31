@@ -25,6 +25,8 @@ bool tool_tile(Icon icon, const char* label, bool active, float width);
 bool icon_choice(Icon icon, const char* label, bool active, float width);
 // An icon alone. The label names it and shows as its tooltip.
 bool icon_button(Icon icon, const char* label, float width);
+// A small label with rounded corners. The color follows from the name. Other widgets may lie on it.
+bool tag_chip(const std::string& tag);
 // A collapsible part of a panel.
 bool section(const char* label, bool open_at_first);
 // Shows on the section just drawn that what is in it has an effect.

@@ -2,17 +2,10 @@
 #include <cstdio>
 
 #include "app.hpp"
+#include "core/tags.hpp"
 #include "widgets.hpp"
 
 namespace vxl {
-namespace {
-
-std::string layer_label(const Layer& l) {
-    const auto it = l.attributes.find("_name");
-    return it == l.attributes.end() || it->second.empty() ? "Layer " + std::to_string(l.id) : it->second;
-}
-
-}  // namespace
 
 const std::string& App::label_of(int node) {
     if (labels_revision_ != editor_.revision()) {
@@ -29,7 +22,7 @@ void App::objects_panel() {
     ImGui::EndDisabled();
     object_actions();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.11f, 0.12f, 0.14f, 1.0f});
-    if (ImGui::BeginChild("object list", {0.0f, -ImGui::GetFrameHeightWithSpacing()}, ImGuiChildFlags_AlwaysUseWindowPadding)) {
+    if (ImGui::BeginChild("object list", {0.0f, -ImGui::GetFrameHeightWithSpacing()}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar)) {
         const std::vector<int> top = root_group(editor_.document()).children;
         guarded_ui([&] {
             for (const int c : top)
@@ -62,7 +55,6 @@ void App::properties_panel() {
     group("Object", true, &App::object_controls);
     group("Voxels", true, &App::voxel_controls);
     group("Arrange", false, &App::arrange_controls);
-    group("Layers", false, &App::layer_controls);
     animation_open_ = group("Animation", false, &App::key_controls);
     end_groups();
 }
@@ -100,6 +92,7 @@ void App::object_row(int node) {
     const std::vector<int> children = group ? group->children : std::vector<int>{};
     const bool leaf = !group;
     const auto& selected = editor_.selected_nodes();
+    const float top = ImGui::GetCursorScreenPos().y;
     ImGui::PushID(node);
     const bool shown = !is_hidden(t.attributes);
     if (icon_button(shown ? Icon::Eye : Icon::EyeOff, shown ? "Hide" : "Show", 26.0f)) editor_.apply(with_visibility(doc, node, !shown));
@@ -107,18 +100,94 @@ void App::object_row(int node) {
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
     if (leaf) flags |= ImGuiTreeNodeFlags_Leaf;
     if (std::find(selected.begin(), selected.end(), node) != selected.end()) flags |= ImGuiTreeNodeFlags_Selected;
+    // Tags lie on the row and take their own clicks.
+    ImGui::SetNextItemAllowOverlap();
     const bool open = ImGui::TreeNodeEx("node", flags, "%s", label_of(node).c_str());
     if (ImGui::IsItemClicked()) {
         editor_.select_node(node, ImGui::GetIO().KeyShift);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) frame_object();
     }
     ImGui::SetItemTooltip("Shift+click selects several, double-click moves the view there");
+    tag_row(node);
+    add_tag_menu(node, top);
     if (open) {
         for (const int c : children)
                 if (editor_.document().nodes.contains(c)) object_row(c);
         ImGui::TreePop();
     }
     ImGui::PopID();
+}
+
+void App::tag_row(int node) {
+    for (const std::string& tag : tags_of(editor_.document(), node)) {
+        ImGui::SameLine();
+        if (tag_chip(tag)) editor_.select_tagged(tag);
+        ImGui::SetItemTooltip("Click selects all with this tag, right-click for more");
+        tag_menu(node, tag);
+    }
+    // Room for the add button, so that scrolling to the end uncovers the last tag.
+    ImGui::SameLine();
+    ImGui::Dummy({ImGui::GetFrameHeight(), 0.0f});
+}
+
+std::vector<int> App::meant_with(int node) const {
+    const std::vector<int>& selected = editor_.selected_nodes();
+    return std::find(selected.begin(), selected.end(), node) == selected.end() ? std::vector<int>{node} : selected;
+}
+
+void App::tag_menu(int node, const std::string& tag) {
+    if (!ImGui::BeginPopupContextItem()) return;
+    if (ImGui::IsWindowAppearing()) std::snprintf(tag_name_.data(), tag_name_.size(), "%s", tag.c_str());
+    ImGui::SetNextItemWidth(170.0f);
+    if (ImGui::InputText("##rename tag", tag_name_.data(), tag_name_.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        editor_.apply(with_renamed_tag(editor_.document(), tag, tag_name_.data()));
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SetItemTooltip("Enter renames it on every object");
+    const std::vector<int> tagged = tagged_nodes(editor_.document(), tag);
+    const bool shown = std::any_of(tagged.begin(), tagged.end(), [&](int n) { return !is_hidden(transform_node(editor_.document(), n).attributes); });
+    if (ImGui::MenuItem(shown ? "Hide all with this tag" : "Show all with this tag")) {
+        Document next = editor_.document();
+        for (const int n : tagged) next = with_visibility(next, n, !shown);
+        editor_.apply(std::move(next));
+    }
+    const std::vector<int> meant = meant_with(node);
+    if (ImGui::MenuItem(meant.size() > 1 ? "Remove from selected" : "Remove from this one")) editor_.apply(without_tag(editor_.document(), meant, tag));
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+// The button shows on the row under the pointer, at the edge of the list however far it is scrolled.
+void App::add_tag_menu(int node, float top) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float left = ImGui::GetWindowPos().x, side = ImGui::GetFrameHeight();
+    const float right = left + ImGui::GetWindowWidth() - style.WindowPadding.x - (ImGui::GetScrollMaxY() > 0.0f ? style.ScrollbarSize : 0.0f);
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect({left, top}, {right, top + side})) {
+        ImGui::SameLine();
+        ImGui::SetCursorScreenPos({right - side, top});
+        if (icon_button(Icon::Plus, "Add tag", side)) {
+            tag_name_.fill('\0');
+            ImGui::OpenPopup("add tag");
+        }
+    }
+    if (!ImGui::BeginPopup("add tag")) return;
+    const std::vector<int> meant = meant_with(node);
+    if (meant.size() > 1) ImGui::TextDisabled("%d selected", static_cast<int>(meant.size()));
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(170.0f);
+    if (ImGui::InputTextWithHint("##new tag", "New tag", tag_name_.data(), tag_name_.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        editor_.apply(with_tag(editor_.document(), meant, tag_name_.data()));
+        ImGui::CloseCurrentPopup();
+    }
+    for (const std::string& tag : all_tags(editor_.document())) {
+        bool on = std::all_of(meant.begin(), meant.end(), [&](int n) {
+            const std::vector<std::string> tags = tags_of(editor_.document(), n);
+            return std::find(tags.begin(), tags.end(), tag) != tags.end();
+        });
+        if (ImGui::Checkbox((tag + "##add").c_str(), &on)) editor_.apply(on ? with_tag(editor_.document(), meant, tag) : without_tag(editor_.document(), meant, tag));
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void App::object_controls() {
@@ -186,36 +255,6 @@ void App::arrange_controls() {
     for (const auto& [label, edge] : {std::pair{"Low", Edge::Low}, std::pair{"Center", Edge::Center}, std::pair{"High", Edge::High}})
         if (const int a = axis_row(label); a >= 0) editor_.align_selected(a, edge);
     if (ImGui::Button("To ground", {-1.0f, 0.0f})) editor_.ground_selected();
-}
-
-void App::layer_controls() {
-    const Document& doc = editor_.document();
-    const int current = transform_node(doc, editor_.selected_nodes().front()).layer;
-    std::string label = "None";
-    for (const Layer& l : doc.layers)
-        if (l.id == current) label = layer_label(l);
-    ImGui::SetNextItemWidth(-90.0f);
-    if (ImGui::BeginCombo("This object", label.c_str())) {
-        for (const Layer& l : doc.layers)
-            if (ImGui::Selectable((layer_label(l) + "##" + std::to_string(l.id)).c_str(), l.id == current)) {
-                Document next = doc;
-                for (const int n : editor_.selected_nodes()) next = with_layer(next, n, l.id);
-                editor_.apply(std::move(next));
-            }
-        ImGui::EndCombo();
-    }
-    const float half = column_width(2);
-    for (size_t i = 0; i < doc.layers.size(); ++i) {
-        const Layer& l = doc.layers[i];
-        if (i % 2) ImGui::SameLine(half + ImGui::GetStyle().ItemSpacing.x);
-        ImGui::PushID(l.id);
-        const bool shown = !is_hidden(l.attributes);
-        if (icon_button(shown ? Icon::Eye : Icon::EyeOff, shown ? "Hide layer" : "Show layer", 26.0f)) editor_.apply(with_layer_visibility(doc, l.id, !shown));
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(layer_label(l).c_str());
-        ImGui::PopID();
-    }
 }
 
 void App::key_controls() {

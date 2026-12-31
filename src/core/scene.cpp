@@ -1,6 +1,9 @@
 #include "scene.hpp"
 
 #include <algorithm>
+#include <array>
+
+#include "tags.hpp"
 
 namespace vxl {
 namespace {
@@ -29,8 +32,7 @@ size_t latest(const std::vector<Key>& keys, int frame) {
 void visit(const Document& doc, int id, const Transform& parent, bool visible, int frame, std::vector<Instance>& out) {
     const TransformNode& t = transform_node(doc, id);
     const Transform world = compose(parent, key_at(t, frame).transform);
-    const Layer* layer = find_layer(doc, t.layer);
-    const bool shown = visible && !is_hidden(t.attributes) && !(layer && is_hidden(layer->attributes));
+    const bool shown = visible && !is_hidden(t.attributes);
     const SceneNode& child = doc.nodes.at(t.child);
     if (const auto* group = std::get_if<GroupNode>(&child)) {
         for (const int c : group->children) visit(doc, c, world, shown, frame, out);
@@ -140,11 +142,6 @@ int next_node_id(const Document& doc) { return doc.nodes.empty() ? 0 : doc.nodes
 bool is_hidden(const Dict& attributes) {
     const auto it = attributes.find("_hidden");
     return it != attributes.end() && it->second == "1";
-}
-
-const Layer* find_layer(const Document& doc, int id) {
-    const auto it = std::find_if(doc.layers.begin(), doc.layers.end(), [&](const Layer& l) { return l.id == id; });
-    return it == doc.layers.end() ? nullptr : &*it;
 }
 
 std::vector<Instance> flatten(const Document& doc, int frame) {
@@ -334,20 +331,6 @@ Document with_visibility(const Document& doc, int node, bool visible) {
     return d;
 }
 
-Document with_layer(const Document& doc, int node, int layer) {
-    if (!find_layer(doc, layer)) throw SceneError("no layer " + std::to_string(layer));
-    Document d = doc;
-    node_ref<TransformNode>(d, node).layer = layer;
-    return d;
-}
-
-Document with_layer_visibility(const Document& doc, int layer, bool visible) {
-    Document d = doc;
-    for (Layer& l : d.layers)
-        if (l.id == layer) set_flag(l.attributes, "_hidden", !visible);
-    return d;
-}
-
 Added add_instance(const Document& doc, VoxelModel voxels, Vec3i translation) {
     Added r{doc, next_node_id(doc)};
     node_ref<GroupNode>(r.doc, transform_node(r.doc, kRootNode).child).children.push_back(r.node);
@@ -395,8 +378,7 @@ Document ungroup(const Document& doc, int node) {
     const GroupNode group = node_ref<GroupNode>(d, outer.child);
     GroupNode& siblings = parent_ref(d, node);
     std::erase(siblings.children, node);
-    const Layer* layer = find_layer(doc, outer.layer);
-    const bool hidden = is_hidden(outer.attributes) || (layer && is_hidden(layer->attributes));
+    const bool hidden = is_hidden(outer.attributes);
     for (const int c : group.children) {
         siblings.children.push_back(c);
         auto& child = node_ref<TransformNode>(d, c);
@@ -406,6 +388,7 @@ Document ungroup(const Document& doc, int node) {
     }
     d.nodes.erase(outer.child);
     d.nodes.erase(node);
+    for (const std::string& tag : tags_of(doc, node)) d = with_tag(d, group.children, tag);
     return d;
 }
 
@@ -459,6 +442,11 @@ Added merge_nodes(const Document& doc, std::span<const int> nodes, int frame) {
         for_each_voxel(m, [&](Vec3i p, uint8_t c) { merged.set(world_cell(i, m.size(), p) - all->lo, c); });
     }
     Added r = add_instance(doc, std::move(merged), all->lo + size / 2);
+    for (const int leaf : leaves)
+        for (std::optional<int> n = leaf; n; n = parent_node(doc, *n)) {
+            for (const std::string& tag : tags_of(doc, *n)) r.doc = with_tag(r.doc, std::array{r.node}, tag);
+            if (std::find(nodes.begin(), nodes.end(), *n) != nodes.end()) break;
+        }
     r.doc = remove_nodes(r.doc, nodes);
     return r;
 }

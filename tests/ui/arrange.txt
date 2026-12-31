@@ -34,11 +34,11 @@ press File
 press Export
 press glTF...
 exists scene.glb
-dialog layers.png
+dialog slices.png
 press File
 press Export
-press Layer image...
-exists layers.png
+press Slice image...
+exists slices.png
 # The same file can be added to the scene it came from.
 dialog scene.vox
 chord Command+S
@@ -49,11 +49,11 @@ press Voxel scene...
 expect error no
 expect tool object
 shot added.png
-# A layer image is an upright picture, a height map, or a cloud of points once written as PLY.
-drop layers.png
+# A slice image is an upright picture, a height map, or a cloud of points once written as PLY.
+drop slices.png
 press Upright picture
 expect error no
-drop layers.png
+drop slices.png
 press Height map
 expect error no
 dialog cloud.ply

@@ -1,0 +1,103 @@
+# Tags sit behind the name in the object list: add, select by them, hide, rename, remove, save.
+size 1280 800
+key B
+drag 0 45.4% 65.2% 62.4% 65.2%
+key Q
+chord Command+D
+chord Command+D
+expect instances 3
+shot plain.png
+# The new tag goes to the object of the row, or to all selected ones.
+row Object 1
+press Add tag
+type garden
+key Enter
+expect error no
+expect tags garden
+row Object 2
+expect tags none
+hold LeftShift
+row Object 3
+release LeftShift
+expect nodes 2
+menu_in garden 50% 50%
+shot menu.png
+key Escape
+expect nodes 2
+# A click on the tag selects what carries it.
+press garden
+expect nodes 1
+expect tags garden
+row Object 1
+hold LeftShift
+row Object 2
+release LeftShift
+press Add tag
+type lit
+key Enter
+expect nodes 2
+row Object 3
+press lit
+expect nodes 2
+shot tagged.png
+# The menu hides and shows them all, in one step each.
+menu_in lit 50% 50%
+press Hide all with this tag
+expect shown 1
+shot hidden.png
+chord Command+Z
+expect shown 3
+menu_in lit 50% 50%
+press Hide all with this tag
+menu_in lit 50% 50%
+press Show all with this tag
+expect shown 3
+# Renaming reaches every object.
+menu_in lit 50% 50%
+set ##rename tag = sun
+expect error no
+row Object 2
+expect tags sun
+# Ticking a tag another object has.
+row Object 1
+menu_in sun 50% 50%
+press Remove from this one
+expect tags garden
+row Object 1
+press Add tag
+shot add.png
+press sun##add
+key Escape
+expect tags garden sun
+# Several long tags do not fit, so the list scrolls sideways until the last one is clear of the button.
+row Object 1
+press Add tag
+type a rather long tag
+key Enter
+expect tags a rather long tag garden sun
+frames 2
+shot long.png
+wheel 0 -20
+frames 2
+shot scrolled.png
+row Object 3
+press garden
+expect tags a rather long tag garden sun
+wheel 0 20
+frames 2
+# A group takes tags as well, and its content keeps its own.
+row Object 2
+chord Command+G
+expect tags none
+press Ungroup
+expect tags sun
+# They are kept in the file.
+dialog tagged.vox
+chord Command+S
+expect error no
+open tagged.vox
+# Ungrouping put it last.
+row Object 3
+expect tags sun
+row Object 1
+expect tags a rather long tag garden sun

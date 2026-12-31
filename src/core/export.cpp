@@ -58,7 +58,7 @@ std::vector<std::byte> glb_bytes(const std::vector<Quad>& quads, const Palette& 
     return glb.file("\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[" + primitives + "]}],\"materials\":[" + material_list + "]", extensions);
 }
 
-Image layer_strip(const VoxelModel& model, const Palette& palette) {
+Image slice_strip(const VoxelModel& model, const Palette& palette) {
     const Vec3i size = model.size();
     Image out{size.x, size.y * size.z, {}};
     out.pixels.resize(static_cast<size_t>(size.x) * static_cast<size_t>(size.y) * static_cast<size_t>(size.z));

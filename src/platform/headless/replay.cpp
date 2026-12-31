@@ -1,14 +1,15 @@
 // Runs the real app offscreen from a script of input events. One command per line:
-//   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y
-//   press LABEL | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
+//   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
+//   press LABEL | row LABEL (its name in a list) | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
 //   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | restart (with the saved layout) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
-//     voxels|size|bounds|name|alone of the current object, selected (voxels), nodes (selected objects), models|instances|frames of the scene
+//     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
 //     undo|mode|tool|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
 // X and Y are window units, or percentages of the view ("50% 40%") or of the widget.
 // "@/" at the start of a path is the folder of the script.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -23,6 +24,7 @@
 #include "app/app.hpp"
 #include "app/ui_names.hpp"
 #include "core/paths.hpp"
+#include "core/tags.hpp"
 #include "core/vox_io.hpp"
 #include "platform/program.hpp"
 #include "platform/video.hpp"
@@ -142,6 +144,9 @@ public:
         } else if (command == "press") {
             const ImVec2 at = center_of(rest_of(in));
             click(at.x, at.y);
+        } else if (command == "row") {
+            const WidgetBox box = box_of(rest_of(in));
+            click(box.low.x + 40.0f, middle(box).y);
         } else if (command == "panel") {
             const ImVec2 at = tab_of(read<std::string>(in));
             click(at.x, at.y);
@@ -155,7 +160,9 @@ public:
             if (split == std::string::npos) throw std::runtime_error("use: set LABEL = VALUE");
             set_value(center_of(text.substr(0, split)), text.substr(split + 3));
         } else if (command == "wheel") {
-            app_->handle(platform::Wheel{0.0f, read<float>(in)});
+            const float y = read<float>(in);
+            float x = 0.0f;
+            app_->handle(platform::Wheel{in >> x ? x : 0.0f, y});
         } else if (command == "key" || command == "chord") {
             chord(read<std::string>(in));
             return;
@@ -348,6 +355,15 @@ private:
         if (what == "frames") return std::to_string(last_frame(e.document()) + 1);
         if (what == "frame") return std::to_string(e.frame());
         if (what == "name") return node_name(e.document(), e.selected_nodes().front());
+        if (what == "tags") {
+            std::string all;
+            for (const std::string& tag : tags_of(e.document(), e.selected_nodes().front())) all += (all.empty() ? "" : " ") + tag;
+            return all.empty() ? "none" : all;
+        }
+        if (what == "shown") {
+            const std::vector<Instance> all = flatten(e.document(), e.frame());
+            return std::to_string(std::count_if(all.begin(), all.end(), [](const Instance& i) { return i.visible; }));
+        }
         if (what == "alone") return e.alone() ? "yes" : "no";
         if (what == "resting") return wants_more_ ? "no" : "yes";
         if (what == "exporting") return app_->exporting() ? "yes" : "no";

@@ -93,10 +93,14 @@ private:
     void object_actions();
     void new_object();
     void object_row(int node);
+    void tag_row(int node);
+    void tag_menu(int node, const std::string& tag);
+    void add_tag_menu(int node, float top);
+    // The selected objects when this is one of them.
+    std::vector<int> meant_with(int node) const;
     void object_controls();
     void voxel_controls();
     void arrange_controls();
-    void layer_controls();
     void key_controls();
     const std::string& label_of(int node);
     void timeline();
@@ -185,7 +189,7 @@ private:
     void export_obj();
     void export_ply();
     void export_gltf();
-    void export_layers();
+    void export_slices();
     void export_game(GameWindow::Save format);
     void use_script(const std::string& name, const std::string& source);
     void compile_current_script();
@@ -309,6 +313,7 @@ private:
     uint8_t drawing_value_ = 1;  // what the current drag draws on the flat stamp
     std::map<int, std::string> labels_;
     int labels_revision_ = -1;
+    std::array<char, 128> tag_name_{};  // being typed
     std::array<int, 3> resize_{32, 32, 32};
     int resize_for_ = -1;
 };

@@ -38,7 +38,6 @@ struct TransformKey {
 struct TransformNode {
     Dict attributes;
     int child = -1;
-    int layer = 0;
     std::vector<TransformKey> keys{TransformKey{}};
     friend bool operator==(const TransformNode&, const TransformNode&) = default;
 };
@@ -59,12 +58,6 @@ struct ShapeNode {
     friend bool operator==(const ShapeNode&, const ShapeNode&) = default;
 };
 using SceneNode = std::variant<TransformNode, GroupNode, ShapeNode>;
-
-struct Layer {
-    int id = 0;
-    Dict attributes;
-    friend bool operator==(const Layer&, const Layer&) = default;
-};
 
 struct CameraSlot {
     int id = 0;
@@ -90,7 +83,6 @@ struct Document {
     Palette palette{};
     std::shared_ptr<const Materials> materials = std::make_shared<Materials>();
     std::map<int, SceneNode> nodes;
-    std::vector<Layer> layers;
     std::vector<Dict> render_objects;
     std::vector<CameraSlot> cameras;
     std::vector<RawChunk> extra_chunks;

@@ -1,0 +1,95 @@
+#include "tags.hpp"
+
+#include <algorithm>
+#include <set>
+
+#include "errors.hpp"
+#include "scene.hpp"
+
+namespace vxl {
+namespace {
+
+using Tags = std::set<std::string>;
+
+constexpr const char* kKey = "_vxl_tags";
+constexpr char kBetween = '\n';
+
+Tags read_tags(const Dict& attributes) {
+    Tags out;
+    const auto it = attributes.find(kKey);
+    if (it == attributes.end()) return out;
+    const std::string& text = it->second;
+    for (size_t at = 0; at <= text.size();) {
+        const size_t end = std::min(text.find(kBetween, at), text.size());
+        if (end > at) out.insert(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+
+void write_tags(Document& doc, int node, const Tags& tags) {
+    Dict& attributes = std::get<TransformNode>(doc.nodes.at(node)).attributes;
+    if (tags.empty()) {
+        attributes.erase(kKey);
+        return;
+    }
+    std::string text;
+    for (const std::string& t : tags) text += (text.empty() ? "" : std::string(1, kBetween)) + t;
+    attributes[kKey] = text;
+}
+
+std::string checked(const std::string& tag) {
+    const size_t first = tag.find_first_not_of(' ');
+    if (first == std::string::npos) throw InvalidArgument("a tag needs a name");
+    if (tag.find(kBetween) != std::string::npos) throw InvalidArgument("a tag must fit on one line");
+    return tag.substr(first, tag.find_last_not_of(' ') - first + 1);
+}
+
+}  // namespace
+
+std::vector<std::string> tags_of(const Document& doc, int node) {
+    const Tags tags = read_tags(transform_node(doc, node).attributes);
+    return {tags.begin(), tags.end()};
+}
+
+std::vector<std::string> all_tags(const Document& doc) {
+    Tags all;
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* t = std::get_if<TransformNode>(&node)) all.merge(read_tags(t->attributes));
+    return {all.begin(), all.end()};
+}
+
+std::vector<int> tagged_nodes(const Document& doc, const std::string& tag) {
+    std::vector<int> out;
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* t = std::get_if<TransformNode>(&node); t && read_tags(t->attributes).contains(tag)) out.push_back(id);
+    return out;
+}
+
+Document with_tag(const Document& doc, std::span<const int> nodes, const std::string& tag) {
+    const std::string name = checked(tag);
+    Document d = doc;
+    for (const int n : nodes) {
+        Tags tags = read_tags(transform_node(doc, n).attributes);
+        tags.insert(name);
+        write_tags(d, n, tags);
+    }
+    return d;
+}
+
+Document without_tag(const Document& doc, std::span<const int> nodes, const std::string& tag) {
+    Document d = doc;
+    for (const int n : nodes) {
+        Tags tags = read_tags(transform_node(doc, n).attributes);
+        tags.erase(tag);
+        write_tags(d, n, tags);
+    }
+    return d;
+}
+
+Document with_renamed_tag(const Document& doc, const std::string& tag, const std::string& name) {
+    const std::vector<int> nodes = tagged_nodes(doc, tag);
+    return with_tag(without_tag(doc, nodes, tag), nodes, name);
+}
+
+}  // namespace vxl

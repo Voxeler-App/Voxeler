@@ -138,6 +138,7 @@ public:
     const std::vector<int>& selected_nodes() const { return nodes_; }
     void select_node(int node, bool extend);
     void set_selected_nodes(std::vector<int> nodes);
+    void select_tagged(const std::string& tag);
     std::vector<int> highlighted_leaves() const;
     std::optional<Box> selected_bounds() const;
     void move_nodes(Vec3i delta);

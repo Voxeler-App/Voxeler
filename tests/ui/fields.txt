@@ -13,7 +13,7 @@ press Duplicate
 press ##name
 chord Command+A
 type tower
-press Object 1
+row Object 1
 expect name
 press tower
 expect name tower
@@ -36,7 +36,7 @@ release Command
 frames 2
 chord Command+A
 type 40
-press Object 1
+row Object 1
 expect bounds -16 -16 0 16 16 32
 press tower
 expect bounds 24 -16 0 56 16 32

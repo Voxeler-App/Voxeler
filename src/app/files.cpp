@@ -245,9 +245,9 @@ void App::export_game(GameWindow::Save format) {
     if (glows) write_image(glow, t.glow);
 }
 
-void App::export_layers() {
+void App::export_slices() {
     if (editor_.active_node() < 0) throw InvalidArgument("there is no model to export");
-    if (const auto path = choose_target({"PNG image", "png"}, "layers")) write_image(*path, layer_strip(editor_.model(), editor_.document().palette));
+    if (const auto path = choose_target({"PNG image", "png"}, "slices")) write_image(*path, slice_strip(editor_.model(), editor_.document().palette));
 }
 
 // Scripts

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "core/import.hpp"
+#include "core/tags.hpp"
 
 namespace vxl {
 namespace {
@@ -641,6 +642,14 @@ void Editor::set_selected_nodes(std::vector<int> nodes) {
     nodes_ = std::move(nodes);
     follow_selection();
     ++revision_;
+}
+
+void Editor::select_tagged(const std::string& tag) {
+    const std::vector<int> tagged = tagged_nodes(document(), tag);
+    std::vector<int> top;
+    for (const int n : tagged)
+        if (std::none_of(tagged.begin(), tagged.end(), [&](int other) { return is_above(document(), other, n); })) top.push_back(n);
+    set_selected_nodes(std::move(top));
 }
 
 std::vector<int> Editor::highlighted_leaves() const {

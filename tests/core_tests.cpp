@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+#include <cstring>
 #include <random>
 #include <set>
 #include <tuple>
@@ -13,6 +14,7 @@
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
 #include "core/stamp.hpp"
+#include "core/tags.hpp"
 #include "core/vox_io.hpp"
 #include "fixtures.hpp"
 
@@ -321,9 +323,7 @@ TEST_CASE("scene edits") {
     CHECK(flatten(empty, 0).empty());
     CHECK(same_content(empty, read_vox(write_vox(empty))));
 
-    CHECK_FALSE(flatten(with_layer_visibility(d, 0, false), 0)[0].visible);
     CHECK_FALSE(flatten(with_visibility(d, 2, false), 0)[0].visible);
-    CHECK_THROWS_AS(with_layer(d, 2, 99), SceneError);
 }
 
 namespace {
@@ -383,7 +383,7 @@ TEST_CASE("the reader drops what the scene does not reach and gives the root a g
     CHECK(same_content(read_vox(write_vox(stray)), d));
 
     Document bare = d;
-    bare.nodes = {{0, TransformNode{{}, 1, 0, {TransformKey{0, {{}, {5, 6, 7}}, {}}}}}, {1, ShapeNode{{}, {ModelKey{0, 0, {}}}}}};
+    bare.nodes = {{0, TransformNode{{}, 1, {TransformKey{0, {{}, {5, 6, 7}}, {}}}}}, {1, ShapeNode{{}, {ModelKey{0, 0, {}}}}}};
     const Document read = read_vox(write_vox(bare));
     CHECK(root_group(read).children.size() == 1);
     REQUIRE(flatten(read, 0).size() == 1);
@@ -395,6 +395,96 @@ TEST_CASE("the reader drops what the scene does not reach and gives the root a g
     Document high = d;
     high.nodes[1 << 25] = GroupNode{};
     CHECK_THROWS_AS(read_vox(write_vox(high)), VoxFormatError);
+}
+
+TEST_CASE("tags are added, renamed, joined and removed") {
+    Document d = add_instance(new_document({2, 2, 2}), VoxelModel({2, 2, 2}), {5, 0, 0}).doc;
+    const std::vector<int> first{2}, both{2, 4};
+    using Tags = std::vector<std::string>;
+    d = with_tag(with_tag(d, both, " garden "), first, "lights");
+    CHECK(tags_of(d, 2) == Tags{"garden", "lights"});
+    CHECK(tags_of(d, 4) == Tags{"garden"});
+    CHECK(tagged_nodes(d, "garden") == both);
+    CHECK(same_content(with_tag(d, both, "garden"), d));
+    CHECK(same_content(d, read_vox(write_vox(d))));
+    CHECK(all_tags(with_renamed_tag(d, "garden", "yard")) == Tags{"lights", "yard"});
+    CHECK(tags_of(with_renamed_tag(d, "garden", "lights"), 2) == Tags{"lights"});
+    CHECK(same_content(with_renamed_tag(d, "garden", "garden"), d));
+    CHECK(all_tags(without_tag(d, both, "garden")) == Tags{"lights"});
+    CHECK(transform_node(without_tag(d, both, "garden"), 4).attributes.empty());
+    CHECK_THROWS_AS(with_tag(d, both, "  "), InvalidArgument);
+    CHECK_THROWS_AS(with_renamed_tag(d, "garden", ""), InvalidArgument);
+}
+
+TEST_CASE("tags follow copies, groups and merges") {
+    using Tags = std::vector<std::string>;
+    Document d = new_document({2, 2, 2});
+    d = with_model(d, 0, solid({2, 2, 2}, 1));
+    d = add_instance(d, solid({2, 2, 2}, 2), {5, 0, 0}).doc;
+    d = with_tag(with_tag(d, std::vector{2}, "garden"), std::vector{4}, "lights");
+    const Added copy = duplicate_unique(d, 2, 0, {0, 5, 0});
+    CHECK(tags_of(copy.doc, copy.node) == Tags{"garden"});
+    Added group = group_nodes(d, std::vector{2, 4});
+    CHECK(tags_of(group.doc, group.node).empty());
+    group.doc = with_tag(group.doc, std::vector{group.node}, "yard");
+    CHECK(tags_of(ungroup(group.doc, group.node), 2) == Tags{"garden", "yard"});
+    const Added merged = merge_nodes(group.doc, std::vector{group.node}, 0);
+    CHECK(tags_of(merged.doc, merged.node) == Tags{"garden", "lights", "yard"});
+    const Added inner = merge_nodes(group.doc, std::vector{2, 4}, 0);
+    CHECK(tags_of(inner.doc, inner.node) == Tags{"garden", "lights"});
+}
+
+namespace {
+
+// The scene as a program with layers would write it. Nodes must have no attributes.
+std::vector<std::byte> on_layers(const Document& doc, const std::map<int, int>& by_node, const std::map<int, Dict>& layers) {
+    std::vector<std::byte> file = write_vox(doc);
+    const auto get = [&](size_t at) { int32_t v; std::memcpy(&v, &file[at], 4); return v; };
+    const auto put = [&](size_t at, int32_t v) { std::memcpy(&file[at], &v, 4); };
+    for (size_t at = 20; at < file.size(); at += 12 + static_cast<size_t>(get(at + 4) + get(at + 8))) {
+        if (std::memcmp(&file[at], "nTRN", 4) != 0) continue;
+        if (const auto it = by_node.find(get(at + 12)); it != by_node.end()) put(at + 28, it->second);
+    }
+    const auto number = [&](size_t v) { file.resize(file.size() + 4), put(file.size() - 4, static_cast<int32_t>(v)); };
+    const auto text = [&](const std::string& s) { for (const char c : s) file.push_back(static_cast<std::byte>(c)); };
+    for (const auto& [id, attributes] : layers) {
+        text("LAYR");
+        const size_t start = file.size();
+        number(0), number(0), number(static_cast<size_t>(id)), number(attributes.size());
+        for (const auto& [key, value] : attributes) number(key.size()), text(key), number(value.size()), text(value);
+        number(0);
+        put(start, static_cast<int32_t>(file.size() - start - 8));
+    }
+    put(16, static_cast<int32_t>(file.size() - 20));
+    return file;
+}
+
+}  // namespace
+
+TEST_CASE("layers in a file become tags and hidden objects") {
+    using Tags = std::vector<std::string>;
+    const Document d = add_instance(new_document({2, 2, 2}), VoxelModel({2, 2, 2}), {5, 0, 0}).doc;
+    const std::map<int, Dict> layers{{0, {}}, {1, {{"_name", "gar\nden"}, {"_hidden", "1"}}}, {2, {{"_name", "unused"}}}};
+
+    const Document two = read_vox(on_layers(d, {{4, 1}}, layers));
+    CHECK(tags_of(two, 2) == Tags{"Layer 0"});
+    CHECK(tags_of(two, 4) == Tags{"gar den"});
+    CHECK(all_tags(two).size() == 2);
+    CHECK(flatten(two, 0)[0].visible);
+    CHECK_FALSE(flatten(two, 0)[1].visible);
+    CHECK(flatten(with_visibility(two, 4, true), 0)[1].visible);
+    CHECK(same_content(two, read_vox(write_vox(two))));
+
+    const Document one = read_vox(on_layers(d, {{2, 1}, {4, 1}}, layers));
+    CHECK(all_tags(one).empty());
+    CHECK_FALSE(flatten(one, 0)[0].visible);
+    CHECK_FALSE(flatten(one, 0)[1].visible);
+    // Neither a node nothing reaches nor a layer that is not described counts.
+    Document stray = d;
+    stray.nodes[40] = TransformNode{{}, 41, {TransformKey{}}};
+    stray.nodes[41] = GroupNode{};
+    CHECK(same_content(read_vox(on_layers(stray, {{40, 1}}, layers)), d));
+    CHECK(same_content(read_vox(on_layers(d, {{4, 9}}, layers)), d));
 }
 
 TEST_CASE("the reader puts keys in order") {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 #include <imgui_internal.h>
@@ -63,6 +64,26 @@ bool icon_button(Icon icon, const char* label, float width) {
     const ImVec2 low = ImGui::GetItemRectMin();
     draw_icon(*ImGui::GetWindowDrawList(), icon, {low.x + width * 0.5f, low.y + height * 0.5f}, 16.0f, faded(ImGui::GetStyleColorVec4(ImGuiCol_Text)), faded(kBright));
     ImGui::SetItemTooltip("%.*s", static_cast<int>(ImGui::FindRenderedTextEnd(label) - label), label);
+    return pressed;
+}
+
+bool tag_chip(const std::string& tag) {
+    constexpr float kText = 12.0f, kSide = 7.0f, kInset = 3.0f;
+    uint32_t hash = 2166136261u;
+    for (const char c : tag) hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+    const float hue = static_cast<float>(hash % 360u) / 360.0f, height = ImGui::GetFrameHeight();
+    const char* end = tag.data() + tag.size();
+    ImGui::PushFont(nullptr, kText);
+    const ImVec2 text = ImGui::CalcTextSize(tag.data(), end);
+    ImGui::SetNextItemAllowOverlap();
+    const bool pressed = ImGui::InvisibleButton(tag.c_str(), {std::ceil(text.x) + 2.0f * kSide, height});
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    ImVec4 fill{0.0f, 0.0f, 0.0f, 1.0f};
+    ImGui::ColorConvertHSVtoRGB(hue, 0.50f, ImGui::IsItemHovered() ? 0.58f : 0.44f, fill.x, fill.y, fill.z);
+    ImDrawList& draw = *ImGui::GetWindowDrawList();
+    draw.AddRectFilled({low.x, low.y + kInset}, {high.x, high.y - kInset}, ImGui::GetColorU32(fill), height * 0.5f - kInset);
+    draw.AddText({low.x + kSide, std::round(low.y + (height - text.y) * 0.5f)}, ImGui::GetColorU32(kInk), tag.data(), end);
+    ImGui::PopFont();
     return pressed;
 }
 

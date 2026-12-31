@@ -373,16 +373,9 @@ Document with_scene(const Document& doc, const Document& other, const std::strin
         out.models.push_back(std::make_shared<VoxelModel>(std::move(copy)));
     }
     const int first_node = next_node_id(out);
-    const auto shows = [](const Layer* layer) { return layer && !is_hidden(layer->attributes); };
-    const auto open_layer = std::find_if(out.layers.begin(), out.layers.end(), [&](const Layer& l) { return shows(&l); });
     for (const auto& [id, node] : other.nodes) {
         SceneNode copy = node;
-        if (auto* t = std::get_if<TransformNode>(&copy)) {
-            t->child += first_node;
-            // Layers are not brought along, so what they hid is hidden itself.
-            if (const Layer* layer = find_layer(other, t->layer); layer && is_hidden(layer->attributes)) t->attributes["_hidden"] = "1";
-            if (!shows(find_layer(doc, t->layer)) && open_layer != out.layers.end()) t->layer = open_layer->id;
-        }
+        if (auto* t = std::get_if<TransformNode>(&copy)) t->child += first_node;
         if (auto* g = std::get_if<GroupNode>(&copy))
             for (int& c : g->children) c += first_node;
         if (auto* s = std::get_if<ShapeNode>(&copy))

@@ -71,7 +71,7 @@ void App::menu_bar() {
             if (ImGui::MenuItem("OBJ...")) export_obj();
             if (ImGui::MenuItem("PLY...")) export_ply();
             if (ImGui::MenuItem("glTF...")) export_gltf();
-            if (ImGui::MenuItem("Layer image...")) export_layers();
+            if (ImGui::MenuItem("Slice image...")) export_slices();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Palette")) {

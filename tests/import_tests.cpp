@@ -310,18 +310,12 @@ TEST_CASE("an added scene shows what it showed on its own") {
     m.set({1, 1, 1}, 5);
     const Document base = with_model(new_document({2, 2, 2}), 0, m);
     Document other = add_instance(base, m, {9, 0, 0}).doc;
-    other.layers.push_back({77, {}});
-    other = with_layer_visibility(with_layer(other, 2, 77), 77, false);
+    other = with_visibility(other, 2, false);
     const std::vector<Instance> added = flatten(with_scene(base, other, "other"), 0);
     REQUIRE(added.size() == 3);
     CHECK(added[0].visible);
     CHECK_FALSE(added[1].visible);
     CHECK(added[2].visible);
-    // The layer that hides things here must not swallow what comes in.
-    const Document half = with_layer_visibility(base, 0, false);
-    const auto shown = flatten(with_scene(half, base, "other"), 0);
-    CHECK_FALSE(shown[0].visible);
-    CHECK(shown[1].visible);
 }
 
 TEST_CASE("scale and repeat") {
@@ -372,7 +366,7 @@ TEST_CASE("GLB structure") {
     CHECK(28 + json + data == glb.size());
     CHECK(data == 12 * (4 * 12 * 2 + 6 * 4));
     CHECK_THROWS_AS(glb_bytes({}, starter_palette(), {}), InvalidArgument);
-    const Image strip = layer_strip(m, starter_palette());
+    const Image strip = slice_strip(m, starter_palette());
     CHECK(strip.height == 9);
     CHECK(strip.at(0, 2).a == 255);
     CHECK(strip.at(2, 6).a == 255);

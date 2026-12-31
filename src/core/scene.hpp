@@ -32,7 +32,6 @@ std::optional<int> parent_group(const Document& doc, int transform_node);
 // The transform node that places this one's group. Nothing is above the root.
 std::optional<int> parent_node(const Document& doc, int transform_node);
 bool is_hidden(const Dict& attributes);
-const Layer* find_layer(const Document& doc, int id);
 Vec3i world_cell(const Instance& instance, Vec3i model_size, Vec3i cell);
 Vec3i model_cell(const Instance& instance, Vec3i model_size, Vec3i world);
 Ray model_ray(const Instance& instance, Vec3i model_size, const Ray& world);
@@ -71,8 +70,6 @@ Document without_transform_key(const Document& doc, int node, int frame);
 Document with_model_key(const Document& doc, int node, int frame);
 Document with_name(const Document& doc, int node, const std::string& name);
 Document with_visibility(const Document& doc, int node, bool visible);
-Document with_layer(const Document& doc, int node, int layer);
-Document with_layer_visibility(const Document& doc, int layer, bool visible);
 
 struct Added {
     Document doc;
@@ -84,9 +81,9 @@ Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_off
 Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset);
 Document remove_nodes(const Document& doc, std::span<const int> nodes);
 Added group_nodes(const Document& doc, std::span<const int> nodes);
-// One model holding what the nodes show at this frame. Later nodes win where they overlap.
+// One model holding what the nodes show at this frame, with all their tags. Later nodes win where they overlap.
 Added merge_nodes(const Document& doc, std::span<const int> nodes, int frame);
-// Nothing moves, in any frame.
+// Nothing moves, in any frame. What was in the group takes over its tags.
 Document ungroup(const Document& doc, int node);
 
 }  // namespace vxl
