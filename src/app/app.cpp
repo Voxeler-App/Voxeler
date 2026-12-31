@@ -89,7 +89,7 @@ App::App(gpu::Device& device, platform::Host& host)
     apply_theme();
     guarded([&] { backup_.look_for_left_over(); });
     guarded([&] { load_interface_size(); });
-    guarded([&] { load_navigation(); });
+    guarded([&] { view_.load_style(host_); });
     read_keyboard();
     guarded([&] { keys_.restore(host_.load_setting("shortcuts")); });
     guarded([&] {
@@ -107,6 +107,15 @@ App::App(gpu::Device& device, platform::Host& host)
     use_script(script_library().front().name, script_library().front().source);
     frame_view();
     update_title();
+}
+
+void App::read_keyboard() {
+    using platform::Key;
+    std::map<ImGuiKey, std::string> signs;
+    for (const Key k : {Key::kApostrophe, Key::kComma, Key::kMinus, Key::kPeriod, Key::kSlash, Key::kSemicolon, Key::kEqual, Key::kLeftBracket, Key::kBackslash, Key::kRightBracket, Key::kGraveAccent})
+        if (const std::string sign = host_.sign_on(k); !sign.empty()) signs[imgui_key(k)] = sign;
+    keys_.set_signs(std::move(signs));
+    view_.find_fly_keys(host_);
 }
 
 void App::report(const std::string& problem) {
@@ -142,8 +151,7 @@ void App::guarded_ui(const std::function<void()>& action) {
 void App::handle(const platform::Event& event) {
     if (const auto* move = std::get_if<platform::PointerMove>(&event)) ui_.feed(platform::PointerMove{move->x / interface_size_, move->y / interface_size_});
     else ui_.feed(event);
-    if (const auto* pinch = std::get_if<platform::Pinch>(&event)) pinch_ *= pinch->scale;
-    if (const auto* wheel = std::get_if<platform::Wheel>(&event)) scrolled_by_ = wheel->source;
+    view_.handle(event);
     // The keyboard layout may have changed meanwhile.
     if (const auto* focus = std::get_if<platform::FocusChange>(&event); focus && focus->focused) read_keyboard();
     if (const auto* drop = std::get_if<platform::FileDrop>(&event)) dropped_.push_back(drop->path);
@@ -186,11 +194,11 @@ std::optional<Box> App::scene_box() const {
 }
 
 void App::frame_view() {
-    if (const auto all = scene_box()) camera_ = framed(camera_, to_float(all->lo), to_float(all->hi));
+    if (const auto all = scene_box()) view_.camera = framed(view_.camera, to_float(all->lo), to_float(all->hi));
 }
 
 void App::frame_object() {
-    if (const auto b = editor_.selected_bounds()) camera_ = framed(camera_, to_float(b->lo), to_float(b->hi));
+    if (const auto b = editor_.selected_bounds()) view_.camera = framed(view_.camera, to_float(b->lo), to_float(b->hi));
 }
 
 std::optional<Camera> App::stored_view(int slot) const {
@@ -203,7 +211,7 @@ void App::store_view(int slot) {
     Document doc = editor_.document();
     auto it = std::find_if(doc.cameras.begin(), doc.cameras.end(), [&](const CameraSlot& c) { return c.id == slot; });
     if (it == doc.cameras.end()) it = doc.cameras.insert(it, {slot, {}});
-    Camera view = camera_;
+    Camera view = view_.camera;
     if (editor_.mode == Mode::Render) view.field_of_view = render_settings_from(doc.render_objects).field_of_view;
     it->attributes = with_camera(it->attributes, view);
     editor_.apply(std::move(doc));
@@ -212,7 +220,7 @@ void App::store_view(int slot) {
 void App::recall_view(int slot) {
     const std::optional<Camera> view = stored_view(slot);
     if (!view) return;
-    camera_ = *view;
+    view_.camera = *view;
     if (editor_.mode != Mode::Render) return;
     RenderSettings settings = render_settings();
     if (std::abs(settings.field_of_view - view->field_of_view) < 0.01f) return;
@@ -220,7 +228,7 @@ void App::recall_view(int slot) {
     editor_.apply(document_with(settings));
 }
 
-void App::toggle_projection() { camera_.projection = camera_.projection == Projection::Perspective ? Projection::Orthographic : Projection::Perspective; }
+void App::toggle_projection() { view_.camera.projection = view_.camera.projection == Projection::Perspective ? Projection::Orthographic : Projection::Perspective; }
 
 bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& window) {
     // Laid out as in a smaller window with larger pixels, so that everything grows alike and stays sharp.
@@ -274,7 +282,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
     const bool message_due = !error_.empty() && error_ != told;
-    return playing_ || turning_ || (flying_ && drag_ == Drag::Orbit) || refining_ || games_.busy() || tooltip_due || message_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
+    return playing_ || turning_ || (drag_ == Drag::View && view_.flying()) || refining_ || games_.busy() || tooltip_due || message_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
 }
 
 void App::load_interface_size() {
@@ -332,7 +340,7 @@ void App::draw_view() {
     if (!view_texture_) return;
     if (exporting_) return continue_export();
     // What failed waits for a change, or its message would come back in every frame.
-    const ViewState now{view_texture_.get(), editor_.mode, editor_.revision(), camera_};
+    const ViewState now{view_texture_.get(), editor_.mode, editor_.revision(), view_.camera};
     if (undrawn_ == now) return;
     undrawn_ = now;
     if (editor_.mode == Mode::Render) {
@@ -353,11 +361,11 @@ void App::draw_sculpt() {
     options.plane = editor_.plane;
     // Objects under edit stand out. While arranging, all count the same.
     options.fade_surroundings = arranging() ? 0.0f : 0.4f;
-    const SculptShot shot{view_texture_.get(), editor_.revision(), camera_, options};
+    const SculptShot shot{view_texture_.get(), editor_.revision(), view_.camera, options};
     if (shown_ == shot) return;
     shown_ = shot;
     live_.forget_shown();
-    renderer_.draw_edit_view(view_texture_, camera_, scene_.placement(), options);
+    renderer_.draw_edit_view(view_texture_, view_.camera, scene_.placement(), options);
 }
 
 void App::draw_render() {
@@ -367,7 +375,7 @@ void App::draw_render() {
     camera.yaw += kTurn * static_cast<float>(turned_);
     if (made_ && renderer_.still_shows(*made_, camera, settings)) return live_.show_finished(view_texture_, *made_, settings, denoise_);
     made_.reset();
-    const Vec3i size{std::max(1, static_cast<int>(view_size_.x)), std::max(1, static_cast<int>(view_size_.y)), 1};
+    const Vec3i size{std::max(1, static_cast<int>(view_.size().x)), std::max(1, static_cast<int>(view_.size().y)), 1};
     refining_ = live_.show(view_texture_, size, camera, settings, max_samples_, denoise_);
 }
 
@@ -386,30 +394,24 @@ void App::continue_export() {
     }
 }
 
-ImVec2 App::to_view(ImVec2 p) const { return {(p.x - view_origin_.x) / view_size_.x * 2.0f - 1.0f, 1.0f - (p.y - view_origin_.y) / view_size_.y * 2.0f}; }
-ImVec2 App::to_screen(const ScreenPoint& p) const {
-    return {view_origin_.x + (p.x + 1.0f) * 0.5f * view_size_.x, view_origin_.y + (1.0f - p.y) * 0.5f * view_size_.y};
-}
-
 void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
     if (size.x < 16.0f || size.y < 16.0f) return;
-    view_origin_ = origin;
-    view_size_ = size;
     const Vec3i pixels{static_cast<int>(size.x * scale), static_cast<int>(size.y * scale), 1};
     if (!view_texture_ || view_texture_->desc().size != pixels) view_texture_ = device_.create_texture({pixels, gpu::Format::RGBA8, false, true});
     if (std::exchange(scene_box_for_, editor_.revision()) != editor_.revision()) scene_box_ = scene_box();
-    view_ = camera_frame(camera_, size.x / size.y, scene_box_ ? reach_of(camera_, to_float(scene_box_->lo), to_float(scene_box_->hi)) : 0.0f);
+    view_.place(origin, size, scene_box_);
 
-    ImGui::SetNextWindowPos(view_origin_);
-    ImGui::SetNextWindowSize(view_size_);
+    ImGui::SetNextWindowPos(origin);
+    ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0.0f, 0.0f});
     if (ImGui::Begin("view", nullptr, kView)) {
         // A new texture holds anything until it is drawn on.
-        if (!undrawn_ || drawn_on_ == view_texture_.get()) ImGui::GetWindowDrawList()->AddImage(ui_.show(view_texture_), view_origin_, {origin.x + size.x, origin.y + size.y});
-        ImGui::InvisibleButton("surface", view_size_, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        if (!undrawn_ || drawn_on_ == view_texture_.get()) ImGui::GetWindowDrawList()->AddImage(ui_.show(view_texture_), origin, {origin.x + size.x, origin.y + size.y});
+        ImGui::InvisibleButton("surface", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         const bool hovered = ImGui::IsItemHovered();
-        view_input(!use_cube(hovered) && hovered);
-        view_overlay();
+        const bool on_cube = view_.use_cube(editor_, hovered && drag_ == Drag::None);
+        view_input(!on_cube && hovered);
+        view_overlay(on_cube);
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -417,13 +419,14 @@ void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
 
 std::array<App::Arrow, 3> App::arrows_on(const Box& bounds) const {
     const Vec3f center = to_float(bounds.lo + bounds.hi) * 0.5f;
-    const float reach = (view_.orthographic ? length(view_.up) : length(view_.eye - center) * length(view_.up)) * 0.28f;
+    const CameraFrame& frame = view_.frame();
+    const float reach = (frame.orthographic ? length(frame.up) : length(frame.eye - center) * length(frame.up)) * 0.28f;
     std::array<Arrow, 3> out;
-    const ScreenPoint from = project(view_, center);
+    const ScreenPoint from = project(frame, center);
     for (int a = 0; a < 3; ++a) {
-        const ScreenPoint to = project(view_, center + to_float(unit_axis(a)) * reach);
+        const ScreenPoint to = project(frame, center + to_float(unit_axis(a)) * reach);
         Arrow& arrow = out[static_cast<size_t>(a)];
-        arrow = {to_screen(from), to_screen(to)};
+        arrow = {view_.to_screen(from), view_.to_screen(to)};
         // One pointing at the viewer has no direction to show.
         arrow.shown = from.in_front && to.in_front && std::hypot(arrow.to.x - arrow.from.x, arrow.to.y - arrow.from.y) >= 4.0f;
     }
@@ -459,7 +462,7 @@ void App::set_mode(Mode mode) {
 }
 
 Camera App::picture_camera() const {
-    Camera camera = camera_;
+    Camera camera = view_.camera;
     camera.field_of_view = render_settings().field_of_view;
     return camera;
 }
@@ -489,13 +492,19 @@ void App::cancel_drag() {
     drag_ = Drag::None;
 }
 
+void App::drag_view(ViewControl::Motion motion, const Ray& ray) {
+    drag_ = Drag::View;
+    view_.begin(motion, ray, editor_);
+}
+
 void App::press_left(const Ray& ray) {
     const ImGuiIO& io = ImGui::GetIO();
     const Tool tool = editor_.brush.tool;
     const bool selects = tool == Tool::SelectArea || tool == Tool::SelectRegion || tool == Tool::SelectColor;
     combine_ = io.KeyShift ? Combine::Add : (io.KeyAlt || io.KeyCtrl ? Combine::Subtract : Combine::Replace);
     if (editor_.mode == Mode::Render) {
-        drag_ = moving_sun_ && !exporting_ ? Drag::Sun : Drag::Orbit;
+        if (moving_sun_ && !exporting_) drag_ = Drag::Sun;
+        else drag_view(ViewControl::Motion::Orbit, ray);
     } else if (tool == Tool::Object) {
         press_object(ray);
     } else if (tool == Tool::PickColor || (io.KeyAlt && !selects)) {
@@ -548,16 +557,12 @@ void App::press_object(const Ray& ray) {
 void App::view_input(bool hovered) {
     const ImGuiIO& io = ImGui::GetIO();
     if (!ImGui::IsMousePosValid()) return;
-    const ImVec2 at = to_view(io.MousePos);
-    const Ray ray = camera_ray(view_, at.x, at.y);
-
-    if (hovered) scroll(ray);
-    if (const float pinch = std::exchange(pinch_, 1.0f); hovered && pinch != 1.0f) zoom(ray, 1.0f / pinch);
+    const Ray ray = view_.ray_at(io.MousePos);
+    view_.scroll(ray, editor_, hovered);
 
     if (hovered && drag_ == Drag::None) {
-        drag_ = camera_drag();
-        if (drag_ == Drag::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) press_left(ray);
-        if (drag_ == Drag::Orbit || drag_ == Drag::Pan || drag_ == Drag::Zoom) grip(ray);
+        if (const auto motion = view_.clicked()) drag_view(*motion, ray);
+        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) press_left(ray);
         drag_start_ = last_pointer_ = io.MousePos;
     }
 
@@ -565,12 +570,7 @@ void App::view_input(bool hovered) {
     const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
     switch (drag_) {
         case Drag::None: break;
-        case Drag::Orbit:
-            fly();
-            orbit(dx, dy);
-            break;
-        case Drag::Pan: pan(dx, dy); break;
-        case Drag::Zoom: drag_zoom(dx, dy); break;
+        case Drag::View: view_.drag(dx, dy); break;
         case Drag::Tool: {
             if (dx == 0.0f && dy == 0.0f) break;
             // Fast drags skip pixels between frames, so walk the path.
@@ -578,8 +578,7 @@ void App::view_input(bool hovered) {
             std::vector<Ray> path;
             for (int i = 1; i <= steps; ++i) {
                 const float t = static_cast<float>(i) / static_cast<float>(steps);
-                const ImVec2 p = to_view({last_pointer_.x + dx * t, last_pointer_.y + dy * t});
-                path.push_back(camera_ray(view_, p.x, p.y));
+                path.push_back(view_.ray_at({last_pointer_.x + dx * t, last_pointer_.y + dy * t}));
             }
             editor_.continue_stroke(path);
             break;
@@ -610,9 +609,9 @@ void App::view_input(bool hovered) {
         if (drag_ == Drag::Tool) editor_.end_stroke();
         if (drag_ == Drag::NodesOnAxis || drag_ == Drag::NodesOnGround || drag_ == Drag::Sun) editor_.commit_draft();
         if (drag_ == Drag::Marquee && editor_.active_node() >= 0) {
-            const ImVec2 a = to_view(drag_start_);
-            if (arranging()) editor_.select_nodes_in(view_, {a.x, a.y, at.x, at.y}, combine_);
-            else editor_.select_area(view_, {a.x, a.y, at.x, at.y}, combine_);
+            const ImVec2 a = view_.to_view(drag_start_), at = view_.to_view(io.MousePos);
+            if (arranging()) editor_.select_nodes_in(view_.frame(), {a.x, a.y, at.x, at.y}, combine_);
+            else editor_.select_area(view_.frame(), {a.x, a.y, at.x, at.y}, combine_);
         }
         drag_ = Drag::None;
     }
@@ -628,10 +627,10 @@ void App::drag_nodes(Vec3i delta) {
 void App::outline_box(Vec3f low, Vec3f high, unsigned color, float thickness) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     std::array<ScreenPoint, 8> p;
-    for (size_t i = 0; i < 8; ++i) p[i] = project(view_, {i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z});
+    for (size_t i = 0; i < 8; ++i) p[i] = project(view_.frame(), {i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z});
     for (size_t i = 0; i < 8; ++i)
         for (const size_t bit : {size_t{1}, size_t{2}, size_t{4}})
-            if (!(i & bit) && p[i].in_front && p[i | bit].in_front) draw->AddLine(to_screen(p[i]), to_screen(p[i | bit]), color, thickness);
+            if (!(i & bit) && p[i].in_front && p[i | bit].in_front) draw->AddLine(view_.to_screen(p[i]), view_.to_screen(p[i | bit]), color, thickness);
 }
 
 const std::optional<Box>& App::selection_box() {
@@ -650,10 +649,10 @@ const std::optional<Box>& App::selected_bounds() {
     return selected_bounds_;
 }
 
-void App::view_overlay() {
+void App::view_overlay(bool on_cube) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const auto note = [&](const std::string& text) {
-        const ImVec2 at{view_origin_.x + 12.0f, view_origin_.y + 10.0f};
+        const ImVec2 at{view_.origin().x + 12.0f, view_.origin().y + 10.0f};
         draw->AddText({at.x + 1.0f, at.y + 1.0f}, IM_COL32(0, 0, 0, 160), text.c_str());
         draw->AddText(at, IM_COL32(235, 238, 244, 220), text.c_str());
     };
@@ -666,7 +665,7 @@ void App::view_overlay() {
         note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->order().samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(exporting_->order().shots.size()) : ""));
         return;
     }
-    draw_cube();
+    view_.draw_cube();
     const auto& active = editor_.active();
     if (!active) return;
     const Vec3i size = editor_.size();
@@ -679,7 +678,7 @@ void App::view_overlay() {
         }
     if (arranging()) {
         object_overlay();
-        draw->AddText({view_origin_.x + 12.0f, view_origin_.y + 28.0f}, IM_COL32(170, 176, 188, 220), "Drag an object or an arrow, or drag around objects to select them");
+        draw->AddText({view_.origin().x + 12.0f, view_.origin().y + 28.0f}, IM_COL32(170, 176, 188, 220), "Drag an object or an arrow, or drag around objects to select them");
     }
     if (drag_ == Drag::Marquee) {
         // Dear ImGui draws nothing when the corners are the wrong way round.
@@ -687,9 +686,8 @@ void App::view_overlay() {
         draw->AddRectFilled(low, high, IM_COL32(255, 176, 48, 44));
         draw->AddRect(low, high, kShadowLine, 0.0f, 5.0f);
         draw->AddRect(low, high, kSelectionLine, 0.0f, 2.5f);
-    } else if (!arranging() && drag_ == Drag::None && !cube_face_ && ImGui::IsItemHovered()) {
-        const ImVec2 at = to_view(mouse);
-        brush_overlay(camera_ray(view_, at.x, at.y));
+    } else if (!arranging() && drag_ == Drag::None && !on_cube && ImGui::IsItemHovered()) {
+        brush_overlay(view_.ray_at(mouse));
     }
 }
 
@@ -707,9 +705,9 @@ void App::brush_overlay(const Ray& ray) {
         std::array<ImVec2, 4> p;
         bool in_front = true;
         for (size_t i = 0; const Vec3i q : {corner, corner + u * size, corner + (u + v) * size, corner + v * size}) {
-            const ScreenPoint s = project(view_, to_float(q));
+            const ScreenPoint s = project(view_.frame(), to_float(q));
             in_front = in_front && s.in_front;
-            p[i++] = to_screen(s);
+            p[i++] = view_.to_screen(s);
         }
         if (in_front) ImGui::GetWindowDrawList()->AddQuadFilled(p[0], p[1], p[2], p[3], IM_COL32(255, 225, 165, 120));
     }

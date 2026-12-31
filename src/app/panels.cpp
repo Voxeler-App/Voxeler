@@ -128,13 +128,13 @@ void App::menu_bar() {
         if (ImGui::MenuItem("Only this object", keys(Command::OnlyThis), editor_.alone(), editor_.active_node() >= 0)) editor_.set_alone(!editor_.alone());
         ImGui::Separator();
         for (const auto& [label, key, projection] : {std::tuple{"Perspective", keys(Command::Orthographic), Projection::Perspective}, std::tuple{"Orthographic", keys(Command::Orthographic), Projection::Orthographic}, std::tuple{"Isometric", "", Projection::Isometric}})
-            if (ImGui::MenuItem(label, key, camera_.projection == projection)) camera_.projection = projection;
+            if (ImGui::MenuItem(label, key, view_.camera.projection == projection)) view_.camera.projection = projection;
         ImGui::Separator();
         ImGui::MenuItem("Ground", nullptr, &editor_.ground);
         ImGui::SetItemTooltip("Height 0 of the scene. The red line is X, the green one is Y, and they cross at 0, 0");
         ImGui::MenuItem("Walls", nullptr, &editor_.walls);
         ImGui::MenuItem("Voxel edges", nullptr, &view_options_.show_edges);
-        ImGui::MenuItem("View cube", nullptr, &show_cube_);
+        ImGui::MenuItem("View cube", nullptr, &view_.show_cube);
         ImGui::SetItemTooltip("Click a side of it to look from there");
         ImGui::SeparatorText("Panels");
         panel_choices();
@@ -146,7 +146,7 @@ void App::menu_bar() {
         ImGui::SetItemTooltip("Shows all panels in their usual places");
         ImGui::Separator();
         if (ImGui::BeginMenu("Navigation")) {
-            navigation_menu();
+            view_.style_menu(host_);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Interface size")) {

@@ -4,10 +4,14 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <string>
+#include <utility>
+#include <variant>
 
 #include <imgui_internal.h>
 
-#include "app.hpp"
+#include "core/errors.hpp"
+#include "ui_backend.hpp"
 
 namespace vxl {
 namespace {
@@ -51,111 +55,142 @@ bool contains(const ShownFace& f, ImVec2 p) {
 
 }  // namespace
 
-void App::load_navigation() {
-    const std::string text = host_.load_setting("navigation");
+void ViewControl::load_style(platform::Host& host) {
+    const std::string text = host.load_setting("navigation");
     if (text.empty()) return;
     const auto style = std::find_if(kNavigations.begin(), kNavigations.end(), [&](const NavigationInfo& n) { return text == n.name; });
     if (style == kNavigations.end()) throw InvalidArgument("unknown navigation in the settings: " + text);
-    navigation_ = static_cast<Navigation>(style - kNavigations.begin());
+    style_ = static_cast<Navigation>(style - kNavigations.begin());
 }
 
-void App::navigation_menu() {
+void ViewControl::style_menu(platform::Host& host) {
     for (size_t i = 0; i < kNavigations.size(); ++i) {
         const Navigation style = static_cast<Navigation>(i);
-        if (ImGui::MenuItem((std::string(kNavigations[i].name) + "##navigation").c_str(), nullptr, navigation_ == style)) {
-            navigation_ = style;
-            host_.save_setting("navigation", kNavigations[i].name);
+        if (ImGui::MenuItem((std::string(kNavigations[i].name) + "##navigation").c_str(), nullptr, style_ == style)) {
+            style_ = style;
+            host.save_setting("navigation", kNavigations[i].name);
         }
         ImGui::SetItemTooltip("%s", kNavigations[i].help);
     }
 }
 
-// Flying goes by where the keys are, everything else by what is printed on them.
-void App::read_keyboard() {
+void ViewControl::find_fly_keys(platform::Host& host) {
     using platform::Key;
-    std::map<ImGuiKey, std::string> signs;
-    for (const Key k : {Key::kApostrophe, Key::kComma, Key::kMinus, Key::kPeriod, Key::kSlash, Key::kSemicolon, Key::kEqual, Key::kLeftBracket, Key::kBackslash, Key::kRightBracket, Key::kGraveAccent})
-        if (const std::string sign = host_.sign_on(k); !sign.empty()) signs[imgui_key(k)] = sign;
-    keys_.set_signs(std::move(signs));
     constexpr std::array kKeys{Key::kD, Key::kA, Key::kW, Key::kS, Key::kE, Key::kQ};
     for (size_t i = 0; i < kKeys.size(); ++i) {
-        const std::string sign = host_.sign_on(kKeys[i]);
+        const std::string sign = host.sign_on(kKeys[i]);
         const bool letter = sign.size() == 1 && sign[0] >= 'a' && sign[0] <= 'z';
         fly_keys_[i] = letter ? static_cast<ImGuiKey>(ImGuiKey_A + (sign[0] - 'a')) : imgui_key(kKeys[i]);
     }
 }
 
-App::Drag App::camera_drag() const {
+void ViewControl::handle(const platform::Event& event) {
+    if (const auto* pinch = std::get_if<platform::Pinch>(&event)) pinch_ *= pinch->scale;
+    if (const auto* wheel = std::get_if<platform::Wheel>(&event)) scrolled_by_ = wheel->source;
+}
+
+void ViewControl::place(ImVec2 origin, ImVec2 size, const std::optional<Box>& scene) {
+    origin_ = origin;
+    size_ = size;
+    frame_ = camera_frame(camera, size.x / size.y, scene ? reach_of(camera, to_float(scene->lo), to_float(scene->hi)) : 0.0f);
+}
+
+ImVec2 ViewControl::to_view(ImVec2 p) const { return {(p.x - origin_.x) / size_.x * 2.0f - 1.0f, 1.0f - (p.y - origin_.y) / size_.y * 2.0f}; }
+ImVec2 ViewControl::to_screen(const ScreenPoint& p) const { return {origin_.x + (p.x + 1.0f) * 0.5f * size_.x, origin_.y + (1.0f - p.y) * 0.5f * size_.y}; }
+Ray ViewControl::ray_at(ImVec2 screen) const {
+    const ImVec2 at = to_view(screen);
+    return camera_ray(frame_, at.x, at.y);
+}
+
+std::optional<ViewControl::Motion> ViewControl::clicked() const {
     const ImGuiIO& io = ImGui::GetIO();
     const bool command = io.KeyCtrl || io.KeySuper;
     const bool left = ImGui::IsMouseClicked(ImGuiMouseButton_Left), middle = ImGui::IsMouseClicked(ImGuiMouseButton_Middle), right = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-    if (navigation_ == Navigation::Maya && io.KeyAlt && (left || middle || right)) return left ? Drag::Orbit : (middle ? Drag::Pan : Drag::Zoom);
-    if (middle && navigation_ == Navigation::Blender) return command ? Drag::Zoom : (io.KeyShift ? Drag::Pan : Drag::Orbit);
-    if (middle && navigation_ == Navigation::Fusion) return io.KeyShift ? Drag::Orbit : Drag::Pan;
-    if (middle || (left && ImGui::IsKeyDown(ImGuiKey_Space))) return Drag::Pan;
-    if (right) return io.KeyShift ? Drag::Pan : Drag::Orbit;
-    return Drag::None;
+    if (style_ == Navigation::Maya && io.KeyAlt && (left || middle || right)) return left ? Motion::Orbit : (middle ? Motion::Pan : Motion::Zoom);
+    if (middle && style_ == Navigation::Blender) return command ? Motion::Zoom : (io.KeyShift ? Motion::Pan : Motion::Orbit);
+    if (middle && style_ == Navigation::Fusion) return io.KeyShift ? Motion::Orbit : Motion::Pan;
+    if (middle || (left && ImGui::IsKeyDown(ImGuiKey_Space))) return Motion::Pan;
+    if (right) return io.KeyShift ? Motion::Pan : Motion::Orbit;
+    return std::nullopt;
 }
 
-App::Drag App::finger_drag() const {
+ViewControl::Motion ViewControl::finger_motion() const {
     const ImGuiIO& io = ImGui::GetIO();
-    const bool fusion = navigation_ == Navigation::Fusion;
-    if (io.KeyCtrl || io.KeySuper || navigation_ == Navigation::Mouse || navigation_ == Navigation::Maya) return Drag::Zoom;
-    return io.KeyShift != fusion ? Drag::Pan : Drag::Orbit;
+    const bool fusion = style_ == Navigation::Fusion;
+    if (io.KeyCtrl || io.KeySuper || style_ == Navigation::Mouse || style_ == Navigation::Maya) return Motion::Zoom;
+    return io.KeyShift != fusion ? Motion::Pan : Motion::Orbit;
 }
 
 // The view moves around what is under the pointer. Pictures keep their center, which turntables turn around.
-void App::grip(const Ray& ray) {
+void ViewControl::grip(const Ray& ray, const Editor& editor) {
     flying_ = false;
-    pivot_ = camera_.target;
-    if (editor_.mode == Mode::Render) return;
-    if (const auto hit = editor_.pick(ray)) {
+    pivot_ = camera.target;
+    if (editor.mode == Mode::Render) return;
+    if (const auto hit = editor.pick(ray)) {
         pivot_ = ray.origin + ray.direction * hit->voxel.distance;
-        camera_ = focused_on(camera_, pivot_);
+        camera = focused_on(camera, pivot_);
     }
 }
 
-void App::orbit(float dx, float dy) {
+void ViewControl::orbit(float dx, float dy) {
     if (dx == 0.0f && dy == 0.0f) return;
-    const CameraFrame now = camera_frame(camera_, 1.0f);
+    const CameraFrame now = camera_frame(camera, 1.0f);
     const Vec3f around = flying_ && !now.orthographic ? now.eye : pivot_;
-    camera_ = turned_to(camera_, around, camera_.yaw - dx * kTurnPerPixel, camera_.pitch + dy * kTurnPerPixel);
+    camera = turned_to(camera, around, camera.yaw - dx * kTurnPerPixel, camera.pitch + dy * kTurnPerPixel);
 }
 
-void App::pan(float dx, float dy) {
-    const float reach = view_.orthographic ? 1.0f : camera_.distance;
-    camera_.target = camera_.target - view_.right * (dx * 2.0f / view_size_.x * reach) + view_.up * (dy * 2.0f / view_size_.y * reach);
+void ViewControl::pan(float dx, float dy) {
+    const float reach = frame_.orthographic ? 1.0f : camera.distance;
+    camera.target = camera.target - frame_.right * (dx * 2.0f / size_.x * reach) + frame_.up * (dy * 2.0f / size_.y * reach);
 }
 
-void App::zoom(const Ray& ray, float factor) {
-    grip(ray);
-    const float toward = dot(ray.direction, view_.forward);
+void ViewControl::zoom(const Ray& ray, const Editor& editor, float factor) {
+    grip(ray, editor);
+    const float toward = dot(ray.direction, frame_.forward);
     // Off all objects it goes by how deep the target is.
-    if (editor_.mode == Mode::Sculpt && toward > 0.01f) pivot_ = ray.origin + ray.direction * (dot(camera_.target - ray.origin, view_.forward) / toward);
-    camera_ = zoomed_at(camera_, pivot_, factor);
+    if (editor.mode == Mode::Sculpt && toward > 0.01f) pivot_ = ray.origin + ray.direction * (dot(camera.target - ray.origin, frame_.forward) / toward);
+    camera = zoomed_at(camera, pivot_, factor);
 }
 
-void App::scroll(const Ray& ray) {
+void ViewControl::wheel(const Ray& ray, const Editor& editor) {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.MouseWheel == 0.0f && io.MouseWheelH == 0.0f) return;
-    const bool fingers = scrolled_by_ == platform::Wheel::Source::Fingers || (scrolled_by_ == platform::Wheel::Source::Unknown && navigation_ == Navigation::Trackpad);
-    if (!fingers) return zoom(ray, std::pow(0.9f, io.MouseWheel));
+    const bool fingers = scrolled_by_ == platform::Wheel::Source::Fingers || (scrolled_by_ == platform::Wheel::Source::Unknown && style_ == Navigation::Trackpad);
+    if (!fingers) return zoom(ray, editor, std::pow(0.9f, io.MouseWheel));
     // The view glides on after the fingers are gone, and by then the keys may be up.
     const double now = ImGui::GetTime();
     if (now - scrolled_at_ > kScrollPause) {
-        scrolling_ = finger_drag();
-        grip(ray);
+        scrolling_ = finger_motion();
+        grip(ray, editor);
     }
     scrolled_at_ = now;
     const float dx = io.MouseWheelH * kPixelsPerScroll, dy = io.MouseWheel * kPixelsPerScroll;
-    if (scrolling_ == Drag::Orbit) return orbit(dx, dy);
-    if (scrolling_ == Drag::Pan) return pan(dx, dy);
-    zoom(ray, std::exp(-dy * kZoomPerPixel));
+    if (scrolling_ == Motion::Orbit) return orbit(dx, dy);
+    if (scrolling_ == Motion::Pan) return pan(dx, dy);
+    zoom(ray, editor, std::exp(-dy * kZoomPerPixel));
 }
 
-void App::drag_zoom(float dx, float dy) { camera_ = zoomed_at(camera_, pivot_, std::exp((dy - dx) * kZoomPerPixel)); }
+void ViewControl::scroll(const Ray& ray, const Editor& editor, bool hovered) {
+    if (hovered) wheel(ray, editor);
+    if (const float pinch = std::exchange(pinch_, 1.0f); hovered && pinch != 1.0f) zoom(ray, editor, 1.0f / pinch);
+}
 
-void App::fly() {
+void ViewControl::begin(Motion motion, const Ray& ray, const Editor& editor) {
+    motion_ = motion;
+    grip(ray, editor);
+}
+
+void ViewControl::drag(float dx, float dy) {
+    switch (motion_) {
+        case Motion::Orbit:
+            fly();
+            return orbit(dx, dy);
+        case Motion::Pan: return pan(dx, dy);
+        case Motion::Zoom: camera = zoomed_at(camera, pivot_, std::exp((dy - dx) * kZoomPerPixel));
+    }
+}
+
+void ViewControl::fly() {
     const auto along = [&](size_t forth, size_t back) { return static_cast<float>(ImGui::IsKeyDown(fly_keys_[forth])) - static_cast<float>(ImGui::IsKeyDown(fly_keys_[back])); };
     const Vec3f step{along(0, 1), along(2, 3), along(4, 5)};
     if (step == Vec3f{}) return;
@@ -163,32 +198,32 @@ void App::fly() {
     const ImGuiIO& io = ImGui::GetIO();
     // The first frame after a rest counts the rest too.
     const float seconds = std::min(io.DeltaTime, 0.05f);
-    camera_ = flown(camera_, step * (std::clamp(camera_.distance, 16.0f, 512.0f) * (io.KeyShift ? 3.0f : 1.0f) * seconds));
+    camera = flown(camera, step * (std::clamp(camera.distance, 16.0f, 512.0f) * (io.KeyShift ? 3.0f : 1.0f) * seconds));
 }
 
-ImVec2 App::cube_middle() const { return {view_origin_.x + view_size_.x - 50.0f, view_origin_.y + 50.0f}; }
+ImVec2 ViewControl::cube_middle() const { return {origin_.x + size_.x - 50.0f, origin_.y + 50.0f}; }
 
-bool App::use_cube(bool hovered) {
+bool ViewControl::use_cube(const Editor& editor, bool hovered) {
     cube_face_.reset();
-    if (!show_cube_ || editor_.mode != Mode::Sculpt || !hovered || drag_ != Drag::None) return false;
+    if (!show_cube || editor.mode != Mode::Sculpt || !hovered) return false;
     for (size_t i = 0; i < kFaces.size(); ++i)
-        if (contains(shown_face(kFaces[i], view_, cube_middle()), ImGui::GetIO().MousePos)) cube_face_ = i;
+        if (contains(shown_face(kFaces[i], frame_, cube_middle()), ImGui::GetIO().MousePos)) cube_face_ = i;
     if (!cube_face_) return false;
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const CubeFace& face = kFaces[*cube_face_];
         // Isometric only knows its own four angles.
-        if (camera_.projection == Projection::Isometric) camera_.projection = Projection::Orthographic;
-        const auto bounds = editor_.selected_bounds();
-        camera_ = turned_to(camera_, bounds ? to_float(bounds->lo + bounds->hi) * 0.5f : camera_.target, face.yaw, face.pitch);
+        if (camera.projection == Projection::Isometric) camera.projection = Projection::Orthographic;
+        const auto bounds = editor.selected_bounds();
+        camera = turned_to(camera, bounds ? to_float(bounds->lo + bounds->hi) * 0.5f : camera.target, face.yaw, face.pitch);
     }
     return true;
 }
 
-void App::draw_cube() {
-    if (!show_cube_) return;
+void ViewControl::draw_cube() const {
+    if (!show_cube) return;
     ImDrawList& draw = *ImGui::GetWindowDrawList();
     for (size_t i = 0; i < kFaces.size(); ++i) {
-        const ShownFace f = shown_face(kFaces[i], view_, cube_middle());
+        const ShownFace f = shown_face(kFaces[i], frame_, cube_middle());
         if (f.facing <= 0.0f) continue;
         const bool lit = cube_face_ == i;
         const int shade = static_cast<int>(58.0f + 40.0f * f.facing);

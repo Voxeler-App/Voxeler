@@ -82,7 +82,7 @@ void App::object_actions() {
 void App::new_object() {
     editor_.add_model(editor_.active_node() >= 0 ? editor_.size() : Vec3i{32, 32, 32});
     take_brush();
-    if (const auto b = editor_.selected_bounds()) camera_.target = to_float(b->lo + b->hi) * 0.5f;
+    if (const auto b = editor_.selected_bounds()) view_.camera.target = to_float(b->lo + b->hi) * 0.5f;
 }
 
 void App::object_row(int node) {

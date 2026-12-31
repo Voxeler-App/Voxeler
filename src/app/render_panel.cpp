@@ -345,9 +345,9 @@ void App::look_controls() {
 }
 
 void App::camera_controls() {
-    int projection = static_cast<int>(camera_.projection);
+    int projection = static_cast<int>(view_.camera.projection);
     ImGui::SetNextItemWidth(-kLabels);
-    if (ImGui::Combo("Projection", &projection, "Perspective\0Orthographic\0Isometric\0Panorama\0")) camera_.projection = static_cast<Projection>(projection);
+    if (ImGui::Combo("Projection", &projection, "Perspective\0Orthographic\0Isometric\0Panorama\0")) view_.camera.projection = static_cast<Projection>(projection);
     const float width = column_width(5);
     for (int slot = 1; slot <= 10; ++slot) {
         const int id = slot % 10;

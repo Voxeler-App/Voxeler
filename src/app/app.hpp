@@ -43,7 +43,7 @@ public:
     // Draws one frame. True when another is needed without waiting for input.
     bool frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& window);
     bool finished() const { return finished_; }
-    const Camera& camera() const { return camera_; }
+    const Camera& camera() const { return view_.camera; }
     void open(const std::filesystem::path& path);
     const Editor& editor() const { return editor_; }
     int render_samples() const { return exporting_ ? exporting_->samples() : live_.samples(); }
@@ -51,11 +51,11 @@ public:
     bool exporting() const { return exporting_.has_value(); }
     bool preparing_game() const { return games_.busy(); }
     bool downloading() const { return renderers_.download().has_value(); }
-    ImVec2 view_origin() const { return view_origin_; }
-    ImVec2 view_size() const { return view_size_; }
+    ImVec2 view_origin() const { return view_.origin(); }
+    ImVec2 view_size() const { return view_.size(); }
 
 private:
-    enum class Drag { None, Tool, Marquee, Orbit, Pan, NodesOnGround, NodesOnAxis, Sun, Zoom };
+    enum class Drag { None, Tool, Marquee, View, NodesOnGround, NodesOnAxis, Sun };
     static Document fresh_document();
 
     // Panels
@@ -139,26 +139,10 @@ private:
     void view_panel(ImVec2 origin, ImVec2 size, float scale);
     void view_input(bool hovered);
     void press_left(const Ray& ray);
-    void load_navigation();
-    void navigation_menu();
     void read_keyboard();
-    // What a click in this frame starts.
-    Drag camera_drag() const;
-    // What two fingers do that start moving now.
-    Drag finger_drag() const;
-    void grip(const Ray& ray);
-    void orbit(float dx, float dy);
-    void pan(float dx, float dy);
-    void zoom(const Ray& ray, float factor);
-    void scroll(const Ray& ray);
-    void drag_zoom(float dx, float dy);
-    void fly();
-    ImVec2 cube_middle() const;
-    // True while the pointer is on it.
-    bool use_cube(bool hovered);
-    void draw_cube();
+    void drag_view(ViewControl::Motion motion, const Ray& ray);
     void press_object(const Ray& ray);
-    void view_overlay();
+    void view_overlay(bool on_cube);
     void object_overlay();
     void brush_overlay(const Ray& ray);
     void outline_box(Vec3f low, Vec3f high, unsigned color, float thickness);
@@ -183,8 +167,6 @@ private:
     void continue_export();
     void cancel_drag();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
-    ImVec2 to_view(ImVec2 screen) const;
-    ImVec2 to_screen(const ScreenPoint& p) const;
     void frame_view();
     std::optional<Box> scene_box() const;
     void frame_object();
@@ -272,16 +254,6 @@ private:
     bool choosing_keys_ = false;
     std::optional<Command> keys_for_;  // waits for its new keys
     std::string keys_note_;
-    Navigation navigation_ = kUsualNavigation;
-    Vec3f pivot_{};  // what the view turns around
-    Drag scrolling_ = Drag::Orbit;
-    double scrolled_at_ = -1.0;
-    platform::Wheel::Source scrolled_by_{};
-    float pinch_ = 1.0f;
-    bool flying_ = false;
-    std::array<ImGuiKey, 6> fly_keys_{};  // right, left, ahead, back, up, down
-    bool show_cube_ = false;
-    std::optional<size_t> cube_face_;  // under the pointer
     bool color_first_ = true;  // before the animation, at the start and when shown again
     int cursor_ = 0;
     bool finished_ = false;
@@ -295,11 +267,9 @@ private:
     };
     std::optional<Question> question_;
 
-    Camera camera_;
-    CameraFrame view_;
+    ViewControl view_;
     std::optional<Box> scene_box_;  // of the revision below
     int scene_box_for_ = -1;
-    ImVec2 view_origin_{}, view_size_{};
     gpu::TexturePtr view_texture_;
     EditViewOptions view_options_;
     Drag drag_ = Drag::None;
