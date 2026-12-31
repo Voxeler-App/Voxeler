@@ -14,6 +14,7 @@ namespace vxl {
 namespace {
 
 constexpr int kEmitterRow = 2048;
+constexpr size_t kSkyTexelsAtOnce = size_t{1} << 17;
 constexpr int kSurfaceSamples = 16;
 constexpr int kFilterPasses = 5;  // odd, see Picture::filtered_
 constexpr int kPixelsAtOnce = 1 << 19;  // more can take a graphics chip so long that it gives up
@@ -90,7 +91,7 @@ std::vector<Vec4> emitter_list(const BrickMap& map, const LightColors& colors) {
 Renderer::Renderer(gpu::Device& device, gpu::Format output_format) : device_(device) {
     using gpu::Format;
     edit_view_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::edit_view_frag, {output_format}, 5});
-    path_trace_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::path_trace_frag, {Format::RGBA32F, Format::RGBA32F, Format::RGBA32F}, 10});
+    path_trace_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::path_trace_frag, {Format::RGBA32F, Format::RGBA32F, Format::RGBA32F}, 11});
     denoise_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::denoise_frag, {Format::RGBA32F}, 3});
     resolve_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::resolve_frag, {Format::RGBA32F}, 2});
     bloom_down_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::bloom_down_frag, {Format::RGBA32F}, 1});
@@ -204,37 +205,46 @@ void Renderer::upload_sky(Sky& sky, const SkyImage& image) {
     if (image.width < 1 || image.height < 1 || image.rgb.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 3)
         throw InvalidArgument("sky image has the wrong size");
     const auto w = static_cast<size_t>(image.width), h = static_cast<size_t>(image.height);
-    std::vector<Vec4> texels(w * h), cdf(w * h);
-    std::vector<double> row_sums(h);
-    double total = 0.0;
     const auto importance = [&](size_t x, size_t y) {
         const float* c = &image.rgb[(y * w + x) * 3];
         const double sine = std::sin(std::numbers::pi * (static_cast<double>(y) + 0.5) / static_cast<double>(h));
         return (0.2126 * static_cast<double>(c[0]) + 0.7152 * static_cast<double>(c[1]) + 0.0722 * static_cast<double>(c[2]) + 1e-6) * sine;
     };
-    for (size_t y = 0; y < h; ++y) {
-        for (size_t x = 0; x < w; ++x) {
-            row_sums[y] += importance(x, y);
-            cdf[y * w + x][0] = static_cast<float>(row_sums[y]);
-        }
-        for (size_t x = 0; x < w; ++x) cdf[y * w + x][0] = static_cast<float>(static_cast<double>(cdf[y * w + x][0]) / row_sums[y]);
-        cdf[y * w + w - 1][0] = 1.0f;
-        total += row_sums[y];
-    }
+    std::vector<double> row_sums(h);
+    for (size_t y = 0; y < h; ++y)
+        for (size_t x = 0; x < w; ++x) row_sums[y] += importance(x, y);
+    const double total = std::accumulate(row_sums.begin(), row_sums.end(), 0.0);
+    std::vector<float> rows(h, 1.0f);
     double running = 0.0;
-    for (size_t y = 0; y < h; ++y) {
-        running += row_sums[y];
-        cdf[y * w][1] = y + 1 == h ? 1.0f : static_cast<float>(running / total);
-        for (size_t x = 0; x < w; ++x) {
-            const float* c = &image.rgb[(y * w + x) * 3];
-            texels[y * w + x] = {c[0], c[1], c[2], static_cast<float>(importance(x, y) / total * static_cast<double>(w * h))};
+    for (size_t y = 0; y + 1 < h; ++y) rows[y] = static_cast<float>((running += row_sums[y]) / total);
+
+    ensure(sky.image, {{image.width, image.height, 1}, gpu::Format::RGBA32F});
+    ensure(sky.columns, {{image.width, image.height, 1}, gpu::Format::R32Uint});
+    ensure(sky.rows, {{image.height, 1, 1}, gpu::Format::R32Uint});
+    device_.upload_all(sky.rows, bytes(rows));
+    // In parts, as all at once would take several times the size of the image.
+    const size_t part = std::max<size_t>(kSkyTexelsAtOnce / w, 1);
+    std::vector<Vec4> texels;
+    std::vector<float> columns;
+    for (size_t first = 0; first < h; first += part) {
+        const size_t end = std::min(first + part, h);
+        texels.clear();
+        columns.clear();
+        for (size_t y = first; y < end; ++y) {
+            running = 0.0;
+            for (size_t x = 0; x < w; ++x) {
+                const float* c = &image.rgb[(y * w + x) * 3];
+                const double here = importance(x, y);
+                running += here;
+                texels.push_back({c[0], c[1], c[2], static_cast<float>(here / total * static_cast<double>(w * h))});
+                columns.push_back(x + 1 == w ? 1.0f : static_cast<float>(running / row_sums[y]));
+            }
         }
+        const Vec3i at{0, static_cast<int>(first), 0}, size{image.width, static_cast<int>(end - first), 1};
+        device_.upload(sky.image, std::array{gpu::TexelBlock{at, size, bytes(texels)}});
+        device_.upload(sky.columns, std::array{gpu::TexelBlock{at, size, bytes(columns)}});
+        if (part < h) device_.submit();
     }
-    const Vec3i size{image.width, image.height, 1};
-    ensure(sky.image, {size, gpu::Format::RGBA32F});
-    ensure(sky.cdf, {size, gpu::Format::RGBA32F});
-    device_.upload_all(sky.image, bytes(texels));
-    device_.upload_all(sky.cdf, bytes(cdf));
 }
 
 void Renderer::set_sky_image(const SkyImage& image) {
@@ -339,7 +349,7 @@ int Renderer::trace(Picture& picture, int rows) {
     const gpu::Rows part{picture.rows_, std::min(rows, picture.size_.y - picture.rows_)};
     const bool whole = part.count == picture.size_.y;
     device_.draw_fullscreen(std::array{to.color, to.albedo, to.normal}, *path_trace_,
-                            std::array{scene_.index, scene_.atlas, palette_, materials_, emitters_, sky.image, sky.cdf, from.color, from.albedo, from.normal},
+                            std::array{scene_.index, scene_.atlas, palette_, materials_, emitters_, sky.image, sky.columns, from.color, from.albedo, from.normal, sky.rows},
                             gpu::bytes_of(u), whole ? std::nullopt : std::optional(part));
     picture.rows_ += part.count;
     if (picture.rows_ == picture.size_.y) {

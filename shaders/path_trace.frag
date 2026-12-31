@@ -9,10 +9,11 @@ layout(set = 0, binding = 2) uniform sampler2D palette;
 layout(set = 0, binding = 3) uniform sampler2D materials;  // row 0: kind, roughness, metalness, refraction; row 1: transparency, extinction, radiance
 layout(set = 0, binding = 4) uniform sampler2D emitters;   // xyz: cell of a light-emitting voxel
 layout(set = 0, binding = 5) uniform sampler2D sky_image;  // rgb: radiance, a: density per texel
-layout(set = 0, binding = 6) uniform sampler2D sky_cdf;    // x: within the row, y: over rows (first column)
+layout(set = 0, binding = 6) uniform usampler2D sky_columns;  // bits of the light up to and with this texel, as a share of its row
 layout(set = 0, binding = 7) uniform sampler2D previous_color;
 layout(set = 0, binding = 8) uniform sampler2D previous_albedo;
 layout(set = 0, binding = 9) uniform sampler2D previous_normal;
+layout(set = 0, binding = 10) uniform usampler2D sky_rows;  // the same for whole rows, as a share of the sky
 layout(set = 1, binding = 0, std140) uniform Frame {
     vec4 eye;          // w: 0 perspective, 1 parallel, 2 panorama
     vec4 right;
@@ -83,12 +84,12 @@ float image_pdf(vec3 d, float texel_density) {
     return texel_density / (2.0 * PI * PI * sine);
 }
 
-int search_cdf(int row, int count, float target) {
-    int low = 0, high = count - 1;
+// The first texel of a row whose value reaches the target.
+int first_reaching(usampler2D values, int row, float target) {
+    int low = 0, high = textureSize(values, 0).x - 1;
     while (low < high) {
         int middle = (low + high) / 2;
-        float value = row < 0 ? texelFetch(sky_cdf, ivec2(0, middle), 0).y : texelFetch(sky_cdf, ivec2(middle, row), 0).x;
-        if (value < target) low = middle + 1;
+        if (uintBitsToFloat(texelFetch(values, ivec2(middle, row), 0).r) < target) low = middle + 1;
         else high = middle;
     }
     return low;
@@ -294,7 +295,7 @@ vec3 direct_light(vec3 point, ivec3 cell, bool has_cell, mat3 frame, vec3 view, 
         light = linear_color(color) * material(color, 1).z;
     } else {
         ivec2 size = textureSize(sky_image, 0);
-        int row = search_cdf(-1, size.y, u.y), column = search_cdf(row, size.x, u.z);
+        int row = first_reaching(sky_rows, 0, u.y), column = first_reaching(sky_columns, row, u.z);
         vec2 jitter = random().xy;
         vec2 uv = (vec2(column, row) + jitter) / vec2(size);
         float phi = 2.0 * PI * (uv.x - sky_light.w), theta = PI * uv.y;

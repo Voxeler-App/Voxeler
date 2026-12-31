@@ -120,7 +120,7 @@ private:
         Vec3i origin, bricks;
     };
     struct Sky {
-        gpu::TexturePtr image, cdf;
+        gpu::TexturePtr image, columns, rows;
     };
 
     void ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc);

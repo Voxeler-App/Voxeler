@@ -312,6 +312,12 @@ TEST_CASE("an uneven sky image gives the irradiance of its texels") {
             expected += static_cast<double>(s.sky.rgb[static_cast<size_t>(y * 64 + x) * 3]) * projected / std::numbers::pi;
         }
     CHECK(center_light(s, 32, 12, 512).x == doctest::Approx(static_cast<float>(expected)).epsilon(0.02f));
+    // The same with more texels, which are sent in parts.
+    SkyImage fine{1024, 512, std::vector<float>(1024 * 512 * 3)};
+    for (size_t y = 0; y < 512; ++y)
+        for (size_t x = 0; x < 1024 * 3; ++x) fine.rgb[y * 1024 * 3 + x] = s.sky.rgb[(y / 16 * 64 + x / 48) * 3];
+    s.sky = std::move(fine);
+    CHECK(center_light(s, 32, 12, 512).x == doctest::Approx(static_cast<float>(expected)).epsilon(0.02f));
 }
 
 TEST_CASE("furnace: white fog in uniform light is invisible") {
