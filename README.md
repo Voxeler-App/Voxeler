@@ -1,6 +1,6 @@
 # Voxeler
 
-Palette-based voxel editor with a GPU path tracer. Reads and writes MagicaVoxel `.vox` files.
+Palette-based voxel editor with a GPU path tracer. Saves scenes as `.vxlr`, and reads and writes MagicaVoxel `.vox` files.
 C++20, native Metal on Apple, native Vulkan on Windows and Linux, Dear ImGui.
 
 In development, macOS first. There is no release yet. What works and what is missing: `docs/STATUS.md`.
@@ -12,7 +12,7 @@ Needs CMake 3.24+ and Ninja. Dependencies are fetched at pinned commits.
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build build
     open build/Voxeler.app      # macOS
-    ./build/voxeler scene.vox   # Linux
+    ./build/voxeler scene.vxlr  # Linux
 
 Linux: needs a Vulkan driver, and `zenity` for file dialogs. Packages: `tools/linux.Dockerfile`.
 Windows from macOS: `-DCMAKE_TOOLCHAIN_FILE=tools/mingw.cmake`.
@@ -49,7 +49,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Escape | Cancel the current drag |
 | Cmd/Ctrl + N, O, S, Shift + S | New, open, save, save as |
 
-Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette), `.obj` mesh,
+Files to drop on the window: `.vxlr` or `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette), `.obj` mesh,
 `.gpl`, `.pal` or `.hex` palette, `.hdr` sky, `.vxscript` brush script.
 Several at once are taken one after the other.
 
@@ -73,7 +73,7 @@ Fly: hold the right button and press W, A, S, D, with Q and E for down and up, a
 ## Stamps
 
 2D: draw on the black and white grid in the Tools panel. White places the current color, on whichever side you click.
-3D: voxels taken from the selection, the object or a `.vox` file. "Fill with stamp" repeats either one inside any other brush.
+3D: voxels taken from the selection, the object or a file. "Fill with stamp" repeats either one inside any other brush.
 
 ## Scripts
 
@@ -120,6 +120,13 @@ Render page. They are downloaded when first wanted, straight from their makers, 
 They go to `~/Library/Application Support/Voxeler/renderers`, for Apple silicon only so far. `packaging/renderers.txt` lists
 every file with its checksum, and `tools/fetch_renderers.sh` downloads them. Voxeler runs them as separate programs, each driven
 by one script in `src/render/scripts`. Licences: `packaging/licenses`.
+
+## Files
+
+New scenes are saved as `.vxlr`: small files that keep everything, with objects of any size in one piece. `docs/FORMAT.md` describes them.
+An opened `.vox` file stays one when it is saved, and becomes a `.vxlr` file with "Save as". File > Export > VOX writes one for other programs.
+
+Both name the sky image, but do not contain it. Keep the `.hdr` file with the scene when you move it or pass it on.
 
 ## Export for games
 
