@@ -35,8 +35,7 @@ void Editor::load(Document doc) {
     history_ = History(std::move(doc));
     draft_.reset();
     stroke_.reset();
-    floating_.reset();
-    selection_.reset();
+    selection_.replace(nullptr);
     nodes_.clear();
     active_.reset();
     alone_ = false;
@@ -50,7 +49,7 @@ void Editor::refresh_after_change() {
     std::erase_if(nodes_, [&](int id) { return !node_exists(document(), id); });
     find_active(active_node());
     follow_selection();
-    if (has_selection() && model().size() != selection_->size()) clear_selection();
+    if (has_selection() && model().size() != selection()->size()) clear_selection();
 }
 
 // Falls back to the first object when the node is gone.
@@ -85,11 +84,7 @@ void Editor::step(void (History::*to)()) {
     (history_.*to)();
     refresh_after_change();
     if (!before || !active_) return;
-    const ModelPtr now = model_ptr();
-    for (const Move& m : moves_) {
-        if (m.to.lock() == before && m.from.lock() == now) selection_ = m.selection_from;
-        if (m.from.lock() == before && m.to.lock() == now) selection_ = m.selection_to;
-    }
+    selection_.follow(before, model_ptr());
 }
 void Editor::undo() { step(&History::undo); }
 void Editor::redo() { step(&History::redo); }
@@ -142,7 +137,7 @@ void Editor::edit_model(VoxelModel model) { apply(with_model(history_.current(),
 int Editor::selected_count() const {
     int count = 0;
     if (has_selection())
-        for_each_voxel(*selection_, [&](Vec3i p, uint8_t) { count += model().at(p) != 0 ? 1 : 0; });
+        for_each_voxel(*selection(), [&](Vec3i p, uint8_t) { count += model().at(p) != 0 ? 1 : 0; });
     return count;
 }
 
@@ -150,7 +145,7 @@ std::optional<Box> Editor::selection_box() const {
     if (!has_selection()) return std::nullopt;
     const VoxelModel& m = model();
     std::optional<Box> box;
-    for_each_voxel(*selection_, [&](Vec3i p, uint8_t) {
+    for_each_voxel(*selection(), [&](Vec3i p, uint8_t) {
         if (m.at(p) != 0) box = joined(box, box_between(p, p));
     });
     return box ? std::optional(world_box(*active_, m.size(), *box)) : std::nullopt;
@@ -160,24 +155,23 @@ void Editor::select(const VoxelModel& marks, Combine combine) {
     const VoxelModel& m = model();
     if (marks.size() != m.size()) throw InvalidArgument("the marks do not fit the object");
     const uint8_t chosen = combine == Combine::Subtract ? 0 : 1;
-    VoxelModel next = with_marked(combine == Combine::Replace || !has_selection() ? VoxelModel(m.size()) : *selection_, m, marks, [&](uint8_t) { return chosen; });
-    selection_ = content_bounds(next) ? std::make_shared<VoxelModel>(std::move(next)) : nullptr;
-    floating_.reset();
+    VoxelModel next = with_marked(combine == Combine::Replace || !has_selection() ? VoxelModel(m.size()) : *selection(), m, marks, [&](uint8_t) { return chosen; });
+    selection_.replace(content_bounds(next) ? std::make_shared<VoxelModel>(std::move(next)) : nullptr);
     ++revision_;
 }
 
 void Editor::select_all() { select(model(), Combine::Replace); }
 
 void Editor::clear_selection() {
-    floating_.reset();
+    selection_.land();
     if (!has_selection()) return;
-    selection_.reset();
+    selection_.replace(nullptr);
     ++revision_;
 }
 
 void Editor::invert_selection() {
     if (!active_) return;
-    select(has_selection() ? without_marked(model(), *selection_) : model(), Combine::Replace);
+    select(has_selection() ? without_marked(model(), *selection()) : model(), Combine::Replace);
 }
 
 void Editor::select_area(const CameraFrame& view, const ScreenArea& corners, Combine combine) {
@@ -192,21 +186,11 @@ void Editor::select_area(const CameraFrame& view, const ScreenArea& corners, Com
     select(marks, combine);
 }
 
-std::optional<Editor::Floating> Editor::floated_selection() const {
-    const ModelPtr current = model_ptr();
-    if (floating_ && floating_->result == current) return floating_;
-    auto patch = lifted(*current, *selection_);
-    if (!patch) return std::nullopt;
-    return Floating{current, std::make_shared<VoxelModel>(without_marked(*current, *selection_)), std::move(*patch)};
-}
-
 void Editor::drop(Floating f, ModelPtr selection_before) {
     const ModelPtr from = history_.current().models[static_cast<size_t>(active_model())];
     commit_draft();
     f.result = model_ptr();
-    floating_ = std::move(f);
-    std::erase_if(moves_, [](const Move& m) { return m.from.expired() || m.to.expired(); });
-    if (floating_->result != from) moves_.push_back({from, floating_->result, std::move(selection_before), selection_});
+    selection_.keep(std::move(f), from, std::move(selection_before));
 }
 
 void Editor::nudge(Vec3i scene_delta) {
@@ -215,22 +199,22 @@ void Editor::nudge(Vec3i scene_delta) {
         edit_model(shifted_wrapping(model(), delta));
         return;
     }
-    auto next = floated_selection();
+    auto next = selection_.lifted_from(model_ptr());
     if (!next) return;
     next->patch.origin = next->patch.origin + delta;
-    const ModelPtr before = selection_;
+    const ModelPtr before = selection();
     next->low = draft_floating(*next);
     drop(std::move(*next), before);
 }
 
 void Editor::delete_selected() {
     if (!has_selection()) return;
-    edit_model(without_marked(model(), *selection_));
+    edit_model(without_marked(model(), *selection()));
     clear_selection();
 }
 
 void Editor::recolor_selected() {
-    if (has_selection()) edit_model(painted(model(), *selection_, brush.color));
+    if (has_selection()) edit_model(painted(model(), *selection(), brush.color));
 }
 
 Box Editor::model_box(const Box& scene) const {
@@ -240,7 +224,7 @@ Box Editor::model_box(const Box& scene) const {
 
 void Editor::copy() {
     if (!has_selection()) return;
-    const auto patch = lifted(model(), *selection_);
+    const auto patch = lifted(model(), *selection());
     if (!patch) return;
     const Box shown = world_box(*active_, model().size(), moved(patch->voxels.box(), patch->origin));
     clipboard_ = Patch{shown.lo - instance_bounds(document(), *active_).lo, transformed(patch->voxels, active_->transform.rotation)};
@@ -254,7 +238,7 @@ void Editor::paste() {
     if (!clipboard_ || !active_) return;
     const Box shown = moved(clipboard_->voxels.box(), clipboard_->origin + instance_bounds(document(), *active_).lo);
     Floating next{nullptr, model_ptr(), {model_box(shown).lo, transformed(clipboard_->voxels, scene_to_model())}};
-    const ModelPtr before = selection_;
+    const ModelPtr before = selection();
     next.low = draft_floating(next);
     drop(std::move(next), before);
 }
@@ -264,7 +248,7 @@ Vec3i Editor::draft_floating(const Floating& f) {
     if (growable_) room = with_room(std::move(room), moved(f.patch.voxels.box(), f.patch.origin));
     const Patch patch{f.patch.origin - room.origin, f.patch.voxels};
     Document next = with_resized_model(history_.current(), active_model(), pasted(room.voxels, patch), -f.low, -room.origin);
-    selection_ = std::make_shared<VoxelModel>(marks_under(patch, room.voxels.size()));
+    selection_.show(std::make_shared<VoxelModel>(marks_under(patch, room.voxels.size())));
     set_draft(std::move(next));
     return room.origin;
 }
@@ -303,12 +287,12 @@ void Editor::fit() {
 }
 
 void Editor::dilate(int reach) {
-    if (has_selection()) return select(dilated_marks(model(), *selection_, reach), Combine::Replace);
+    if (has_selection()) return select(dilated_marks(model(), *selection(), reach), Combine::Replace);
     Patch grown = dilated(model(), reach);
     replace_model(std::move(grown.voxels), {}, -grown.origin);
 }
 void Editor::edit_edge(VoxelModel (*of_selection)(const VoxelModel&, const VoxelModel&, int), VoxelModel (*of_object)(const VoxelModel&, int), int reach) {
-    VoxelModel next = has_selection() ? of_selection(model(), *selection_, reach) : of_object(model(), reach);
+    VoxelModel next = has_selection() ? of_selection(model(), *selection(), reach) : of_object(model(), reach);
     if (!content_bounds(next)) throw InvalidArgument("nothing would be left at this distance");
     if (has_selection()) select(next, Combine::Replace);
     else edit_model(std::move(next));
@@ -318,17 +302,17 @@ void Editor::feather(int reach) { edit_edge(feathered_marks, feathered, reach); 
 
 void Editor::take_pattern() {
     if (!content_bounds(model())) throw InvalidArgument("the object is empty");
-    const auto patch = has_selection() ? lifted(model(), *selection_) : std::nullopt;
+    const auto patch = has_selection() ? lifted(model(), *selection()) : std::nullopt;
     brush.pattern = std::make_shared<VoxelModel>(transformed(patch ? patch->voxels : fitted(model()), active_->transform.rotation));
 }
 
-void Editor::run_script_on_model() { edit_model(work().scripted(model(), selection_.get())); }
+void Editor::run_script_on_model() { edit_model(work().scripted(model(), selection().get())); }
 
 void Editor::run_script_on_frames(int frames) {
     if (frames < 1 || frames > 240) throw InvalidArgument("frames must be 1 to 240");
     if (!active_) throw InvalidArgument("there is no object to animate");
     const int node = active_->node;
-    const ModelPtr base = model_ptr(), marks = selection_;
+    const ModelPtr base = model_ptr(), marks = selection();
     Document doc = history_.current();
     for (int f = 0; f < frames; ++f) {
         doc = with_model_key(doc, node, f);
@@ -467,17 +451,17 @@ void Editor::begin_stroke(const Ray& ray) {
         const auto hit = raycast(m, to_model(ray));
         if (!hit) return;
         if (!has_selection()) select_all();
-        auto floated = floated_selection();
+        auto floated = selection_.lifted_from(model_ptr());
         if (!floated) return;
-        stroke_ = Stroke{{brush.tool, model_ptr(), *active_, hit->cell, hit->normal, hit->cell, hit->normal}, selection_};
+        stroke_ = Stroke{{brush.tool, model_ptr(), *active_, hit->cell, hit->normal, hit->cell, hit->normal}, selection()};
         stroke_->lifted = std::move(floated);
         return;
     }
     const auto hit = aim(m, ray).hit;
     if (!hit) return;
-    floating_.reset();
+    selection_.land();
     const Vec3i start = work().brush_cell(*hit);
-    stroke_ = Stroke{{brush.tool, model_ptr(), *active_, start, hit->normal, start, hit->normal}, selection_};
+    stroke_ = Stroke{{brush.tool, model_ptr(), *active_, start, hit->normal, start, hit->normal}, selection()};
     stroke_->room = room_around(*hit);
     if (work().stays_inside(*stroke_)) stroke_->room = overlap(stroke_->room, model().box());
     stroke_->on_sheet = is_on_sheet(*hit);
@@ -528,7 +512,7 @@ void Editor::continue_stroke(std::span<const Ray> path) {
     }
     const auto& [origin, voxels] = *s.result;
     Document next = with_resized_model(history_.current(), active_model(), voxels, {}, -origin);
-    if (s.selection) selection_ = voxels.size() == s.base->size() ? s.selection : std::make_shared<VoxelModel>(resized(*s.selection, voxels.size(), -origin));
+    if (s.selection) selection_.show(voxels.size() == s.base->size() ? s.selection : std::make_shared<VoxelModel>(resized(*s.selection, voxels.size(), -origin)));
     set_draft(std::move(next));
 }
 
@@ -543,7 +527,7 @@ void Editor::end_stroke() {
 
 void Editor::cancel_stroke() {
     if (!stroke_) return;
-    selection_ = stroke_->selection;
+    selection_.show(stroke_->selection);
     stroke_.reset();
     cancel_draft();
 }
@@ -695,11 +679,14 @@ void Editor::delete_nodes() {
     apply(remove_nodes(history_.current(), nodes_));
 }
 
-void Editor::group_selected() {
-    if (nodes_.empty()) return;
-    Added r = group_nodes(history_.current(), nodes_);
+void Editor::add(Added r) {
     apply(std::move(r.doc));
     set_selected_nodes({r.node});
+}
+
+void Editor::group_selected() {
+    if (nodes_.empty()) return;
+    add(group_nodes(history_.current(), nodes_));
 }
 
 void Editor::ungroup_selected() {
@@ -727,9 +714,7 @@ void Editor::add_model(Vec3i size) {
     for (const Box& b : taken) {
         if (touches({low, low + size}, b)) low.x = b.hi.x;
     }
-    Added r = add_instance(doc, VoxelModel(size), low + size / 2);
-    apply(std::move(r.doc));
-    set_selected_nodes({r.node});
+    add(add_instance(doc, VoxelModel(size), low + size / 2));
 }
 
 void Editor::align_selected(int axis, Edge edge) {
@@ -740,9 +725,7 @@ void Editor::ground_selected() {
 }
 void Editor::combine_selected(Boolean how) {
     if (nodes_.empty()) return;
-    Added r = combined_nodes(history_.current(), nodes_, frame_, how);
-    apply(std::move(r.doc));
-    set_selected_nodes({r.node});
+    add(combined_nodes(history_.current(), nodes_, frame_, how));
 }
 
 void Editor::add_scene(const Document& other, const std::string& name) {

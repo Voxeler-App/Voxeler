@@ -10,6 +10,7 @@
 #include "core/history.hpp"
 #include "core/scene.hpp"
 #include "render/camera.hpp"
+#include "voxel_selection.hpp"
 
 namespace vxl {
 
@@ -74,8 +75,8 @@ public:
     const VoxelModel& model() const;
     void edit_model(VoxelModel model);
     // Marks on the selected cells. Null when nothing is selected.
-    const ModelPtr& selection() const { return selection_; }
-    bool has_selection() const { return selection_ != nullptr; }
+    const ModelPtr& selection() const { return selection_.marks(); }
+    bool has_selection() const { return selection() != nullptr; }
     int selected_count() const;
     // Around the selected voxels, in the scene.
     std::optional<Box> selection_box() const;
@@ -153,17 +154,6 @@ public:
     void add_scene(const Document& other, const std::string& name);
 
 private:
-    struct Floating {
-        ModelPtr result;
-        ModelPtr background;
-        Patch patch;
-        Vec3i low{};  // where the result starts in the background
-    };
-    // A step that took the selection along, as undo and redo have to.
-    struct Move {
-        std::weak_ptr<const VoxelModel> from, to;
-        ModelPtr selection_from, selection_to;
-    };
     struct Stroke : BrushStroke {
         ModelPtr selection{};                         // before it
         std::optional<Floating> lifted{}, dropped{};  // the voxels being moved, where they were and where they are now
@@ -205,11 +195,11 @@ private:
     void refresh_after_change();
     void find_active(int node);
     void follow_selection();
-    // The selection lifted off the model, so repeated moves do not eat the voxels they pass over.
-    std::optional<Floating> floated_selection() const;
     // Commits the live edit that shows the voxels here.
     void drop(Floating f, ModelPtr selection_before);
     void step(void (History::*to)());
+    // Commits the scene with a new object, and selects that.
+    void add(Added r);
 
     History history_;
     std::optional<Document> draft_;
@@ -219,11 +209,9 @@ private:
     std::vector<Instance> others_;
     bool growable_ = false;
     bool alone_ = false;
-    ModelPtr selection_;
+    VoxelSelection selection_;
     std::optional<Patch> clipboard_;  // as seen in the scene, from the low corner of the object
     std::optional<Stroke> stroke_;
-    std::optional<Floating> floating_;
-    std::vector<Move> moves_;
     std::vector<int> nodes_;
 };
 
