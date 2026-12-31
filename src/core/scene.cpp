@@ -61,19 +61,14 @@ void visit(const Document& doc, int id, const Transform& parent, bool visible, i
     out.push_back({id, shape.keys[latest(shape.keys, frame)].model, world, shown});
 }
 
-int clone_subtree(Document& doc, int id, bool unique_models) {
+int clone_subtree(Document& doc, int id) {
     SceneNode copy = doc.nodes.at(id);
     const int new_id = next_node_id(doc);
     doc.nodes[new_id] = copy;
     if (auto* t = std::get_if<TransformNode>(&copy)) {
-        t->child = clone_subtree(doc, t->child, unique_models);
+        t->child = clone_subtree(doc, t->child);
     } else if (auto* g = std::get_if<GroupNode>(&copy)) {
-        for (int& c : g->children) c = clone_subtree(doc, c, unique_models);
-    } else if (unique_models) {
-        for (ModelKey& k : std::get<ShapeNode>(copy).keys) {
-            doc.models.push_back(doc.models[static_cast<size_t>(k.model)]);
-            k.model = static_cast<int>(doc.models.size()) - 1;
-        }
+        for (int& c : g->children) c = clone_subtree(doc, c);
     }
     doc.nodes[new_id] = std::move(copy);
     return new_id;
@@ -121,16 +116,6 @@ std::vector<int> shapes_by_model(const Document& doc) {
             for (const int m : own) ++uses[static_cast<size_t>(m)];
         }
     return uses;
-}
-
-Added duplicate(const Document& doc, int node, int frame, Vec3i world_offset, bool unique_models) {
-    Added r{doc, 0};
-    r.node = clone_subtree(r.doc, node, unique_models);
-    const Vec3i offset = parent_transform(doc, node, frame).rotation.transposed() * world_offset;
-    for (TransformKey& k : node_ref<TransformNode>(r.doc, r.node).keys) k.transform.translation = k.transform.translation + offset;
-    parent_ref(r.doc, node).children.push_back(r.node);
-    r.doc = within_limits(std::move(r.doc));
-    return r;
 }
 
 void shift(Document& doc, const Parents& parents, int node, int frame, Vec3i world_delta) {
@@ -457,8 +442,20 @@ Added add_instance(const Document& doc, VoxelModel voxels, Vec3i world_translati
     return r;
 }
 
-Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_offset) { return duplicate(doc, node, frame, world_offset, false); }
-Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset) { return duplicate(doc, node, frame, world_offset, true); }
+Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_offset) {
+    Added r{doc, 0};
+    r.node = clone_subtree(r.doc, node);
+    const Vec3i offset = parent_transform(doc, node, frame).rotation.transposed() * world_offset;
+    for (TransformKey& k : node_ref<TransformNode>(r.doc, r.node).keys) k.transform.translation = k.transform.translation + offset;
+    parent_ref(r.doc, node).children.push_back(r.node);
+    r.doc = within_limits(std::move(r.doc));
+    return r;
+}
+Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset) {
+    Added r = duplicate_linked(doc, node, frame, world_offset);
+    r.doc = with_own_voxels(r.doc, std::array{r.node});
+    return r;
+}
 
 Document remove_nodes(const Document& doc, std::span<const int> nodes) {
     Document d = doc;

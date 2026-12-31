@@ -576,6 +576,18 @@ TEST_CASE("a copy of a moving object keeps its distance in every frame") {
     }
 }
 
+TEST_CASE("a copy with voxels of its own shares them between its frames") {
+    Document d = with_model(new_document({4, 4, 4}), 0, solid({4, 4, 4}, 1));
+    // The same voxels at frames 0 and 8, and others in between.
+    d = with_model_key(d, 2, 4);
+    std::get<ShapeNode>(d.nodes.at(3)).keys.push_back({8, 0, {}});
+    const Added copy = duplicate_unique(d, 2, 0, {9, 0, 0});
+    CHECK(copy.doc.models.size() == 4);
+    const auto& keys = std::get<ShapeNode>(copy.doc.nodes.at(transform_node(copy.doc, copy.node).child)).keys;
+    CHECK(keys[0].model == keys[2].model);
+    CHECK_FALSE(are_linked(copy.doc, std::array{2, copy.node}));
+}
+
 TEST_CASE("turning several objects keeps them together") {
     const Moving m = moving_group();
     const Added other = duplicate_linked(m.doc, m.second, 6, {0, 9, 2});
