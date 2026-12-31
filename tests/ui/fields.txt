@@ -54,3 +54,19 @@ press Edit
 press Select all
 expect voxels 180
 expect selected 180
+
+# While a color is being changed, no shortcut saves or undoes a half of it.
+key V
+click 49% 75%
+dialog half.vox
+move 300 700
+down 0
+move 330 720
+frames 2
+chord Command+S
+missing half.vox
+up 0
+frames 2
+chord Command+S
+exists half.vox
+expect title half.vox - Voxeler

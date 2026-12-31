@@ -567,7 +567,8 @@ void App::run(Command command) {
 void App::shortcuts() {
     if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) cancel_drag();
-    if (drag_ != Drag::None) return;
+    // A change is not finished as long as its slider is held.
+    if (drag_ != Drag::None || ImGui::IsAnyItemActive()) return;
     for (int i = 0; i < static_cast<int>(Command::Count); ++i) {
         const Command command = static_cast<Command>(i);
         const ImGuiKeyChord chord = keys_.of(command);
