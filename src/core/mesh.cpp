@@ -154,7 +154,7 @@ std::vector<Quad> scene_mesh(const Document& doc, int frame) {
     std::map<int, std::vector<Quad>> meshes;
     for (const Instance& i : flatten(doc, frame)) {
         if (!i.visible) continue;
-        const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
+        const VoxelModel& model = model_at(doc, i.model);
         const auto [it, added] = meshes.try_emplace(i.model);
         if (added) it->second = greedy_mesh(model);
         const Rotation& r = i.transform.rotation;

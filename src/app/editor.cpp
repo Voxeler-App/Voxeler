@@ -130,7 +130,7 @@ void Editor::set_alone(bool alone) {
     set_active(active_node());
 }
 
-const VoxelModel& Editor::model() const { return *document().models[static_cast<size_t>(active_model())]; }
+const VoxelModel& Editor::model() const { return model_at(document(), active_model()); }
 void Editor::edit_model(VoxelModel model) { apply(with_model(history_.current(), active_model(), std::move(model))); }
 
 RenderSettings Editor::render_settings() const { return render_settings_from(document().render_objects); }
@@ -375,7 +375,7 @@ Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
     if (!near || (best.hit && best.hit->distance <= near->voxel.distance + 1e-3f)) return best;
     if (builds) {
         const Instance& i = near->instance;
-        const Vec3i cell = world_cell(i, document().models[static_cast<size_t>(i.model)]->size(), near->voxel.cell);
+        const Vec3i cell = world_cell(i, model_at(document(), i.model).size(), near->voxel.cell);
         const VoxelHit surface{model_cell(placed(), m.size(), cell), scene_to_model() * (i.transform.rotation * near->voxel.normal), near->voxel.distance};
         if (m.contains(surface.cell + surface.normal)) return {surface, std::nullopt};
     }
@@ -429,7 +429,7 @@ std::optional<InstanceHit> Editor::pick(const Ray& ray) const {
 std::optional<uint8_t> Editor::color_at(const Ray& ray) const {
     const auto hit = pick(ray);
     if (!hit) return std::nullopt;
-    return document().models[static_cast<size_t>(hit->instance.model)]->at(hit->voxel.cell);
+    return model_at(document(), hit->instance.model).at(hit->voxel.cell);
 }
 
 // Adds where the rays lead to the trail. Returns only the new places.
@@ -544,7 +544,7 @@ Editor::Hover Editor::hover(const Ray& ray) const {
     if (stroke_ || brush.tool == Tool::SelectArea || brush.tool == Tool::Object) return {};
     Hover out;
     if (brush.tool == Tool::PickColor) {
-        if (const auto hit = pick(ray)) out.boxes = {world_box(hit->instance, document().models[static_cast<size_t>(hit->instance.model)]->size(), box_between(hit->voxel.cell, hit->voxel.cell))};
+        if (const auto hit = pick(ray)) out.boxes = {world_box(hit->instance, model_at(document(), hit->instance.model).size(), box_between(hit->voxel.cell, hit->voxel.cell))};
         return out;
     }
     const VoxelModel& m = model();
@@ -607,7 +607,7 @@ void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& corners,
     std::map<int, bool> inside;
     for (const Instance& i : flatten(document(), frame_)) {
         if (!i.visible) continue;
-        const VoxelModel& m = *document().models[static_cast<size_t>(i.model)];
+        const VoxelModel& m = model_at(document(), i.model);
         const Box b = world_box(i, m.size(), content_bounds(m).value_or(m.box()));
         bool whole = true;
         for (const int x : {b.lo.x, b.hi.x})

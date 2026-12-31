@@ -70,7 +70,7 @@ Camera framed_animation(const Camera& camera, const Document& doc) {
     std::optional<Box> all;
     for (int f = 0; f <= last_frame(doc); ++f)
         for (const Instance& i : flatten(doc, f)) {
-            const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
+            const VoxelModel& model = model_at(doc, i.model);
             const auto content = content_bounds(model);
             if (!i.visible || !content) continue;
             all = joined(all, world_box(i, model.size(), *content));
