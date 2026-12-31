@@ -74,7 +74,7 @@ target_include_directories(voxeler_render SYSTEM PRIVATE ${stb_SOURCE_DIR})
 set_source_files_properties(src/render/stb.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
 target_link_libraries(voxeler_render PUBLIC voxeler_gpu PRIVATE voxeler_options)
 
-add_library(voxeler_editor STATIC src/app/editor.cpp)
+add_library(voxeler_editor STATIC src/app/brushwork.cpp src/app/editor.cpp)
 target_link_libraries(voxeler_editor PUBLIC voxeler_render PRIVATE voxeler_options)
 
 add_library(imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp

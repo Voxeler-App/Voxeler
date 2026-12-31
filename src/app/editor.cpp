@@ -13,18 +13,6 @@
 namespace vxl {
 namespace {
 
-int axis_of(Vec3i normal) { return normal.x != 0 ? 0 : (normal.y != 0 ? 1 : 2); }
-
-// How steeply a ray must meet a surface to reach beyond the object on it.
-constexpr float kGrazing = 0.1f;
-
-bool leaves_trail(Tool tool) { return tool == Tool::Pen || tool == Tool::Stamp; }
-
-Boxes moved_boxes(Boxes boxes, Vec3i delta) {
-    for (Box& b : boxes) b = moved(b, delta);
-    return boxes;
-}
-
 bool is_above(const Document& doc, int node, int below) {
     for (auto parent = parent_node(doc, below); parent; parent = parent_node(doc, *parent))
         if (*parent == node) return true;
@@ -334,12 +322,11 @@ void Editor::take_pattern() {
     brush.pattern = std::make_shared<VoxelModel>(transformed(patch ? patch->voxels : fitted(model()), active_->transform.rotation));
 }
 
-void Editor::run_script_on_model() { edit_model(scripted(model(), selection_.get(), frame_)); }
+void Editor::run_script_on_model() { edit_model(work().scripted(model(), selection_.get())); }
 
 void Editor::run_script_on_frames(int frames) {
     if (frames < 1 || frames > 240) throw InvalidArgument("frames must be 1 to 240");
     if (!active_) throw InvalidArgument("there is no object to animate");
-    script_inputs(0);
     const int node = active_->node;
     const ModelPtr base = model_ptr(), marks = selection_;
     Document doc = history_.current();
@@ -348,7 +335,7 @@ void Editor::run_script_on_frames(int frames) {
         const std::vector<Instance> instances = flatten(doc, f);
         const auto it = std::find_if(instances.begin(), instances.end(), [&](const Instance& i) { return i.node == node; });
         if (it == instances.end()) throw SceneError("the object is gone");
-        doc = with_model(doc, it->model, scripted(*base, marks.get(), f));
+        doc = with_model(doc, it->model, Brushwork(brush, *active_, *base, grows(), f).scripted(*base, marks.get()));
     }
     apply(std::move(doc));
 }
@@ -377,7 +364,7 @@ void Editor::clear_below_plane() {
 // Strokes
 
 Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
-    const bool editable = active_ && active_->visible, builds = editable && is_brush(brush.tool) && grows_outward();
+    const bool editable = active_ && active_->visible, builds = editable && is_brush(brush.tool) && work().grows_outward();
     Aim best;
     if (editable) {
         const Ray local = to_model(ray);
@@ -432,9 +419,9 @@ Box Editor::room_around(const VoxelHit& hit) const {
         else room.hi[axis] = std::min(room.hi[axis], cell[axis]);
     };
     if (!model().contains(hit.cell) && !(plane && is_on_sheet(hit))) stop_at(hit.cell, hit.normal);
-    const bool above = instance_bounds(document(), *active_).lo.z >= 0 && world_cell(*active_, size, brush_cell(hit)).z >= 0;
+    const bool above = instance_bounds(document(), *active_).lo.z >= 0 && world_cell(*active_, size, work().brush_cell(hit)).z >= 0;
     if (ground && above) stop_at(model_cell(*active_, size, {0, 0, -1}), scene_to_model() * Vec3i{0, 0, 1});
-    const std::array<bool, 3> mirrored = mirror_axes();
+    const std::array<bool, 3> mirrored = work().mirror_axes();
     const Box image{size - room.hi, size - room.lo};
     for (int a = 0; a < 3; ++a)
         if (mirrored[static_cast<size_t>(a)]) room.lo[a] = std::max(room.lo[a], image.lo[a]), room.hi[a] = std::min(room.hi[a], image.hi[a]);
@@ -453,197 +440,23 @@ std::optional<uint8_t> Editor::color_at(const Ray& ray) const {
     return document().models[static_cast<size_t>(hit->instance.model)]->at(hit->voxel.cell);
 }
 
-bool Editor::grows_outward() const { return brush.action == Action::Attach || (brush.action == Action::Script && brush.tool != Tool::Region); }
-
-Vec3i Editor::brush_cell(const VoxelHit& hit) const { return grows_outward() ? hit.cell + hit.normal : hit.cell; }
-
-Vec3i Editor::plane_cell(Vec3i through, Vec3i normal, const Ray& local) const {
-    const int axis = axis_of(normal);
-    if (std::abs(local.direction[axis]) < 1e-4f) return through;
-    const float t = (static_cast<float>(through[axis]) + 0.5f - local.origin[axis]) / local.direction[axis];
-    if (t < 0.0f) return through;
-    const Vec3i size = base().size();
-    Vec3i cell = floor_to_int(local.origin + local.direction * t);
-    cell[axis] = through[axis];
-    if (!grows()) return clamp(cell, Vec3i{}, size - Vec3i{1, 1, 1});
-    return base().contains(cell) || std::abs(local.direction[axis]) >= kGrazing ? cell : through;
-}
-
-// Around the origin. Even sizes are off center, so turn them with the object.
-Boxes Editor::tip() const {
-    Boxes boxes = brush.ball ? ball_boxes(brush.size) : cube_boxes(brush.size);
-    for (Box& b : boxes) b = turned(b, scene_to_model());
-    return boxes;
-}
-
-// The scene axes, as axes of the model.
-std::array<bool, 3> Editor::mirror_axes() const {
-    std::array<bool, 3> out{};
-    for (size_t a = 0; a < 3; ++a) out[static_cast<size_t>(axis_of(active_->transform.rotation.rows[a]))] = brush.mirror[a];
-    return out;
-}
-
-Vec3i Editor::pattern_size() const {
-    if (brush.stamp_kind == StampKind::Flat) return {brush.flat.size, brush.flat.size, brush.flat.depth};
-    if (!brush.pattern) throw InvalidArgument("choose a stamp first");
-    return brush.pattern->size();
-}
-
-// From the pattern to the model, for the side it is placed on.
-Rotation Editor::pattern_turn(Vec3i normal) const {
-    const Vec3i side = active_->transform.rotation * normal;
-    if (brush.stamp_kind == StampKind::Flat) return scene_to_model() * turn_onto_face(side);
-    return brush.turn_stamp && brush.tool == Tool::Stamp ? scene_to_model() * turn_from_up(side) : scene_to_model();
-}
-
-VoxelModel Editor::pattern(const Rotation& turn) const {
-    if (brush.stamp_kind == StampKind::Flat) return transformed(stamp_model(brush.flat, brush.color), turn);
-    if (!brush.pattern) throw InvalidArgument("choose a stamp first");
-    return transformed(*brush.pattern, turn);
-}
-
-// Lowest cell of a copy that stands on the clicked face, or sinks into it when erasing or painting.
-Vec3i Editor::stamp_corner(Vec3i cell, Vec3i normal, Vec3i size) const {
-    const Vec3i toward = scene_to_model() * Vec3i{1, 1, 1};
-    Vec3i corner;
-    for (int a = 0; a < 3; ++a) corner[a] = cell[a] - (toward[a] < 0 ? size[a] - 1 - size[a] / 2 : size[a] / 2);
-    const int axis = axis_of(normal);
-    const bool rises = (normal[axis] > 0) == grows_outward();
-    corner[axis] = rises ? cell[axis] : cell[axis] - size[axis] + 1;
-    return corner;
-}
-
-// Copies made during one drag sit edge to edge.
-Vec3i Editor::stamp_anchor(const Stroke& s, const Ray& local) const {
-    const Vec3i size = turned_size(pattern_size(), pattern_turn(s.normal)), from_start = plane_cell(s.start, s.normal, local) - s.start;
-    Vec3i anchor = s.start;
-    for (int a = 0; a < 3; ++a) anchor[a] += static_cast<int>(std::lround(static_cast<float>(from_start[a]) / static_cast<float>(size[a]))) * size[a];
-    return anchor;
-}
-
-ScriptInputs Editor::script_inputs(int frame) const {
-    if (!brush.script) throw InvalidArgument("choose a script first");
-    return {brush.color, frame, brush.script_values};
-}
-
-// Scripts see the scene's axes, whichever way the object is turned.
-VoxelModel Editor::script_result(const VoxelModel& seen, const VoxelModel* marks, int frame) const {
-    const ScriptInputs inputs = script_inputs(frame);
-    const std::optional<VoxelModel> meant = marks ? std::optional(transformed(*marks, active_->transform.rotation)) : std::nullopt;
-    return run_script(*brush.script, seen, meant ? &*meant : nullptr, inputs);
-}
-VoxelModel Editor::scripted(const VoxelModel& m, const VoxelModel* marks, int frame) const {
-    return transformed(script_result(transformed(m, active_->transform.rotation), marks, frame), scene_to_model());
-}
-
-Print Editor::inked(Boxes boxes, Vec3i normal) const {
-    const bool patterned = brush.fill == Fill::Pattern && (brush.action == Action::Attach || brush.action == Action::Paint);
-    if (!patterned) return colored(std::move(boxes), brush.color);
-    VoxelModel tile = pattern(pattern_turn(normal));
-    // Copies are counted from the origin of the scene, so they still line up once the object has grown.
-    const auto cell_at = [&](Vec3i scene_cell) { return model_cell(placed(), base().size(), scene_cell); };
-    const Vec3i corner = min(cell_at({}), cell_at(turned_size(tile.size(), placed().transform.rotation) - Vec3i{1, 1, 1}));
-    return {std::move(boxes), std::move(tile), corner};
-}
-
-Print Editor::stamped(Vec3i anchor, Vec3i normal) const {
-    VoxelModel copy = pattern(pattern_turn(normal));
-    const Vec3i corner = stamp_corner(anchor, normal, copy.size());
-    const auto drawn = content_bounds(copy);
-    return {drawn ? Boxes{moved(*drawn, corner)} : Boxes{}, std::move(copy), corner};
-}
-
-// Trails build on the result so far. Shapes start over.
-Patch Editor::brushed(Stroke& s, std::vector<Print> originals) const {
-    const Vec3i size = s.base->size();
-    std::vector<Print> prints;
-    for (Print& p : originals)
-        for (Print& image : with_mirrors(std::move(p), size, mirror_axes())) prints.push_back(std::move(image));
-    const bool adds = leaves_trail(s.tool) && s.result;
-    Patch onto = adds ? *s.result : Patch{{}, *s.base};
-    switch (brush.action) {
-        case Action::Attach:
-            if (const auto reach = bounds_of(prints); reach && grows() && touches(*reach, s.room)) onto = with_room(std::move(onto), overlap(*reach, s.room));
-            for (Print& p : prints) p = moved(std::move(p), -onto.origin);
-            return {onto.origin, attach(onto.voxels, prints)};
-        case Action::Erase: return {{}, erase(onto.voxels, prints)};
-        case Action::Paint: return {{}, paint(onto.voxels, prints)};
-        case Action::Script: {
-            s.marks = marked(adds ? *s.marks : VoxelModel(size), prints);
-            if (!s.seen) s.seen = transformed(*s.base, s.placed.transform.rotation);
-            const VoxelModel changed = script_result(*s.seen, &*s.marks, frame_);
-            // Only the marked cells are turned back, since the object can be much larger.
-            Patch next{{}, *s.base};
-            const Vec3i low = world_box(s.placed, size, s.base->box()).lo;
-            for_each_voxel(*s.marks, [&](Vec3i p, uint8_t) { next.voxels.set(p, changed.at(world_cell(s.placed, size, p) - low)); });
-            return next;
-        }
-    }
-    throw InvalidArgument("unknown brush action");
-}
-
 // Adds where the rays lead to the trail. Returns only the new places.
 std::vector<Vec3i> Editor::follow(Stroke& s, std::span<const Ray> path) const {
     std::vector<Vec3i> added;
     for (const Ray& ray : path) {
         Vec3i place = s.start;
         if (s.tool == Tool::Stamp) {
-            place = stamp_anchor(s, to_model(ray));
+            place = work().stamp_anchor(s, to_model(ray));
         } else {
             const auto hit = aim(*s.base, ray).hit;
             if (!hit) continue;
-            place = brush_cell(*hit);
+            place = work().brush_cell(*hit);
         }
         if (std::find(s.trail.begin(), s.trail.end(), place) != s.trail.end()) continue;
         s.trail.push_back(place);
         added.push_back(place);
     }
     return added;
-}
-
-std::vector<Print> Editor::prints_at(std::span<const Vec3i> places, const Stroke& s) const {
-    std::vector<Print> out;
-    if (s.tool == Tool::Stamp) {
-        for (const Vec3i p : places) out.push_back(stamped(p, s.normal));
-        return out;
-    }
-    Boxes boxes;
-    const Boxes one = tip();
-    for (const Vec3i p : places)
-        for (const Box& b : one) boxes.push_back(moved(b, p));
-    out.push_back(inked(std::move(boxes), s.normal));
-    return out;
-}
-
-Boxes Editor::shape(Stroke& s, const Ray& ray) const {
-    const Vec3i clicked = grows_outward() ? s.start - s.normal : s.start, step = grows_outward() ? s.normal : -s.normal;
-    switch (s.tool) {
-        case Tool::Box: {
-            // Corner to corner, and at least as many layers as asked for.
-            const int rise = dot(s.end - s.start, step);
-            return {box_between(s.start + step * std::min(rise, 0), s.end + step * (std::max(rise, brush.depth - 1) - rise))};
-        }
-        case Tool::Line: {
-            Boxes out;
-            const Boxes one = tip();
-            for (const Vec3i cell : line_cells(s.start, s.end))
-                for (const Box& b : one) out.push_back(moved(b, cell));
-            return out;
-        }
-        case Tool::Face: {
-            if (!s.surface) s.surface = runs_of(face_marks(*s.base, clicked, s.normal));
-            if (brush.action == Action::Paint) return *s.surface;
-            const float pulled = distance_along_axis(to_float(s.start) + Vec3f{0.5f, 0.5f, 0.5f}, to_float(step), to_model(ray));
-            const int more = std::clamp(static_cast<int>(std::lround(pulled)), 0, kMaxModelSize - 1);
-            Boxes out = grows_outward() ? moved_boxes(*s.surface, step) : *s.surface;
-            for (Box& b : out) b = joined(b, moved(b, step * more));
-            return out;
-        }
-        case Tool::Region:
-            if (!s.surface) s.surface = runs_of(region_marks(*s.base, clicked));
-            return grows_outward() ? moved_boxes(*s.surface, s.normal) : *s.surface;
-        default: return {};
-    }
 }
 
 void Editor::begin_stroke(const Ray& ray) {
@@ -656,16 +469,17 @@ void Editor::begin_stroke(const Ray& ray) {
         if (!has_selection()) select_all();
         auto floated = floated_selection();
         if (!floated) return;
-        stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, hit->cell, hit->normal, hit->cell, hit->normal};
+        stroke_ = Stroke{{brush.tool, model_ptr(), *active_, hit->cell, hit->normal, hit->cell, hit->normal}, selection_};
         stroke_->lifted = std::move(floated);
         return;
     }
     const auto hit = aim(m, ray).hit;
     if (!hit) return;
     floating_.reset();
-    stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, brush_cell(*hit), hit->normal, brush_cell(*hit), hit->normal};
+    const Vec3i start = work().brush_cell(*hit);
+    stroke_ = Stroke{{brush.tool, model_ptr(), *active_, start, hit->normal, start, hit->normal}, selection_};
     stroke_->room = room_around(*hit);
-    if (stays_inside(*stroke_)) stroke_->room = overlap(stroke_->room, model().box());
+    if (work().stays_inside(*stroke_)) stroke_->room = overlap(stroke_->room, model().box());
     stroke_->on_sheet = is_on_sheet(*hit);
     try {
         continue_stroke(ray);
@@ -675,11 +489,8 @@ void Editor::begin_stroke(const Ray& ray) {
     }
 }
 
-// Otherwise a box pulled up along a wall would run off over the ground behind it.
-bool Editor::stays_inside(const Stroke& s) const { return s.tool == Tool::Box && s.base->contains(s.start); }
-
 void Editor::drag_selection(const Ray& ray) {
-    const Vec3i delta = plane_cell(stroke_->start + stroke_->moved, stroke_->normal, to_model(ray)) - stroke_->start;
+    const Vec3i delta = work().plane_cell(stroke_->start + stroke_->moved, stroke_->normal, to_model(ray)) - stroke_->start;
     if (delta == stroke_->moved) return;
     stroke_->moved = delta;
     Floating next = *stroke_->lifted;
@@ -695,24 +506,25 @@ void Editor::continue_stroke(std::span<const Ray> path) {
     Stroke& s = *stroke_;
     const Ray& ray = path.back();
     if (s.tool == Tool::Move) return drag_selection(ray);
+    const Brushwork brushing = work();
     if (leaves_trail(s.tool)) {
         const std::vector<Vec3i> places = follow(s, path);
         if (places.empty()) return;
-        s.result = brushed(s, prints_at(places, s));
+        s.result = brushing.brushed(s, brushing.prints_at(places, s));
     } else {
         if (s.tool == Tool::Box || s.tool == Tool::Line) {
-            const bool stays = stays_inside(s);
+            const bool stays = brushing.stays_inside(s);
             const auto hit = aim(*s.base, ray).hit;
-            if (hit && (!stays || s.base->contains(hit->cell) || s.base->contains(brush_cell(*hit)))) s.end = brush_cell(*hit), s.end_normal = hit->normal;
-            else if (stays && walls && !plane && grows_outward()) s.end = nearest_on_far_wall(s.base->size(), to_model(ray));
+            if (hit && (!stays || s.base->contains(hit->cell) || s.base->contains(brushing.brush_cell(*hit)))) s.end = brushing.brush_cell(*hit), s.end_normal = hit->normal;
+            else if (stays && walls && !plane && brushing.grows_outward()) s.end = nearest_on_far_wall(s.base->size(), to_model(ray));
             // Off the object, the end slides on along the surface it was on.
-            else s.end = plane_cell(s.end, s.end_normal, to_model(ray));
+            else s.end = brushing.plane_cell(s.end, s.end_normal, to_model(ray));
             if (stays) s.end = clamp(s.end, Vec3i{}, s.base->size() - Vec3i{1, 1, 1});
         }
-        Boxes next = shape(s, ray);
+        Boxes next = brushing.shape(s, to_model(ray));
         if (s.result && next == s.shape) return;
         s.shape = std::move(next);
-        s.result = brushed(s, {inked(s.shape, s.normal)});
+        s.result = brushing.brushed(s, {brushing.inked(s.shape, s.normal)});
     }
     const auto& [origin, voxels] = *s.result;
     Document next = with_resized_model(history_.current(), active_model(), voxels, {}, -origin);
@@ -747,12 +559,12 @@ Editor::Hover Editor::hover(const Ray& ray) const {
     const Aim aimed = aim(m, ray);
     out.other = aimed.other;
     if (!aimed.hit) return out;
-    const Vec3i cell = is_brush(brush.tool) ? brush_cell(*aimed.hit) : aimed.hit->cell, normal = aimed.hit->normal;
+    const Vec3i cell = is_brush(brush.tool) ? work().brush_cell(*aimed.hit) : aimed.hit->cell, normal = aimed.hit->normal;
     const auto show = [&](const Box& box) { out.boxes.push_back(world_box(*active_, m.size(), box)); };
     if (brush.tool == Tool::Stamp) {
         if (brush.stamp_kind == StampKind::Solid && !brush.pattern) return out;
-        const Vec3i size = turned_size(pattern_size(), pattern_turn(normal));
-        show(moved({{}, size}, stamp_corner(cell, normal, size)));
+        const Vec3i size = work().stamp_size(normal);
+        show(moved({{}, size}, work().stamp_corner(cell, normal, size)));
         if (brush.stamp_kind == StampKind::Solid) return out;
         out.side = active_->transform.rotation * normal;
         const int axis = axis_of(out.side);
@@ -761,7 +573,7 @@ Editor::Hover Editor::hover(const Ray& ray) const {
             if (out.side[axis] > 0 ? run.hi[axis] == drawing.size()[axis] : run.lo[axis] == 0) out.drawing.push_back(moved(run, out.boxes.front().lo));
     } else if (brush.tool == Tool::Pen || brush.tool == Tool::Line) {
         const Box around = moved(turned(cube_boxes(brush.size).front(), scene_to_model()), cell);
-        for (const Print& print : with_mirrors(colored({around}, brush.color), m.size(), mirror_axes())) show(print.boxes.front());
+        for (const Print& print : with_mirrors(colored({around}, brush.color), m.size(), work().mirror_axes())) show(print.boxes.front());
     } else {
         show(box_between(cell, cell));
     }

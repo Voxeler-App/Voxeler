@@ -1,45 +1,20 @@
 #pragma once
 
-#include <array>
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "core/brush.hpp"
+#include "brushwork.hpp"
 #include "core/edit_ops.hpp"
 #include "core/history.hpp"
 #include "core/scene.hpp"
-#include "core/script.hpp"
-#include "core/stamp.hpp"
 #include "render/camera.hpp"
 
 namespace vxl {
 
 enum class Mode { Sculpt, Render };
-enum class Tool { Pen, Box, Line, Face, Region, Stamp, SelectArea, SelectRegion, SelectColor, Move, PickColor, Object };
-constexpr bool is_brush(Tool tool) { return tool <= Tool::Stamp; }
-enum class Action { Attach, Erase, Paint, Script };
-enum class Fill { Color, Pattern };
-enum class StampKind { Flat, Solid };
 enum class Combine { Replace, Add, Subtract };
-
-struct BrushSettings {
-    Tool tool = Tool::Pen;
-    Action action = Action::Attach;
-    uint8_t color = 1;
-    int size = 1;
-    bool ball = false;
-    int depth = 1;  // layers for the box tool
-    std::array<bool, 3> mirror{};
-    Fill fill = Fill::Color;
-    StampKind stamp_kind = StampKind::Flat;  // for the stamp tool and pattern fill
-    FlatStamp flat = starter_stamp();
-    ModelPtr pattern;
-    bool turn_stamp = true;  // stand the pattern on the face it is placed on
-    std::shared_ptr<const Script> script;
-    std::vector<float> script_values;
-};
 
 struct ScreenArea {
     float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;  // -1..1, y up
@@ -189,27 +164,10 @@ private:
         std::weak_ptr<const VoxelModel> from, to;
         ModelPtr selection_from, selection_to;
     };
-    struct Stroke {
-        Tool tool;
-        // The object before the stroke. All cells below are its cells, also when it grows.
-        ModelPtr base;
-        Instance placed;
-        ModelPtr selection;
-        Vec3i start;
-        Vec3i normal;
-        // The last surface pointed at, for shapes that run from corner to corner.
-        Vec3i end;
-        Vec3i end_normal;
-        std::optional<Boxes> surface{};  // for the face and region tools
-        Boxes shape{};
-        std::vector<Vec3i> trail{};  // where the pen or stamp has been
-        std::optional<Patch> result{};
-        std::optional<VoxelModel> marks{};  // the cells a script may change
-        std::optional<VoxelModel> seen{};   // the base in the axes of the scene, for scripts
+    struct Stroke : BrushStroke {
+        ModelPtr selection{};                         // before it
         std::optional<Floating> lifted{}, dropped{};  // the voxels being moved, where they were and where they are now
         Vec3i moved{};
-        bool on_sheet = false;
-        Box room{};
     };
 
     // What a ray meets first: a place to work in the edited model, or another object.
@@ -230,6 +188,8 @@ private:
     Box room_around(const VoxelHit& hit) const;
     // Whether the object gets larger where the brush or the moved voxels leave it.
     bool grows() const { return growable_ && (brush.tool == Tool::Move || (is_brush(brush.tool) && brush.action == Action::Attach)); }
+    // The brush on the edited object.
+    Brushwork work() const { return {brush, placed(), base(), grows(), frame_}; }
     Rotation scene_to_model() const { return active_->transform.rotation.transposed(); }
     // The cells of the edited model in this part of the scene.
     Box model_box(const Box& scene) const;
@@ -238,28 +198,7 @@ private:
     void edit_edge(VoxelModel (*of_selection)(const VoxelModel&, const VoxelModel&, int), VoxelModel (*of_object)(const VoxelModel&, int), int reach);
     void edit_as_seen(const std::function<VoxelModel(const VoxelModel&)>& edit);
     ModelPtr model_ptr() const { return document().models[static_cast<size_t>(active_model())]; }
-    Vec3i brush_cell(const VoxelHit& hit) const;
-    // Where the ray crosses the layer of `through`, inside the model unless that grows.
-    Vec3i plane_cell(Vec3i through, Vec3i normal, const Ray& local) const;
-    Boxes tip() const;
-    bool grows_outward() const;
-    std::array<bool, 3> mirror_axes() const;
-    Vec3i pattern_size() const;
-    Rotation pattern_turn(Vec3i normal) const;
-    VoxelModel pattern(const Rotation& turn) const;
-    Vec3i stamp_corner(Vec3i cell, Vec3i normal, Vec3i size) const;
-    Vec3i stamp_anchor(const Stroke& s, const Ray& local) const;
-    ScriptInputs script_inputs(int frame) const;
-    // Changes the marked cells, or all of them without marks. `seen` and the result are in the axes of the scene.
-    VoxelModel script_result(const VoxelModel& seen, const VoxelModel* marks, int frame) const;
-    VoxelModel scripted(const VoxelModel& model, const VoxelModel* marks, int frame) const;
-    Boxes shape(Stroke& s, const Ray& ray) const;
     std::vector<Vec3i> follow(Stroke& s, std::span<const Ray> path) const;
-    std::vector<Print> prints_at(std::span<const Vec3i> places, const Stroke& s) const;
-    Print inked(Boxes boxes, Vec3i normal) const;
-    Print stamped(Vec3i anchor, Vec3i normal) const;
-    Patch brushed(Stroke& s, std::vector<Print> originals) const;
-    bool stays_inside(const Stroke& s) const;
     void drag_selection(const Ray& ray);
     // Shows the voxels where they are now, as a live edit. Returns where the object starts then, in the background.
     Vec3i draft_floating(const Floating& f);
