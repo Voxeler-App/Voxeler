@@ -242,9 +242,17 @@ void Editor::recolor_selected() {
     if (has_selection()) edit_model(painted(model(), *selection_, brush.color));
 }
 
+Box Editor::model_box(const Box& scene) const {
+    const Vec3i size = model().size();
+    return box_between(model_cell(*active_, size, scene.lo), model_cell(*active_, size, scene.hi - Vec3i{1, 1, 1}));
+}
+
 void Editor::copy() {
     if (!has_selection()) return;
-    if (auto patch = lifted(model(), *selection_)) clipboard_ = std::move(patch);
+    const auto patch = lifted(model(), *selection_);
+    if (!patch) return;
+    const Box shown = world_box(*active_, model().size(), moved(patch->voxels.box(), patch->origin));
+    clipboard_ = Patch{shown.lo - instance_bounds(document(), *active_).lo, transformed(patch->voxels, active_->transform.rotation)};
 }
 void Editor::cut() {
     copy();
@@ -252,8 +260,9 @@ void Editor::cut() {
 }
 
 void Editor::paste() {
-    if (!clipboard_) return;
-    Floating next{nullptr, model_ptr(), *clipboard_};
+    if (!clipboard_ || !active_) return;
+    const Box shown = moved(clipboard_->voxels.box(), clipboard_->origin + instance_bounds(document(), *active_).lo);
+    Floating next{nullptr, model_ptr(), {model_box(shown).lo, transformed(clipboard_->voxels, scene_to_model())}};
     const ModelPtr before = selection_;
     next.low = draft_floating(next);
     drop(std::move(next), before);
@@ -350,12 +359,10 @@ void Editor::place_plane(int axis) {
 
 void Editor::keep_layers(int first, int last) {
     if (!plane || !active_) return;
-    const Vec3i size = model().size();
     Box kept = instance_bounds(document(), *active_);
     kept.lo[plane->axis] = std::max(kept.lo[plane->axis], first);
     kept.hi[plane->axis] = std::min(kept.hi[plane->axis], last + 1);
-    const Vec3i a = model_cell(*active_, size, kept.lo), b = model_cell(*active_, size, kept.hi - Vec3i{1, 1, 1});
-    edit_model(kept.lo[plane->axis] < kept.hi[plane->axis] ? cropped(model(), box_between(a, b)) : VoxelModel(size));
+    edit_model(kept.lo[plane->axis] < kept.hi[plane->axis] ? cropped(model(), model_box(kept)) : VoxelModel(model().size()));
 }
 void Editor::clear_above_plane() {
     if (plane) keep_layers(std::numeric_limits<int>::min(), plane->at);

@@ -230,6 +230,8 @@ private:
     // Whether the object gets larger where the brush or the moved voxels leave it.
     bool grows() const { return growable_ && (brush.tool == Tool::Move || (is_brush(brush.tool) && brush.action == Action::Attach)); }
     Rotation scene_to_model() const { return active_->transform.rotation.transposed(); }
+    // The cells of the edited model in this part of the scene.
+    Box model_box(const Box& scene) const;
     Vec3i low_corner(Vec3i model_size) const;
     void replace_model(VoxelModel model, Vec3i old_cell, Vec3i new_cell);
     void edit_edge(VoxelModel (*of_selection)(const VoxelModel&, const VoxelModel&, int), VoxelModel (*of_object)(const VoxelModel&, int), int reach);
@@ -277,7 +279,7 @@ private:
     bool growable_ = false;
     bool alone_ = false;
     ModelPtr selection_;
-    std::optional<Patch> clipboard_;
+    std::optional<Patch> clipboard_;  // as seen in the scene, from the low corner of the object
     std::optional<Stroke> stroke_;
     std::optional<Floating> floating_;
     std::vector<Move> moves_;

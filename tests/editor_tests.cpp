@@ -868,6 +868,23 @@ TEST_CASE("moved and pasted voxels make the object grow, and shrink again on the
     CHECK(e.selected_count() == 2);
 }
 
+TEST_CASE("copies keep their direction in the scene, whichever way the objects are turned") {
+    Editor e = slab_editor();
+    select_cells(e, {{2, 2, 0}, {3, 2, 0}, {4, 2, 0}, {4, 3, 0}});
+    e.copy();
+    const Box copied = *e.selection_box();
+    CHECK(copied.size() == Vec3i{3, 2, 1});
+    for (const Rotation& turn : {quarter_turn(2), quarter_turn(0), quarter_turn(1)}) {
+        e.add_model({16, 16, 16});
+        e.turn_nodes(turn);
+        const Vec3i low = e.selected_bounds()->lo;
+        e.paste();
+        CHECK(e.selection_box() == moved(copied, low - Vec3i{-8, -8, 0}));
+        // The next one gets it from this one.
+        e.copy();
+    }
+}
+
 TEST_CASE("a move for which there is no room left changes nothing") {
     // As many blocks as an object can have, all of them the same one.
     Editor e(with_model(new_document({16, 16, 16}), 0, repeated(solid({16, 16, 16}, 5), {64, 64, 32})));
