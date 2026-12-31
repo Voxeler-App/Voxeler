@@ -31,17 +31,6 @@ size_t latest(const std::vector<Key>& keys, int frame) {
     return i;
 }
 
-// The transform node above each one.
-using Parents = std::map<int, int>;
-Parents parents_of(const Document& doc) {
-    Parents out;
-    for (const auto& [id, node] : doc.nodes)
-        if (const auto* t = std::get_if<TransformNode>(&node))
-            if (const auto* group = std::get_if<GroupNode>(&doc.nodes.at(t->child)))
-                for (const int c : group->children) out[c] = id;
-    return out;
-}
-
 Transform transform_above(const Document& doc, const Parents& parents, int node, int frame) {
     Transform world;
     for (auto up = parents.find(node); up != parents.end(); up = parents.find(up->second)) world = compose(key_at(transform_node(doc, up->second), frame).transform, world);
@@ -249,8 +238,16 @@ std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const In
 
 Transform parent_transform(const Document& doc, int node, int frame) { return transform_above(doc, parents_of(doc), node, frame); }
 
-int top_level_node(const Document& doc, int node) {
-    const Parents parents = parents_of(doc);
+Parents parents_of(const Document& doc) {
+    Parents out;
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* t = std::get_if<TransformNode>(&node))
+            if (const auto* group = std::get_if<GroupNode>(&doc.nodes.at(t->child)))
+                for (const int c : group->children) out[c] = id;
+    return out;
+}
+
+int top_level_node(const Parents& parents, int node) {
     for (auto up = parents.find(node); up != parents.end() && up->second != kRootNode; up = parents.find(node)) node = up->second;
     return node;
 }
@@ -432,10 +429,9 @@ Document with_name(const Document& doc, int node, const std::string& name) {
     return d;
 }
 
-Document with_visibility(const Document& doc, int node, bool visible) {
-    Document d = doc;
-    set_flag(node_ref<TransformNode>(d, node).attributes, "_hidden", !visible);
-    return d;
+Document with_visibility(Document doc, int node, bool visible) {
+    set_flag(node_ref<TransformNode>(doc, node).attributes, "_hidden", !visible);
+    return doc;
 }
 
 Added add_instance(const Document& doc, VoxelModel voxels, Vec3i world_translation, int frame) {

@@ -89,14 +89,14 @@ Vec3i Brushwork::stamp_anchor(const BrushStroke& s, const Ray& local) const {
 }
 
 // Scripts see the scene's axes, whichever way the object is turned.
-VoxelModel Brushwork::script_result(const VoxelModel& seen, const VoxelModel* marks) const {
+VoxelModel Brushwork::script_result(const VoxelModel& seen, const VoxelModel* marks, int runs) const {
     if (!brush_.script) throw InvalidArgument("choose a script first");
-    const ScriptInputs inputs{brush_.color, frame_, brush_.script_values};
+    const ScriptInputs inputs{brush_.color, frame_, brush_.script_values, runs};
     const std::optional<VoxelModel> meant = marks ? std::optional(transformed(*marks, placed_.transform.rotation)) : std::nullopt;
     return run_script(*brush_.script, seen, meant ? &*meant : nullptr, inputs);
 }
-VoxelModel Brushwork::scripted(const VoxelModel& m, const VoxelModel* marks) const {
-    return transformed(script_result(transformed(m, placed_.transform.rotation), marks), scene_to_model());
+VoxelModel Brushwork::scripted(const VoxelModel& m, const VoxelModel* marks, int runs) const {
+    return transformed(script_result(transformed(m, placed_.transform.rotation), marks, runs), scene_to_model());
 }
 
 Print Brushwork::inked(Boxes boxes, Vec3i normal) const {
@@ -134,7 +134,7 @@ Patch Brushwork::brushed(BrushStroke& s, std::vector<Print> originals) const {
         case Action::Script: {
             s.marks = marked(adds ? *s.marks : VoxelModel(size), prints);
             if (!s.seen) s.seen = transformed(*s.base, s.placed.transform.rotation);
-            const VoxelModel changed = script_result(*s.seen, &*s.marks);
+            const VoxelModel changed = script_result(*s.seen, &*s.marks, 1);
             // Only the marked cells are turned back, since the object can be much larger.
             Patch next{{}, *s.base};
             const Vec3i low = world_box(s.placed, size, s.base->box()).lo;

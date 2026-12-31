@@ -53,7 +53,10 @@ std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const In
 
 Transform parent_transform(const Document& doc, int transform_node, int frame);
 // The ancestor directly under the root group, or the node itself.
-int top_level_node(const Document& doc, int transform_node);
+// The transform node above each one.
+using Parents = std::map<int, int>;
+Parents parents_of(const Document& doc);
+int top_level_node(const Parents& parents, int transform_node);
 // Leaf instances below a node, itself included.
 std::vector<int> leaf_nodes(const Document& doc, int transform_node);
 enum class Edge { Low, Center, High };
@@ -90,7 +93,7 @@ Document without_transform_key(const Document& doc, int node, int frame);
 Document with_model_key(const Document& doc, int node, int frame);
 Document without_model_key(const Document& doc, int node, int frame);
 Document with_name(const Document& doc, int node, const std::string& name);
-Document with_visibility(const Document& doc, int node, bool visible);
+Document with_visibility(Document doc, int node, bool visible);
 
 struct Added {
     Document doc;

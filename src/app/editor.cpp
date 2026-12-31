@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <set>
 #include <utility>
 
 #include "core/edges.hpp"
@@ -13,9 +14,9 @@
 namespace vxl {
 namespace {
 
-bool is_above(const Document& doc, int node, int below) {
-    for (auto parent = parent_node(doc, below); parent; parent = parent_node(doc, *parent))
-        if (*parent == node) return true;
+bool is_inside(const Parents& parents, int node, const std::set<int>& groups) {
+    for (auto up = parents.find(node); up != parents.end(); up = parents.find(up->second))
+        if (groups.contains(up->second)) return true;
     return false;
 }
 
@@ -313,7 +314,7 @@ void Editor::take_stamp() {
     brush.solid = std::make_shared<VoxelModel>(transformed(patch ? patch->voxels : fitted(model()), active_->transform.rotation));
 }
 
-void Editor::run_script_on_model() { edit_model(work().scripted(model(), selection().get())); }
+void Editor::run_script_on_model() { edit_model(work().scripted(model(), selection().get(), 1)); }
 
 void Editor::run_script_on_frames(int frames) {
     if (frames < 1 || frames > 240) throw InvalidArgument("frames must be 1 to 240");
@@ -326,7 +327,7 @@ void Editor::run_script_on_frames(int frames) {
         const std::vector<Instance> instances = flatten(doc, f);
         const auto it = std::find_if(instances.begin(), instances.end(), [&](const Instance& i) { return i.node == node; });
         if (it == instances.end()) throw SceneError("the object is gone");
-        doc = with_model(doc, it->model, Brushwork(brush, *active_, *base, grows(), f).scripted(*base, marks.get()));
+        doc = with_model(doc, it->model, Brushwork(brush, *active_, *base, grows(), f).scripted(*base, marks.get(), frames));
     }
     apply(std::move(doc));
 }
@@ -580,7 +581,8 @@ void Editor::select_node(int node, bool extend) {
         nodes_.erase(it);
     } else {
         // A group already stands for everything in it.
-        std::erase_if(nodes_, [&](int other) { return is_above(document(), other, node) || is_above(document(), node, other); });
+        const Parents parents = parents_of(document());
+        std::erase_if(nodes_, [&](int other) { return is_inside(parents, node, {other}) || is_inside(parents, other, {node}); });
         nodes_.push_back(node);
     }
     follow_selection();
@@ -593,15 +595,15 @@ void Editor::set_selected_nodes(std::vector<int> nodes) {
 }
 
 void Editor::select_tagged(const std::string& tag) {
-    const std::vector<int> tagged = tagged_nodes(document(), tag);
-    std::vector<int> top;
-    for (const int n : tagged)
-        if (std::none_of(tagged.begin(), tagged.end(), [&](int other) { return is_above(document(), other, n); })) top.push_back(n);
+    std::vector<int> top = tagged_nodes(document(), tag);
+    const std::set<int> tagged(top.begin(), top.end());
+    std::erase_if(top, [&, parents = parents_of(document())](int n) { return is_inside(parents, n, tagged); });
     set_selected_nodes(std::move(top));
 }
 
 void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& corners, Combine combine) {
     const ScreenArea area = sorted(corners);
+    const Parents parents = parents_of(document());
     std::map<int, bool> inside;
     for (const Instance& i : flatten(document(), frame_)) {
         if (!i.visible) continue;
@@ -613,23 +615,25 @@ void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& corners,
                 for (const int z : {b.lo.z, b.hi.z}) {
                     whole = whole && holds(area, project(view, to_float({x, y, z})));
                 }
-        bool& all = inside.try_emplace(top_level_node(document(), i.node), true).first->second;
+        bool& all = inside.try_emplace(top_level_node(parents, i.node), true).first->second;
         all = all && whole;
     }
+    std::set<int> found;
+    for (const auto& [node, in] : inside)
+        if (in) found.insert(node);
     std::vector<int> next = combine == Combine::Replace ? std::vector<int>{} : nodes_;
-    for (const auto& [node, in] : inside) {
-        if (!in) continue;
-        // A group stands for everything in it.
-        std::erase_if(next, [&](int other) { return other == node || is_above(document(), node, other); });
-        if (combine != Combine::Subtract) next.push_back(node);
-    }
+    // A group stands for everything in it.
+    std::erase_if(next, [&](int other) { return found.contains(other) || is_inside(parents, other, found); });
+    if (combine != Combine::Subtract) next.insert(next.end(), found.begin(), found.end());
     if (!next.empty()) set_selected_nodes(std::move(next));
 }
 
 void Editor::invert_selected_nodes() {
-    std::vector<int> others;
-    for (const int n : root_group(document()).children)
-        if (std::none_of(nodes_.begin(), nodes_.end(), [&](int s) { return s == n || is_above(document(), n, s); })) others.push_back(n);
+    const Parents parents = parents_of(document());
+    std::set<int> taken;
+    for (const int n : nodes_) taken.insert(top_level_node(parents, n));
+    std::vector<int> others = root_group(document()).children;
+    std::erase_if(others, [&](int n) { return taken.contains(n); });
     if (!others.empty()) set_selected_nodes(std::move(others));
 }
 
@@ -640,7 +644,7 @@ bool Editor::any_shown(std::span<const int> nodes) const {
 void Editor::toggle_shown(std::span<const int> nodes) {
     const bool shown = any_shown(nodes);
     Document next = document();
-    for (const int n : nodes) next = with_visibility(next, n, !shown);
+    for (const int n : nodes) next = with_visibility(std::move(next), n, !shown);
     apply(std::move(next));
 }
 

@@ -14,6 +14,7 @@ namespace vxl {
 namespace {
 
 constexpr int64_t kMaxScriptCells = int64_t{1} << 28;
+constexpr int64_t kMaxAnimatedCells = kMaxScriptCells * 2;  // in all frames, each of which keeps its voxels
 // In nanoseconds on one core, so some seconds on all. The scripts of the library never need more.
 constexpr int64_t kMaxScriptCost = kMaxScriptCells * 400;
 constexpr int kMaxSteps = 1024, kMaxNesting = 128, kMaxArguments = 16;
@@ -489,8 +490,9 @@ VoxelModel run_script(const Script& script, const VoxelModel& model, const Voxel
     VoxelModel out = model;
     if (!region) return out;
     const Vec3i size = region->size();
-    if (volume(size) > kMaxScriptCells) throw InvalidArgument("the object is too large to run a script on all of it. Select a part");
-    if (cost_of(script, size) > kMaxScriptCost) throw InvalidArgument("the script is too slow to run on all of the object. Select a part");
+    const std::string advice = inputs.runs > 1 ? ". Select a part, or make fewer frames" : ". Select a part";
+    if (volume(size) > kMaxScriptCells || volume(size) * inputs.runs > kMaxAnimatedCells) throw InvalidArgument("the object is too large to run a script on all of it" + advice);
+    if (cost_of(script, size) > kMaxScriptCost / inputs.runs) throw InvalidArgument("the script is too slow to run on all of the object" + advice);
     const size_t width = static_cast<size_t>(size.x);
     // Some rows at a time, since only one thread may write to a model.
     const int batch = std::min(32, size.y), stretches = (size.x + kStretch - 1) / kStretch;

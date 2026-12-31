@@ -473,7 +473,7 @@ void App::press_object(const Ray& ray) {
         drag_ = Drag::Marquee;
         return;
     }
-    const int leaf = hit->instance.node, node = io.KeyAlt || io.KeyCtrl ? leaf : top_level_node(editor_.document(), leaf);
+    const int leaf = hit->instance.node, node = io.KeyAlt || io.KeyCtrl ? leaf : top_level_node(parents_of(editor_.document()), leaf);
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         editor_.select_node(leaf, false);
         choose_tool(last_brush_);

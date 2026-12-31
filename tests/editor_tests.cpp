@@ -246,7 +246,7 @@ TEST_CASE("objects: move, turn, duplicate, group, delete") {
     e.select_node(node, true);
     e.group_selected();
     const int group = e.selected_nodes()[0];
-    CHECK(top_level_node(e.document(), copy) == group);
+    CHECK(top_level_node(parents_of(e.document()), copy) == group);
     CHECK(e.highlighted_leaves().size() == 2);
 
     e.turn_nodes(quarter_turn(2));
@@ -264,7 +264,7 @@ TEST_CASE("objects: move, turn, duplicate, group, delete") {
     e.ungroup_selected();
     CHECK(e.selected_nodes().size() == 2);
     const auto flat = flatten(e.document(), 0);
-    CHECK(top_level_node(e.document(), copy) == copy);
+    CHECK(top_level_node(parents_of(e.document()), copy) == copy);
     e.delete_nodes();
     CHECK(flatten(e.document(), 0).empty());
     CHECK(e.active_node() == -1);
@@ -413,6 +413,15 @@ TEST_CASE("scripts run on the model, on the selection and as an animation") {
     CHECK_THROWS_AS(e.run_script_on_frames(0), InvalidArgument);
     e.brush.script.reset();
     CHECK_THROWS_AS(e.run_script_on_model(), InvalidArgument);
+}
+
+TEST_CASE("the frames of a script share one limit") {
+    Editor e{new_document({256, 256, 256})};
+    set_script(e, "old");
+    e.run_script_on_frames(2);
+    CHECK(last_frame(e.document()) == 1);
+    CHECK_THROWS_AS(e.run_script_on_frames(64), InvalidArgument);
+    CHECK(last_frame(e.document()) == 1);
 }
 
 TEST_CASE("taking a stamp crops to the content") {

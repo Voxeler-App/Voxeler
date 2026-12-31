@@ -40,6 +40,7 @@ struct ScriptInputs {
     uint8_t color = 1;
     int frame = 0;
     std::vector<float> arguments;  // one per script argument
+    int runs = 1;                  // of the same kind in all, which share one limit
 };
 
 // Their names, separated by spaces.

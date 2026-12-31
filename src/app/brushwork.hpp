@@ -89,7 +89,7 @@ public:
     bool stays_inside(const BrushStroke& s) const;
 
     // Changes the marked cells, or all of them without marks.
-    VoxelModel scripted(const VoxelModel& model, const VoxelModel* marks) const;
+    VoxelModel scripted(const VoxelModel& model, const VoxelModel* marks, int runs) const;
 
 private:
     Rotation scene_to_model() const { return placed_.transform.rotation.transposed(); }
@@ -99,7 +99,7 @@ private:
     VoxelModel stamp(const Rotation& turn) const;
     Print stamped(Vec3i anchor, Vec3i normal) const;
     // `seen` and the result are in the axes of the scene.
-    VoxelModel script_result(const VoxelModel& seen, const VoxelModel* marks) const;
+    VoxelModel script_result(const VoxelModel& seen, const VoxelModel* marks, int runs) const;
 
     const BrushSettings& brush_;
     const Instance& placed_;
