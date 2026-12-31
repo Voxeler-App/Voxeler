@@ -3,6 +3,8 @@
 # Usage: fetch_renderers.sh <renderers.txt> <part> <folder>
 # The app runs this as well. Lines starting with @ are its progress.
 set -eu
+# The tools of the system. Others of the same name take other arguments.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
 list=$1 part=$2 target=$3
 work=$target.part
 rm -rf "$work"
@@ -23,7 +25,8 @@ while read -r name bytes checksum address; do
     awk -v got="$((got + now))" -v total="$total" 'BEGIN { printf "@done %.4f\n", got / total }'
     sleep 0.25
   done
-  wait "$download" || { echo "The download from $(echo "$address" | cut -d/ -f3) failed. Check the connection and try again." >&2; exit 1; }
+  # Some versions of curl report success after a failure when they may retry, so the size counts too.
+  { wait "$download" && [ "$(stat -f %z "$file" 2> /dev/null)" = "$bytes" ]; } || { echo "The download from $(echo "$address" | cut -d/ -f3) failed. Check the connection and try again." >&2; exit 1; }
   echo "$checksum  $file" | shasum -a 256 --check --status || { echo "${address##*/} is not the file Voxeler was tested with, so it was thrown away." >&2; exit 1; }
   got=$((got + bytes))
 done < "$list"

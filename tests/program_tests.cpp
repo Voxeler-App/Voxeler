@@ -87,11 +87,15 @@ TEST_CASE("a download that goes wrong leaves nothing behind") {
     std::filesystem::create_directories(folder);
     // Nobody listens there. The second address is not encrypted, so it is not even asked.
     write_text(folder / "list.txt", "python 10 aa https://127.0.0.1:1/p.tar.gz\ncycles 10 aa http://127.0.0.1:1/c.whl\n");
-    for (const char* part : {"python", "cycles", "unknown"}) {
+    // Tools of another kind come first in the path.
+    write_text(folder / "stat", "#!/bin/sh\necho File: nonsense\n");
+    std::filesystem::permissions(folder / "stat", std::filesystem::perms::owner_all);
+    const std::string path = "PATH=" + folder.string() + ":/usr/bin:/bin";
+    for (const auto& [part, reason] : {std::pair("python", "The download from 127.0.0.1:1 failed. Check the connection"), std::pair("cycles", "The download from 127.0.0.1:1 failed. Check the connection"), std::pair("unknown", "There is no part called unknown.")}) {
         CAPTURE(part);
-        const Finished run_of_it = run({"/bin/sh", FETCH_SCRIPT, (folder / "list.txt").string(), part, (folder / part).string()});
+        const Finished run_of_it = run({"/usr/bin/env", path, "/bin/sh", FETCH_SCRIPT, (folder / "list.txt").string(), part, (folder / part).string()});
         CHECK(run_of_it.code != 0);
-        CHECK_FALSE(run_of_it.output.empty());
+        CHECK(run_of_it.output.find(reason) != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(folder / part));
         CHECK_FALSE(std::filesystem::exists(folder / (std::string(part) + ".part")));
     }
