@@ -158,7 +158,7 @@ void App::quit() {
 
 void App::confirm_discard(std::function<void()> action) {
     const auto go_on = [this, action = std::move(action)] {
-        if (exporting_ && !exporting_->path.empty()) confirm_stop(action);
+        if (exporting_ && !exporting_->order().path.empty()) confirm_stop(action);
         else action();
     };
     if (editor_.modified()) pending_ = go_on;
@@ -166,8 +166,8 @@ void App::confirm_discard(std::function<void()> action) {
 }
 
 void App::confirm_stop(std::function<void()> action) {
-    const size_t all = exporting_->shots.size();
-    const std::string text = all == 1 ? "The image is not finished yet." : std::to_string(exporting_->done) + " of " + std::to_string(all) + " images are done.";
+    const size_t all = exporting_->order().shots.size();
+    const std::string text = all == 1 ? "The image is not finished yet." : std::to_string(exporting_->done()) + " of " + std::to_string(all) + " images are done.";
     question_ = Question{"Images are being made", text + " Stop now?", "Stop", "Go on", std::move(action)};
 }
 
@@ -232,7 +232,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
         editor_.set_frame(static_cast<int>(play_time_) % (last_frame(editor_.document()) + 1));
     }
     turn_view(info.seconds);
-    if (exporting_) exporting_->spent += info.seconds;
+    if (exporting_) exporting_->add_time(info.seconds);
     take_dropped();
     live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
@@ -374,39 +374,16 @@ void App::draw_render() {
 void App::continue_export() {
     try {
         shown_.reset();
-        scene_.show_picture(exporting_->doc, exporting_->shots[exporting_->done].frame);
-        if (exporting_->engine ? render_shot() : trace_shot()) finish_shot();
+        const bool finished = exporting_->advance(view_texture_);
         // The news of another program bring the next frame.
-        refining_ = !offline_;
+        refining_ = !exporting_->program();
+        if (!finished) return;
+        if (exporting_->order().path.empty()) made_ = exporting_->take_picture();
+        stop_export();
     } catch (const std::exception&) {
         stop_export();
         throw;
     }
-}
-
-bool App::trace_shot() {
-    ImageExport& job = *exporting_;
-    if (job.picture.size() != Vec3i{job.width, job.height, 1}) job.picture = renderer_.create_picture(job.width, job.height);
-    live_.advance(view_texture_, job.picture, job.shots[job.done].camera, job.settings, job.samples, job.denoise);
-    return job.picture.samples() >= job.samples;
-}
-
-bool App::render_shot() {
-    ImageExport& job = *exporting_;
-    const auto& [camera, frame] = job.shots[job.done];
-    if (!offline_) {
-        renderers_.look_again();
-        const auto& folder_of_all = renderers_.files_of(*job.engine).folder;
-        if (!folder_of_all) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
-        const std::optional<SkyImage> sky = job.settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
-        const OfflineScene scene = offline_scene(job.doc, frame, {camera, job.width, job.height, job.samples, job.denoise}, job.settings, sky);
-        offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *folder_of_all); });
-    }
-    if (!offline_->update()) return false;
-    const LightImage light = read_light(offline_->folder(), job.width, job.height);
-    offline_.reset();
-    job.picture = renderer_.picture_of(before_backdrop(light, job.settings), camera, job.settings);
-    return true;
 }
 
 ImVec2 App::to_view(ImVec2 p) const { return {(p.x - view_origin_.x) / view_size_.x * 2.0f - 1.0f, 1.0f - (p.y - view_origin_.y) / view_size_.y * 2.0f}; }
@@ -477,7 +454,7 @@ void App::set_mode(Mode mode) {
     };
     // What has only just begun is soon made again.
     constexpr double kWorthAsking = 5.0;
-    if (exporting_ && (exporting_->done > 0 || exporting_->spent > kWorthAsking)) confirm_stop(change);
+    if (exporting_ && (exporting_->done() > 0 || exporting_->spent() > kWorthAsking)) confirm_stop(change);
     else change();
 }
 
@@ -682,11 +659,11 @@ void App::view_overlay() {
     };
     if (editor_.mode == Mode::Render) {
         if (made_ && !exporting_) return note("Finished picture. It goes away when the view or the scene change");
-        if (offline_) {
-            const OfflineProgress& p = offline_->progress();
-            return note(std::string(exporting_->engine->name) + "  " + (p.status.empty() ? std::to_string(static_cast<int>(p.done * 100.0f)) + "%" : p.status));
+        if (exporting_ && exporting_->program()) {
+            const OfflineProgress& p = exporting_->program()->progress();
+            return note(std::string(exporting_->order().engine->name) + "  " + (p.status.empty() ? std::to_string(static_cast<int>(p.done * 100.0f)) + "%" : p.status));
         }
-        note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done + 1) + " of " + std::to_string(exporting_->shots.size()) : ""));
+        note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->order().samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(exporting_->order().shots.size()) : ""));
         return;
     }
     draw_cube();

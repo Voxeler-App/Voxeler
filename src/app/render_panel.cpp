@@ -398,13 +398,11 @@ void App::download_controls() {
 }
 
 void App::export_progress() {
-    const ImageExport& job = *exporting_;
-    const float part = offline_ ? offline_->progress().done : static_cast<float>(job.picture.samples()) / static_cast<float>(job.samples);
-    const float done = (static_cast<float>(job.done) + part) / static_cast<float>(job.shots.size());
+    const float done = exporting_->progress();
     ImGui::ProgressBar(done, {-1.0f, 0.0f});
     if (icon_choice(Icon::Stop, "Cancel", false, ImGui::GetContentRegionAvail().x)) return stop_export();
-    std::string text = "Image " + std::to_string(job.done + 1) + " of " + std::to_string(job.shots.size());
-    if (done > 0.02f) text += ", " + duration_text(job.spent * (1.0 - done) / done) + " left";
+    std::string text = "Image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(exporting_->order().shots.size());
+    if (done > 0.02f) text += ", " + duration_text(exporting_->spent() * (1.0 - done) / done) + " left";
     ImGui::TextDisabled("%s", text.c_str());
 }
 

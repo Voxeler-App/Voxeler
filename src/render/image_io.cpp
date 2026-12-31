@@ -51,6 +51,8 @@ std::vector<std::byte> png_bytes(int width, int height, std::span<const std::byt
     return out;
 }
 
+void write_image(const std::filesystem::path& path, const Image& image) { write_file(path, png_bytes(image.width, image.height, std::as_bytes(std::span(image.pixels)))); }
+
 Image read_image(const std::filesystem::path& path) {
     const Encoded file = read_encoded(path);
     Image image;

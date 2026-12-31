@@ -16,13 +16,10 @@
 #include "core/import.hpp"
 #include "editor.hpp"
 #include "game_window.hpp"
+#include "image_export.hpp"
 #include "navigation.hpp"
 #include "render/renderer.hpp"
-#include "live_render.hpp"
-#include "program_run.hpp"
-#include "renderer_store.hpp"
 #include "shortcuts.hpp"
-#include "shown_scene.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
@@ -49,7 +46,7 @@ public:
     const Camera& camera() const { return camera_; }
     void open(const std::filesystem::path& path);
     const Editor& editor() const { return editor_; }
-    int render_samples() const { return exporting_ ? exporting_->picture.samples() : live_.samples(); }
+    int render_samples() const { return exporting_ ? exporting_->samples() : live_.samples(); }
     const std::string& error() const { return error_; }
     bool exporting() const { return exporting_.has_value(); }
     bool preparing_game() const { return games_.busy(); }
@@ -59,28 +56,6 @@ public:
 
 private:
     enum class Drag { None, Tool, Marquee, Orbit, Pan, NodesOnGround, NodesOnAxis, Sun, Zoom };
-    struct Shot {
-        Camera camera;
-        int frame = 0;
-    };
-    struct ImageExport {
-        std::filesystem::path path;  // a folder when several files are written, empty to only show the picture
-        int width = 0, height = 0, samples = 0;
-        std::vector<Shot> shots;
-        int columns = 0;  // shots per row when they share one image
-        bool transparent = false;
-        // As they were at the start, so that work can go on meanwhile.
-        Document doc{};
-        RenderSettings settings{};
-        bool denoise = true;
-        size_t done = 0;
-        Image sheet{};
-        Picture picture{};
-        const OfflineEngine* engine = nullptr;  // none for Voxeler's own
-        std::unique_ptr<platform::Video> video{};
-        double spent = 0.0;  // seconds
-    };
-
     static Document fresh_document();
 
     // Panels
@@ -206,9 +181,6 @@ private:
     void draw_sculpt();
     void draw_render();
     void continue_export();
-    // These return true when the picture is finished.
-    bool trace_shot();
-    bool render_shot();
     void cancel_drag();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
     ImVec2 to_view(ImVec2 screen) const;
@@ -272,9 +244,7 @@ private:
     void export_animation();
     void export_sprites();
     void render_offline();
-    void start_export(ImageExport job);
-    void finish_shot();
-    std::vector<std::byte> pixels_of(Picture& picture, const RenderSettings& settings, bool denoise);
+    void start_export(ImageOrder order);
     void stop_export();
     void update_title();
     void keep_layout();
@@ -370,11 +340,10 @@ private:
     int max_samples_ = 256;
     bool denoise_ = true;
     int image_width_ = 1920, image_height_ = 1080;
+    RendererStore renderers_{host_};
     std::optional<ImageExport> exporting_;
     const OfflineEngine* engine_ = nullptr;  // none for Voxeler's own
-    std::optional<ProgramRun> offline_;     // the shot being exported
     std::optional<Picture> made_;           // by another program, shown until the scene or view change
-    RendererStore renderers_{host_};
     std::filesystem::path sky_path_;
     GameWindow games_{device_};
     Output output_ = Output::Image;

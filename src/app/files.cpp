@@ -29,8 +29,6 @@ std::string read_small_text(const std::filesystem::path& path) {
     return text;
 }
 
-void write_image(const std::filesystem::path& path, const Image& image) { write_file(path, png_bytes(image.width, image.height, std::as_bytes(std::span(image.pixels)))); }
-
 Document read_scene(const std::filesystem::path& path) {
     Document doc = read_vox(read_file(path));
     // Unreadable values fail here, not on every frame later.
@@ -38,12 +36,6 @@ Document read_scene(const std::filesystem::path& path) {
     for (const Dict& d : *doc.materials) material_from(d);
     for (const CameraSlot& c : doc.cameras) camera_from(c.attributes);
     return doc;
-}
-
-std::filesystem::path numbered(size_t i) {
-    std::array<char, 16> name{};
-    std::snprintf(name.data(), name.size(), "%04zu.png", i);
-    return name.data();
 }
 
 std::vector<Quad> visible_faces(const Editor& editor) { return scene_mesh(editor.document(), editor.frame()); }
@@ -386,67 +378,21 @@ void App::save_script() {
 
 // Rendering to files
 
-void App::start_export(ImageExport job) {
-    if (job.shots.size() > 1 && job.columns == 0 && !job.video) {
-        job.path.replace_extension();
-        if (std::filesystem::exists(job.path)) throw FileError(to_utf8(job.path.filename()) + " already exists here. Choose another name for the image folder.");
-        std::filesystem::create_directory(job.path);
-    }
-    if (job.columns > 0) {
-        const int rows = (static_cast<int>(job.shots.size()) + job.columns - 1) / job.columns;
-        if (job.width * job.columns > 16384 || job.height * rows > 16384) throw InvalidArgument("the sheet would be larger than 16384 pixels");
-        job.sheet = {job.width * job.columns, job.height * rows, {}};
-        job.sheet.pixels.resize(static_cast<size_t>(job.sheet.width) * static_cast<size_t>(job.sheet.height));
-    }
+void App::start_export(ImageOrder order) {
+    order.engine = engine_;
+    order.doc = editor_.document();
+    order.settings = render_settings();
+    order.denoise = denoise_;
+    order.sky_image = sky_path_;
+    exporting_.emplace(ImageExport::Tools{device_, host_, renderer_, live_, scene_, renderers_}, std::move(order));
     playing_ = false;
     made_.reset();
-    job.engine = engine_;
-    job.doc = editor_.document();
-    job.settings = render_settings_from(job.doc.render_objects);
-    if (job.transparent) job.settings.backdrop = Backdrop::Transparent;
-    job.denoise = denoise_;
-    exporting_ = std::move(job);
-    // So that what is wrong with the scene stops the export.
-    scene_.try_again();
 }
 
 void App::stop_export() {
     if (!exporting_) return;
-    offline_.reset();
     exporting_.reset();
     scene_.leave_picture();
-}
-
-std::vector<std::byte> App::pixels_of(Picture& picture, const RenderSettings& settings, bool denoise) {
-    const auto target = device_.create_texture({picture.size(), gpu::Format::RGBA8, false, true});
-    renderer_.draw_picture(target, picture, settings, denoise, Transparency::Keep);
-    return device_.read_back(target);
-}
-
-void App::finish_shot() {
-    ImageExport& job = *exporting_;
-    if (job.path.empty()) {
-        Picture picture = std::move(job.picture);
-        stop_export();
-        made_ = std::move(picture);
-        return;
-    }
-    const std::vector<std::byte> pixels = pixels_of(job.picture, job.settings, job.denoise);
-    if (job.video) {
-        job.video->add(pixels);
-    } else if (job.columns > 0) {
-        const size_t row_bytes = static_cast<size_t>(job.width) * sizeof(Rgba), place = job.done;
-        const size_t left = place % static_cast<size_t>(job.columns) * static_cast<size_t>(job.width), top = place / static_cast<size_t>(job.columns) * static_cast<size_t>(job.height);
-        const std::span<std::byte> sheet = std::as_writable_bytes(std::span(job.sheet.pixels));
-        for (size_t y = 0; y < static_cast<size_t>(job.height); ++y)
-            std::copy_n(pixels.begin() + static_cast<std::ptrdiff_t>(y * row_bytes), row_bytes, sheet.begin() + static_cast<std::ptrdiff_t>(((top + y) * static_cast<size_t>(job.sheet.width) + left) * sizeof(Rgba)));
-    } else {
-        write_file(job.shots.size() == 1 ? job.path : job.path / numbered(job.done), png_bytes(job.width, job.height, pixels));
-    }
-    if (++job.done < job.shots.size()) return;
-    if (job.video) job.video->finish();
-    if (job.columns > 0) write_image(job.path, job.sheet);
-    stop_export();
 }
 
 void App::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}}); }
@@ -457,7 +403,7 @@ void App::export_image() {
     if (made_) {
         // What is on screen, with the film as it is now.
         const Vec3i size = made_->size();
-        return write_file(*path, png_bytes(size.x, size.y, pixels_of(*made_, render_settings(), denoise_)));
+        return write_file(*path, png_bytes(size.x, size.y, pixels_of(device_, renderer_, *made_, render_settings(), denoise_)));
     }
     start_export({*path, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}});
 }
@@ -470,7 +416,7 @@ void App::export_turntable() {
     if (!path) return;
     std::vector<Shot> shots(static_cast<size_t>(turntable_images_), {picture_camera(), editor_.frame()});
     for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
-    ImageExport job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
+    ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
     if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, kVideoRate});
     start_export(std::move(job));
 }
