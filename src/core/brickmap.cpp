@@ -235,7 +235,9 @@ BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> in
         all = joined(all, instance_bounds(doc, i));
     }
     if (!all) return {{}, {1, 1, 1}, {1}, {}};
-    const Vec3i bricks = bricks_for(all->size());
+    const Vec3i size = all->size();
+    if (std::max({size.x, size.y, size.z}) > kMaxBrickSide * kBrickSize) throw InvalidArgument("the objects are too far apart to display");
+    const Vec3i bricks = bricks_for(size);
     if (volume(bricks) > kMaxIndexCells) throw InvalidArgument("scene is too large to display");
     BrickMap map{all->lo, bricks, std::vector<uint32_t>(static_cast<size_t>(volume(bricks))), {}};
     for (const Instance& i : instances) {

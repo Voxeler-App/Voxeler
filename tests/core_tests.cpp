@@ -791,6 +791,20 @@ TEST_CASE("baked scene matches every instance under every rotation") {
     }
 }
 
+TEST_CASE("a scene too wide for its bricks is refused") {
+    const VoxelModel one = solid({1, 1, 1}, 5);
+    const Document near = with_model(new_document({1, 1, 1}), 0, one);
+    const auto baked = [](const Document& d) { return brickmap_of_instances(d, flatten(d, 0)); };
+    constexpr int kWidest = kMaxBrickSide * kBrickSize;
+    CHECK(baked(add_instance(near, one, {kWidest - 1, 0, 0}).doc).bricks == Vec3i{kMaxBrickSide, 1, 1});
+    CHECK_THROWS_AS(baked(add_instance(near, one, {kWidest, 0, 0}).doc), InvalidArgument);
+    // In 64 bits, the number of bricks between these starts over and looks small.
+    const Vec3i bricks{3256315, 3369209, 1681378};
+    Document distant = near;
+    for (const Vec3i b : {Vec3i{}, Vec3i{2542169, 3, 0}, bricks - Vec3i{1, 1, 1}}) distant = add_instance(distant, one, (b - bricks / 2) * kBrickSize).doc;
+    CHECK_THROWS_AS(baked(read_vox(write_vox(distant))), InvalidArgument);
+}
+
 TEST_CASE("brick distances are exact") {
     VoxelModel m({128, 96, 64});
     m.set({3, 90, 60}, 1);
