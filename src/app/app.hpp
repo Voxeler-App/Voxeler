@@ -89,7 +89,7 @@ private:
     void color_picker(float width);
     void color_details();
     void edit_color(const ImVec4& rgb);
-    void palette_panel();
+    void palette(ImVec2 area);
     void swatch_menu();
     void objects_panel();
     void properties_panel();

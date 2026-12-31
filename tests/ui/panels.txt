@@ -2,22 +2,22 @@
 key B
 drag 0 45% 65% 62% 65%
 expect view 198 23 0  807 551 0
-# The view only grows once all bottom panels are gone.
+# The view only grows once both bottom panels are gone.
 move_panel Color 1140 500
 frames 3
-shot tabbed.png
+shot stacked.png
 expect view 198 23 0  807 551 0
+# The narrow panel still has the whole palette.
+click_in swatches 1% 4%
+expect color 1
 panel Properties
 press x2
 expect size 64 64 64
 chord Command+Z
-move_panel Palette 1140 500
-frames 3
-expect view 198 23 0  807 551 0
 move_panel Animation 1140 500
 frames 3
 expect view 198 23 0  807 777 0
-shot palette_tab.png
+shot animation_tab.png
 restart
 expect view 198 23 0  807 777 0
 press Render
@@ -33,7 +33,6 @@ expect error no
 # Panels are hidden and shown from the View menu, which stays open. They stay hidden after a restart, and come back where they were.
 press View
 press Color##panel
-press Palette##panel
 press Animation##panel
 shot view_menu.png
 press Properties##panel
@@ -48,7 +47,6 @@ expect view 198 23 0  807 777 0
 shot hidden.png
 press View
 press Color##panel
-press Palette##panel
 press Animation##panel
 click 600 300
 frames 3

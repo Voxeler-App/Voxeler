@@ -11,8 +11,8 @@
 namespace vxl {
 
 namespace panels {
-inline constexpr const char *kTools = "Tools", *kColor = "Color", *kPalette = "Palette", *kObjects = "Objects", *kProperties = "Properties", *kAnimation = "Animation", *kRender = "Render settings";
-inline constexpr std::array kSculpt{kTools, kColor, kPalette, kAnimation, kObjects, kProperties};
+inline constexpr const char *kTools = "Tools", *kColor = "Color", *kObjects = "Objects", *kProperties = "Properties", *kAnimation = "Animation", *kRender = "Render settings";
+inline constexpr std::array kSculpt{kTools, kColor, kAnimation, kObjects, kProperties};
 inline constexpr std::array kRenderPage{kRender};
 }
 

@@ -7,17 +7,21 @@
 
 namespace vxl {
 
-// The picker fills the height of a flat panel and the width of a tall one. Details take the rest.
+// Side by side in a flat panel, one below the other in a tall one. There the details come last, or the palette would move with their length.
 void App::color_panel() {
     const ImVec2 area = ImGui::GetContentRegionAvail();
     const float hue_bar = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
-    if (area.x > area.y) {
-        color_picker(std::min(area.y + hue_bar, area.x * 0.6f));
+    if (area.x > std::max(area.y, 480.0f)) {
+        color_picker(std::min(area.y + hue_bar, area.x * 0.3f));
         ImGui::SameLine(0.0f, 14.0f);
-        if (ImGui::BeginChild("color details", {std::min(ImGui::GetContentRegionAvail().x, 260.0f), area.y})) guarded_ui([&] { color_details(); });
+        if (ImGui::BeginChild("color details", {180.0f, area.y})) guarded_ui([&] { color_details(); });
         ImGui::EndChild();
+        ImGui::SameLine(0.0f, 14.0f);
+        palette({ImGui::GetContentRegionAvail().x, area.y});
     } else {
-        color_picker(std::min(area.x, area.y * 0.7f + hue_bar));
+        const float height = std::max(area.y * 0.35f, 100.0f);
+        color_picker(std::min(area.x, height + hue_bar));
+        palette({area.x, height});
         color_details();
     }
 }
@@ -81,9 +85,8 @@ void App::color_details() {
     }
 }
 
-void App::palette_panel() {
+void App::palette(ImVec2 area) {
     // Ramps come in eights, so rows hold whole ramps, as many as make the squares largest.
-    const ImVec2 area = ImGui::GetContentRegionAvail();
     int columns = 8;
     float cell = 0.0f;
     for (int c = 8; c <= 64; c += 8) {

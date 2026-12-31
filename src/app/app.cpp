@@ -211,8 +211,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
         panel(panels::kProperties, &App::properties_panel);
         panel(panels::kObjects, &App::objects_panel);
         panel(panels::kColor, &App::color_panel);
-        panel(panels::kPalette, &App::palette_panel);
-        place_new_beside(panels::kPalette);
+        place_new_beside(panels::kColor);
         panel(panels::kAnimation, &App::animation_panel);
     }
     guarded_ui([&] { view_panel(free.origin, free.size, info.scale); });

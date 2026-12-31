@@ -37,11 +37,10 @@ void arrange_sculpt(ImGuiID rest) {
     ImGuiID right = cut(rest, ImGuiDir_Right, 272.0f);
     ImGui::DockBuilderDockWindow(panels::kObjects, cut(right, ImGuiDir_Up, 260.0f));
     ImGui::DockBuilderDockWindow(panels::kProperties, right);
-    ImGuiID bottom = cut(rest, ImGuiDir_Down, 200.0f + bar);
-    ImGui::DockBuilderDockWindow(panels::kColor, cut(bottom, ImGuiDir_Left, 420.0f));
-    ImGui::DockBuilderDockWindow(panels::kPalette, bottom);
+    const ImGuiID bottom = cut(rest, ImGuiDir_Down, 200.0f + bar);
+    ImGui::DockBuilderDockWindow(panels::kColor, bottom);
     ImGui::DockBuilderDockWindow(panels::kAnimation, bottom);
-    ImGui::DockBuilderGetNode(bottom)->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr(panels::kPalette));
+    ImGui::DockBuilderGetNode(bottom)->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr(panels::kColor));
 }
 
 void arrange_render(ImGuiID rest) { ImGui::DockBuilderDockWindow(panels::kRender, cut(rest, ImGuiDir_Right, 272.0f)); }
