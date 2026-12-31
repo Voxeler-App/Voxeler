@@ -37,6 +37,8 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | [ and ] | Brush size |
 | Arrows, Page Up, Page Down | Nudge voxels, or objects with Q, by 1. With Shift by 8 |
 | Cmd/Ctrl + Z, C, X, V, A, D | Undo, copy, cut, paste, select all, deselect. With Q: D duplicates, G groups |
+| Cmd/Ctrl + Shift + Z, or Y | Redo |
+| Render page: left drag | Orbit, or turn and raise the sun while "Move sun" is on |
 | Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
 | Palette: right-click a color | Blend, swap, replace, select |
 | Escape | Cancel the current drag |
@@ -76,7 +78,7 @@ There are no loops, so every script ends.
 On the Render page, choose what to make at the top: one image, a turntable, the animation, or a sprite sheet. Then quality, size and
 save. The four looks set the light, "Move sun" lets you drag it in the view, and the folded sections below hold everything else.
 
-"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video, or numbered images.
+"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video (macOS only so far), or numbered images.
 
 ## Materials and renderers
 
