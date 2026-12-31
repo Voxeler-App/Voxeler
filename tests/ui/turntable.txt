@@ -72,3 +72,33 @@ expect error yes
 expect exporting no
 key Escape
 expect mode render
+
+# An animation plays meanwhile, as often as makes it end where it began.
+press Sculpt
+key Q
+panel Animation
+press Key position
+set ##frame = 3
+press Key position
+press Render
+press Turntable
+press Images
+set Count = 2
+dialog played
+press Save turn...
+finish_export
+expect error no
+exists played/0014.png
+missing played/0015.png
+press Play the animation
+dialog still
+press Save turn...
+finish_export
+exists still/0001.png
+missing still/0002.png
+press Preview
+frames 5
+press Play the animation
+frames 5
+press Stop##turning
+expect error no

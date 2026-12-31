@@ -326,7 +326,7 @@ void App::draw_view() {
     if (undrawn_ == now) return;
     undrawn_ = now;
     if (editor_.mode == Mode::Render) {
-        if (!scene_.show_picture(editor_)) return;
+        if (!scene_.show_picture(editor_, page_.frame())) return;
         shown_.reset();
         // Without it the picture has a plain sky.
         guarded([&] { page_.follow_sky(); });

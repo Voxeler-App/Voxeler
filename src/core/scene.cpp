@@ -196,6 +196,17 @@ int frame_rate(const Document& doc) {
     return rate;
 }
 
+int frame_at(const Document& doc, int picture, int pictures_per_second) {
+    return static_cast<int>(int64_t{picture} * frame_rate(doc) / pictures_per_second % (last_frame(doc) + 1));
+}
+
+int in_whole_loops(const Document& doc, int pictures, int pictures_per_second) {
+    const int64_t rate = frame_rate(doc), loop = int64_t{last_frame(doc) + 1} * pictures_per_second;  // `rate` pictures of it take a frame
+    if (last_frame(doc) == 0) return pictures;
+    const int64_t loops = std::max<int64_t>(std::llround(static_cast<double>(pictures * rate) / static_cast<double>(loop)), 1);
+    return static_cast<int>(std::max<int64_t>(loops * loop / rate, 2));
+}
+
 Document with_frame_rate(Document doc, int rate) {
     if (rate < 1 || rate > kHighestRate) throw InvalidArgument("the speed of an animation must be 1 to " + std::to_string(kHighestRate) + " frames per second");
     std::get<TransformNode>(doc.nodes.at(kRootNode)).attributes[kRateKey] = std::to_string(rate);

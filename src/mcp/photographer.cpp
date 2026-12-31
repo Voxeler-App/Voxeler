@@ -1,8 +1,11 @@
 #include "photographer.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 #include <numbers>
+#include <set>
 
 #include "core/errors.hpp"
 #include "framing.hpp"
@@ -84,24 +87,30 @@ Photo Photographer::take(const Document& doc, const Shot& shot) {
 
 void Photographer::go_around(const Document& doc, const Turn& turn, const StopFlag& stop) {
     const Shot& shot = turn.first;
-    const std::vector<Instance> instances = flatten(doc, shot.frame);
-    const Subject subject = subject_of(doc, instances, shot.object);
-    const Camera first = zoomed(camera_on(doc, subject, shot, turn.pictures), shot.zoom);
+    const size_t pictures = turn.frames.size();
+    std::vector<Instance> all;
+    for (const int frame : std::set(turn.frames.begin(), turn.frames.end())) std::ranges::copy(flatten(doc, frame), std::back_inserter(all));
+    const Subject subject = subject_of(doc, all, shot.object);
+    const Camera first = zoomed(camera_on(doc, subject, shot, static_cast<int>(pictures)), shot.zoom);
     const Vec3f middle = (to_float(subject.box.lo) + to_float(subject.box.hi)) * 0.5f;
-    const BrickMap map = brickmap_of_instances(doc, instances);
     const RenderSettings settings = render_settings_from(doc.render_objects);
     in_studio([&](gpu::Device& device, Renderer& renderer) {
         const auto target = device.create_texture({{shot.width, shot.height, 1}, gpu::Format::RGBA8, false, true});
         renderer.set_palette(doc.palette);
-        renderer.set_scene(map, *doc.materials);
         Picture picture = renderer.create_picture(shot.width, shot.height);
-        for (int i = 0; i < turn.pictures; ++i) {
-            const Camera camera = turned_to(first, middle, first.yaw + 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(turn.pictures), first.pitch);
+        std::optional<std::vector<Instance>> shown;
+        for (size_t i = 0; i < pictures; ++i) {
+            if (std::vector<Instance> now = flatten(doc, turn.frames[i]); now != shown) {
+                renderer.set_scene(brickmap_of_instances(doc, now), *doc.materials);
+                shown = std::move(now);
+            }
+            const float turned = static_cast<float>(i) / static_cast<float>(pictures);
+            const Camera camera = turned_to(first, middle, first.yaw + 2.0f * std::numbers::pi_v<float> * turned, first.pitch);
             renderer.aim(picture, camera, settings);
             while (picture.samples() < shot.samples) {
                 go_on_unless(stop);
                 trace_part(device, renderer, picture);
-                turn.on_progress((i + static_cast<double>(picture.samples()) / shot.samples) / turn.pictures);
+                turn.on_progress((static_cast<double>(i) + static_cast<double>(picture.samples()) / shot.samples) / static_cast<double>(pictures));
             }
             renderer.draw_picture(target, picture, settings, true, Transparency::Keep);
             turn.on_picture(device.read_back(target));

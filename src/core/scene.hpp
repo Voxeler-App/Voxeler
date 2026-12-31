@@ -35,6 +35,10 @@ std::set<int> key_frames(const Document& doc);
 // How many frames of the animation pass in a second.
 inline constexpr int kUsualRate = 8, kHighestRate = 60;
 int frame_rate(const Document& doc);
+// In a video that plays the animation over and over: which frame a picture shows, and how many pictures end where the first one began. That
+// is the number next to the one given.
+int frame_at(const Document& doc, int picture, int pictures_per_second);
+int in_whole_loops(const Document& doc, int pictures, int pictures_per_second);
 Document with_frame_rate(Document doc, int rate);
 const TransformKey& key_at(const TransformNode& node, int frame);
 // Holds every top level node.

@@ -32,10 +32,11 @@ void ShownScene::show_objects(const Editor& editor) {
     renderer_.set_surroundings(brickmap_of_instances(doc, editor.others()));
 }
 
-bool ShownScene::show_picture(const Editor& editor) {
-    if (picture_revision_ != editor.revision()) {
+bool ShownScene::show_picture(const Editor& editor, int frame) {
+    if (picture_revision_ != editor.revision() || picture_frame_ != frame) {
         picture_revision_ = editor.revision();
-        show_picture(editor.document(), editor.frame());
+        picture_frame_ = frame;
+        show_picture(editor.document(), frame);
     }
     return ready_;
 }

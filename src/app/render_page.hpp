@@ -44,6 +44,8 @@ public:
     void send_again();
     // Whether the view shows the turntable.
     bool turning() const { return turning_; }
+    // Of the animation, in the view.
+    int frame() const;
     std::string status() const;
     int samples() const { return exporting_ ? exporting_->samples() : live_.samples(); }
 
@@ -84,7 +86,9 @@ private:
     void export_sprites();
     void render_offline();
     void start_export(ImageOrder order);
-    double turntable_seconds() const { return static_cast<double>(turntable_images_) / platform::kVideoRate; }
+    bool turntable_plays() const { return play_in_turntable_ && last_frame(editor_.document()) > 0; }
+    // As many as were asked for, or as the animation needs.
+    int turntable_shots() const { return turntable_plays() ? in_whole_loops(editor_.document(), turntable_images_, platform::kVideoRate) : turntable_images_; }
     // Of finished pictures.
     Camera picture_camera() const;
 
@@ -108,7 +112,7 @@ private:
     std::string shown_sky_;  // or tried to
     Output output_ = Output::Image;
     int turntable_images_ = 4 * platform::kVideoRate;
-    bool turntable_video_ = true;
+    bool turntable_video_ = true, play_in_turntable_ = true;
     bool turning_ = false;
     double turned_ = 0.0;   // turns
     bool moving_sun_ = false;

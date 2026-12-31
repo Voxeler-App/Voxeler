@@ -21,7 +21,7 @@ public:
     const Placement& placement() const { return placement_; }
 
     // For pictures. False when this document could not be shown before, which was reported then.
-    bool show_picture(const Editor& editor);
+    bool show_picture(const Editor& editor, int frame);
     void show_picture(const Document& doc, int frame);
     // The next picture shows the scene of the editor, whatever the last one showed.
     void leave_picture() { picture_revision_ = -1; }
@@ -46,7 +46,7 @@ private:
     void show_palette(const Palette& palette);
 
     Renderer& renderer_;
-    int objects_revision_ = -1, picture_revision_ = -1;
+    int objects_revision_ = -1, picture_revision_ = -1, picture_frame_ = 0;
     std::optional<std::vector<Placed>> others_;
     std::optional<Traced> traced_;
     bool ready_ = false;  // not when it was too large, for example

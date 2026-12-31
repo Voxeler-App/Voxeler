@@ -101,7 +101,7 @@ There are no loops, so every script ends. One that would take too long on a larg
 On the Render page, choose what to make at the top: one image, a turntable, the animation, or a sprite sheet. Then quality, size and
 save. The four looks set the light, "Move sun" lets you drag it in the view, and the folded sections below hold everything else.
 
-"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video (macOS only so far), or numbered images.
+"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video (macOS only so far), or numbered images. An animation plays meanwhile, unless you switch that off.
 
 ## Materials and renderers
 

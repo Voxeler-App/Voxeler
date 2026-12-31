@@ -837,6 +837,25 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         d.call("export_turntable", with({{"path", "turn"}, {"pictures", 5}, {"overwrite", true}}));
         CHECK(ended().at("done").whole() == 5);
     }
+    SUBCASE("while the animation plays") {
+        CHECK(d.failure("export_turntable", with({{"path", "turn"}, {"animated", true}})) == "nothing is animated there");
+        d.on("set_colors", {{"colors", List{Object{{"color", 1}, {"rgb", "#ff0000"}}, Object{{"color", 2}, {"rgb", "#00ff00"}}}}});
+        const int tower = d.add("Tower", at_cell(0, 0, 0), List{4, 4, 4});
+        d.on("run_script", {{"object", tower}, {"script", "frame + 1"}, {"frames", 2}});
+        // Two frames at 8 in a second take 7.5 pictures.
+        d.call("export_turntable", with({{"path", "turn"}, {"animated", true}, {"pictures", 5}, {"object", tower}, {"only", true}}));
+        const Json facts = ended();
+        CHECK(facts.at("state").text() == "finished");
+        REQUIRE(facts.at("done").whole() == 7);
+        std::string colors;
+        for (int i = 0; i < 7; ++i) {
+            const Rgba c = read_image(d.folder.path / "turn" / ("000" + std::to_string(i) + ".png")).pixels[32 * 64 + 32];
+            colors += c.r > c.g ? 'r' : 'g';
+        }
+        CHECK(colors == "rrrrggg");
+        d.on("animate_objects", {{"objects", List{tower}}, {"keys", List{Object{{"frame", 400}, {"move", at_cell(1, 0, 0)}}}}});
+        CHECK(d.failure("export_turntable", with({{"path", "long"}, {"animated", true}})).find("takes 1503 pictures") != std::string::npos);
+    }
     SUBCASE("stopped before the end, with one at a time") {
         d.call("export_turntable", with({{"path", "turn"}, {"pictures", 1000}}));
         CHECK(d.failure("export_turntable", with({{"path", "other"}})).find("being made already") != std::string::npos);

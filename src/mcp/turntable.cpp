@@ -28,7 +28,7 @@ std::vector<std::filesystem::path> files_of(const TurntableOrder& order) {
     partial += ".part";
     if (is_video(order.place)) return {order.place, partial};
     std::vector<std::filesystem::path> out;
-    for (int i = 0; i < order.pictures; ++i) out.push_back(order.place / numbered_png(static_cast<size_t>(i)));
+    for (size_t i = 0; i < order.frames.size(); ++i) out.push_back(order.place / numbered_png(i));
     return out;
 }
 
@@ -66,7 +66,7 @@ void Turntable::check_place(const std::filesystem::path& file) const {
 }
 
 void Turntable::go_around(const Document& doc, const std::function<void(std::span<const std::byte>)>& use) {
-    Photographer().go_around(doc, {order_.first, order_.pictures, [this](double share) { share_ = share; }, [&](std::span<const std::byte> rgba) {
+    Photographer().go_around(doc, {order_.first, order_.frames, [this](double share) { share_ = share; }, [&](std::span<const std::byte> rgba) {
         use(rgba);
         ++done_;
     }}, stop_);
@@ -88,7 +88,7 @@ void Turntable::make_video(const Document& doc) {
 }
 
 Json Turntable::facts() const {
-    Json out = Json::Members{{"pictures", order_.pictures}, {"done", done_.load()}};
+    Json out = Json::Members{{"pictures", order_.frames.size()}, {"done", done_.load()}};
     const auto rounded = [](double seconds) { return static_cast<int>(std::lround(seconds)); };
     if (!wait(std::chrono::seconds(0))) {
         out.set("state", "working");

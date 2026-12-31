@@ -637,6 +637,28 @@ TEST_CASE("a copy with voxels of its own shares them between its frames") {
     CHECK_FALSE(are_linked(copy.doc, std::array{2, copy.node}));
 }
 
+TEST_CASE("a video plays an animation over and over") {
+    const Document still = new_document({2, 2, 2});
+    CHECK(in_whole_loops(still, 120, 30) == 120);
+    CHECK(frame_at(still, 77, 30) == 0);
+    // 12 frames at 8 a second take 45 pictures.
+    const Document moving = with_transform_key(still, 2, 11);
+    CHECK(in_whole_loops(moving, 120, 30) == 135);
+    CHECK(in_whole_loops(moving, 100, 30) == 90);
+    CHECK(in_whole_loops(moving, 2, 30) == 45);
+    CHECK(frame_at(moving, 3, 30) == 0);
+    CHECK(frame_at(moving, 4, 30) == 1);
+    CHECK(frame_at(moving, 44, 30) == 11);
+    CHECK(frame_at(moving, 45, 30) == 0);
+    // Faster than the video, it leaves frames out.
+    const Document fast = with_frame_rate(with_transform_key(still, 2, 1), 60);
+    CHECK(in_whole_loops(fast, 2, 30) == 2);
+    CHECK(frame_at(fast, 1, 30) == 0);
+    const Document longest = with_transform_key(still, 2, kMaxFrame);
+    CHECK(in_whole_loops(longest, 2, 30) == (int64_t{kMaxFrame} + 1) * 30 / 8);
+    CHECK(frame_at(longest, 3932163, 30) == kMaxFrame);
+}
+
 TEST_CASE("turning several objects keeps them together") {
     const Moving m = moving_group();
     const Added other = duplicate_linked(m.doc, m.second, 6, {0, 9, 2});

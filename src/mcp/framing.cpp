@@ -4,9 +4,12 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <set>
+#include <tuple>
 
 #include "core/edit_ops.hpp"
 #include "core/errors.hpp"
+#include "format/scene_io.hpp"
 
 namespace vxl::mcp {
 namespace {
@@ -66,8 +69,11 @@ float start_of(std::span<const Cells> all, Vec3f pivot, Vec3f direction) {
 Subject subject_of(const Document& doc, std::span<const Instance> instances, std::optional<int> object) {
     const std::vector<int> wanted = object ? leaf_nodes(doc, *object) : std::vector<int>{};
     Subject out;
+    std::set<std::tuple<int, uint8_t, int, int, int>> known;
     for (const Instance& i : instances) {
         if (!i.visible || (object && std::find(wanted.begin(), wanted.end(), i.node) == wanted.end())) continue;
+        const Vec3i at = i.transform.translation;
+        if (!known.emplace(i.model, encode_rotation(i.transform.rotation), at.x, at.y, at.z).second) continue;
         const VoxelModel& m = model_at(doc, i.model);
         const auto content = content_bounds(m);
         if (!content) continue;

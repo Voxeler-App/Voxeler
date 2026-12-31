@@ -33,7 +33,7 @@ public:
     // Rendered pictures from all around, starting with `first`, however long they take. Throws Stopped.
     struct Turn {
         Shot first;
-        int pictures = 0;
+        std::vector<int> frames;                                    // of the animation, one for each picture
         std::function<void(double)> on_progress;                    // with the share that is done
         std::function<void(std::span<const std::byte>)> on_picture;  // with its red, green, blue and alpha, top row first
     };

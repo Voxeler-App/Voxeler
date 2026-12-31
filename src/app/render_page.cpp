@@ -87,9 +87,13 @@ RenderPage::RenderPage(Parts p) : device_(p.device), host_(p.host), editor_(p.ed
 
 void RenderPage::begin_frame(double seconds, double gpu_time) {
     turning_ = turning_ && editor_.mode == Mode::Render && output_ == Output::Turntable && !exporting_;
-    turned_ = turning_ ? std::fmod(turned_ + seconds / turntable_seconds(), 1.0) : 0.0;
+    turned_ = turning_ ? std::fmod(turned_ + seconds * platform::kVideoRate / turntable_shots(), 1.0) : 0.0;
     if (exporting_) exporting_->add_time(seconds);
     live_.begin_frame(seconds, gpu_time);
+}
+
+int RenderPage::frame() const {
+    return turning_ && turntable_plays() ? frame_at(editor_.document(), static_cast<int>(turned_ * turntable_shots()), platform::kVideoRate) : editor_.frame();
 }
 
 void RenderPage::send_again() {
@@ -240,7 +244,7 @@ void RenderPage::sprite_controls() {
 
 void RenderPage::turntable_controls() {
     const float half = row_width(2);
-    int seconds = std::max(1, static_cast<int>(std::lround(turntable_seconds())));
+    int seconds = std::max(1, static_cast<int>(std::lround(static_cast<double>(turntable_images_) / platform::kVideoRate)));
     if (choice("Video", turntable_video_, {half, 0.0f})) {
         turntable_video_ = true;
         turntable_images_ = seconds * platform::kVideoRate;
@@ -251,6 +255,9 @@ void RenderPage::turntable_controls() {
     ImGui::SetNextItemWidth(-kLabels);
     if (!turntable_video_) ImGui::SliderInt("Count", &turntable_images_, 2, 1000, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
     else if (ImGui::SliderInt("Seconds", &seconds, 1, 30, "%d", ImGuiSliderFlags_AlwaysClamp)) turntable_images_ = seconds * platform::kVideoRate;
+    if (last_frame(editor_.document()) == 0) return;
+    ImGui::Checkbox("Play the animation", &play_in_turntable_);
+    ImGui::SetItemTooltip("The turn takes about the time above, so that the animation ends where it began");
 }
 
 void RenderPage::result_actions() {
@@ -294,7 +301,7 @@ void RenderPage::result_estimate() {
     const int frames = last_frame(editor_.document()) + 1;
     if (output_ == Output::Animation && frames == 1) return ImGui::TextDisabled("Nothing is animated in this scene");
     const Vec3i size = output_ == Output::Sprites ? Vec3i{sprite_size_, sprite_size_, 1} : Vec3i{image_width_, image_height_, 1};
-    const int count = output_ == Output::Turntable ? turntable_images_ : (output_ == Output::Animation ? frames : (output_ == Output::Sprites ? frames * sprite_directions_ : 1));
+    const int count = output_ == Output::Turntable ? turntable_shots() : (output_ == Output::Animation ? frames : (output_ == Output::Sprites ? frames * sprite_directions_ : 1));
     std::string text = count == 1 ? "1 image" : std::to_string(count) + " images";
     // Nobody knows how long another renderer takes before it has made one.
     if (!engine_) text += ", about " + duration_text(live_.seconds_for(size, max_samples_) * count);
@@ -547,8 +554,11 @@ void RenderPage::export_turntable() {
     if (turntable_video_ && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
     const auto path = choose_target(host_, path_, turntable_video_ ? platform::FileType{"MP4 video", "mp4"} : platform::FileType{"Image folder", "png"}, "scene", "_turntable");
     if (!path) return;
-    std::vector<Shot> shots(static_cast<size_t>(turntable_images_), {picture_camera(), editor_.frame()});
-    for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
+    std::vector<Shot> shots(static_cast<size_t>(turntable_shots()), {picture_camera(), editor_.frame()});
+    for (size_t i = 0; i < shots.size(); ++i) {
+        shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
+        if (turntable_plays()) shots[i].frame = frame_at(editor_.document(), static_cast<int>(i), platform::kVideoRate);
+    }
     ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
     if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, platform::kVideoRate});
     start_export(std::move(job));

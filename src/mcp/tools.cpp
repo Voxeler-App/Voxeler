@@ -522,12 +522,25 @@ Turntable& turntable_in(const Workshop& workshop) {
     return *workshop.turntable;
 }
 
+std::vector<int> turntable_frames(const Document& doc, int frame, const Json& a) {
+    constexpr int kMostPictures = 1000;
+    const int wanted = a.at("pictures").whole();
+    if (!a.at("animated").flag()) return std::vector<int>(static_cast<size_t>(wanted), frame);
+    if (last_frame(doc) == 0) throw InvalidArgument("nothing is animated there");
+    const int pictures = in_whole_loops(doc, wanted, platform::kVideoRate);
+    if (pictures > kMostPictures) throw InvalidArgument("the animation takes " + std::to_string(pictures) + " pictures, and a turntable can have " + std::to_string(kMostPictures) + ". set_frame_rate can make it play faster");
+    std::vector<int> out;
+    for (int i = 0; i < pictures; ++i) out.push_back(frame_at(doc, i, platform::kVideoRate));
+    return out;
+}
+
 Answer export_turntable(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
     if (workshop.turntable && !workshop.turntable->wait(std::chrono::seconds(0))) throw InvalidArgument("a turntable is being made already. Wait for it with turntable_progress, or end it with stop_turntable");
     workshop.turntable.reset();
-    const TurntableOrder order{workshop.folders.place_of(a.at("path").text()), shot_in(e, a), a.at("pictures").whole(), a.at("overwrite").flag()};
-    workshop.turntable = std::make_unique<Turntable>(workshop.folders, pictured_part(e, a), order);
+    Document doc = pictured_part(e, a);
+    const TurntableOrder order{workshop.folders.place_of(a.at("path").text()), shot_in(e, a), turntable_frames(doc, e.frame(), a), a.at("overwrite").flag()};
+    workshop.turntable = std::make_unique<Turntable>(workshop.folders, std::move(doc), order);
     workshop.turntable->wait(kFirstLook);
     return {workshop.turntable->facts()};
 }
@@ -700,6 +713,7 @@ const std::vector<Tool>& tools() {
                        {"only", with_default(flag_schema("Leaves out everything but the object, which is shown even when it is hidden"), false)},
                        {"zoom", zoom_schema()},
                        {"pictures", with_default(whole_schema(2, 1000, "How many for the whole turn. A video shows " + std::to_string(platform::kVideoRate) + " in a second"), 4 * platform::kVideoRate)},
+                       {"animated", with_default(flag_schema("Plays the animation meanwhile, over and over, instead of showing one frame. There are as many pictures then as make it end where it began, the number next to pictures"), false)},
                        {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera starts, as in take_picture"), -50)},
                        {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, as in take_picture"), 25)},
                        {"width", with_default(whole_schema(64, 2048, "Pixels. Even for a video"), 720)},
