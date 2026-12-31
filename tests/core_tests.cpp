@@ -585,6 +585,16 @@ TEST_CASE("turning several objects keeps them together") {
     CHECK(node_bounds(d, nodes, 6) == after(*node_bounds(other.doc, nodes, 6)));
 }
 
+TEST_CASE("new and combined objects stand where they should when the whole scene is moved") {
+    const Document d = with_model(new_document({4, 4, 4}), 0, random_model({4, 4, 4}, 3, 50));
+    const Document turned = with_transform(with_transform_key(d, kRootNode, 3), kRootNode, 3, {quarter_turn(2), {0, 100, 7}});
+    const Added added = add_instance(turned, solid({2, 3, 4}, 1), {10, 20, 30}, 3);
+    CHECK(flatten(added.doc, 3).back().transform == Transform{{}, {10, 20, 30}});
+    const Added combined = combined_nodes(turned, std::array{2}, 3, Boolean::Union);
+    CHECK(node_bounds(combined.doc, combined.node, 3) == node_bounds(turned, 2, 3));
+    CHECK(*combined.doc.models.back() == transformed(*d.models[0], quarter_turn(2)));
+}
+
 TEST_CASE("bounds of a group are those of its objects") {
     const Moving m = moving_group();
     for (const int frame : {0, 4, 8}) {

@@ -84,7 +84,8 @@ struct Added {
     Document doc;
     int node = 0;
 };
-Added add_instance(const Document& doc, VoxelModel voxels, Vec3i translation);
+// Stands there in the scene at this frame, not turned.
+Added add_instance(const Document& doc, VoxelModel voxels, Vec3i world_translation, int frame = 0);
 // The copy stands apart by the offset in every frame. Directions are those of the given one.
 Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_offset);
 Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset);

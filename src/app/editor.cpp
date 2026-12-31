@@ -725,7 +725,7 @@ void Editor::add_model(Vec3i size) {
     for (const Box& b : taken) {
         if (touches({low, low + size}, b)) low.x = b.hi.x;
     }
-    add(add_instance(doc, VoxelModel(size), low + size / 2));
+    add(add_instance(doc, VoxelModel(size), low + size / 2, frame_));
 }
 
 void Editor::align_selected(int axis, Edge edge) {

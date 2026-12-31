@@ -420,12 +420,12 @@ Document with_visibility(const Document& doc, int node, bool visible) {
     return d;
 }
 
-Added add_instance(const Document& doc, VoxelModel voxels, Vec3i translation) {
+Added add_instance(const Document& doc, VoxelModel voxels, Vec3i world_translation, int frame) {
     Added r{doc, next_node_id(doc)};
     node_ref<GroupNode>(r.doc, transform_node(r.doc, kRootNode).child).children.push_back(r.node);
     TransformNode t;
     t.child = r.node + 1;
-    t.keys[0].transform.translation = translation;
+    t.keys[0].transform = compose(inverse(key_at(transform_node(doc, kRootNode), frame).transform), {{}, world_translation});
     r.doc.models.push_back(std::make_shared<VoxelModel>(std::move(voxels)));
     r.doc.nodes[r.node] = t;
     r.doc.nodes[r.node + 1] = ShapeNode{{}, {ModelKey{0, static_cast<int>(r.doc.models.size()) - 1, {}}}};
@@ -565,7 +565,7 @@ Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame,
     }
     if (how != Boolean::Union && !content_bounds(result)) throw SceneError("nothing would be left");
 
-    Added r = add_instance(doc, std::move(result), room->lo + size / 2);
+    Added r = add_instance(doc, std::move(result), room->lo + size / 2, frame);
     r.doc = with_name(r.doc, r.node, node_name(doc, nodes.front()));
     std::vector<std::string> tags;
     const auto collect = [&](const auto& self, int node) -> void {
