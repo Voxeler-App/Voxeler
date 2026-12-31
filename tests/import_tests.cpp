@@ -366,6 +366,29 @@ TEST_CASE("align, ground and merge") {
     CHECK(node_bounds(merged.doc, merged.node, 0)->hi == Vec3i{22, 9, 32});
 }
 
+TEST_CASE("merged faces cover every open side once") {
+    VoxelModel m({35, 20, 33});
+    std::mt19937 rng(8);
+    for_each_cell(m.size(), [&](Vec3i p) {
+        if (rng() % 3) m.set(p, static_cast<uint8_t>(1 + (p.x / 5 + p.z / 9) % 3));
+    });
+    int open = 0;
+    for_each_voxel(m, [&](Vec3i p, uint8_t) {
+        for (int axis = 0; axis < 3; ++axis) open += (m.get(p + unit_axis(axis)) == 0) + (m.get(p - unit_axis(axis)) == 0);
+    });
+    int covered = 0;
+    for (const Quad& q : greedy_mesh(m)) {
+        const Vec3i across = q.corners[1] - q.corners[0], along = q.corners[3] - q.corners[0];
+        const int area = dot(cross(across, along), q.normal);
+        CHECK(area > 0);
+        covered += area;
+        const Vec3i cell = min(q.corners[0], q.corners[2]) - max(q.normal, Vec3i{});
+        CHECK(m.get(cell) == q.color);
+        CHECK(m.get(cell + q.normal) == 0);
+    }
+    CHECK(covered == open);
+}
+
 TEST_CASE("GLB structure") {
     VoxelModel m({3, 3, 3});
     m.set({0, 0, 0}, 1);

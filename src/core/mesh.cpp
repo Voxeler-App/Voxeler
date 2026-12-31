@@ -119,27 +119,32 @@ std::vector<Quad> greedy_mesh(const VoxelModel& model) {
         for (const PlacedBlock& b : blocks) layers[static_cast<size_t>(b.at[axis])].push_back(b);
         for (const bool positive : {false, true}) {
             const Vec3i outward = unit_axis(axis) * (positive ? 1 : -1);
-            for (int k = 0; k < size[axis]; ++k) {
+            std::vector<std::vector<Quad>> planes(static_cast<size_t>(size[axis]));
+            parallel_for(size[axis], [&](int k) {
                 const std::vector<PlacedBlock>& layer = layers[static_cast<size_t>(k / kBlockSize)];
-                if (layer.empty()) continue;
+                if (layer.empty()) return;
                 Box around = block_box(layer.front().at);
                 for (const PlacedBlock& b : layer) around = joined(around, block_box(b.at));
                 const int low_u = around.lo[u], low_v = around.lo[v], nu = around.size()[u], nv = around.size()[v];
                 std::vector<uint8_t> mask(static_cast<size_t>(nu) * static_cast<size_t>(nv));
                 for (const PlacedBlock& b : layer) {
-                    const Vec3i low = b.at * kBlockSize;
-                    for (int j = 0; j < kBlockSize; ++j)
-                        for (int i = 0; i < kBlockSize; ++i) {
-                            Vec3i p = low;
-                            p[axis] = k;
-                            p[u] += i;
-                            p[v] += j;
-                            const uint8_t color = (*b.cells)[cell_in_block(p)];
-                            if (color != 0 && model.get(p + outward) == 0) mask[static_cast<size_t>(p[u] - low_u) + static_cast<size_t>(p[v] - low_v) * static_cast<size_t>(nu)] = color;
+                    Vec3i first = b.at * kBlockSize;
+                    first[axis] = k;
+                    // The neighbors all lie in one block, this one or the next.
+                    const Vec3i beside = first + outward;
+                    const Block* next = model.contains(beside) ? model.block(block_of(beside)) : nullptr;
+                    const size_t at = cell_in_block(first), at_next = cell_in_block(beside), step_u = cell_in_block(unit_axis(u)), step_v = cell_in_block(unit_axis(v));
+                    for (size_t j = 0; j < kBlockSize; ++j) {
+                        uint8_t* row = &mask[static_cast<size_t>(first[u] - low_u) + (static_cast<size_t>(first[v] - low_v) + j) * static_cast<size_t>(nu)];
+                        for (size_t i = 0; i < kBlockSize; ++i) {
+                            const size_t offset = i * step_u + j * step_v;
+                            if (!next || (*next)[at_next + offset] == 0) row[i] = (*b.cells)[at + offset];
                         }
+                    }
                 }
-                take_rectangles(mask, nu, nv, [&](int i, int j, int w, int h, uint8_t color) { quads.push_back(make_quad(axis, positive, k + (positive ? 1 : 0), low_u + i, low_v + j, w, h, color)); });
-            }
+                take_rectangles(mask, nu, nv, [&](int i, int j, int w, int h, uint8_t color) { planes[static_cast<size_t>(k)].push_back(make_quad(axis, positive, k + (positive ? 1 : 0), low_u + i, low_v + j, w, h, color)); });
+            });
+            for (const std::vector<Quad>& plane : planes) quads.insert(quads.end(), plane.begin(), plane.end());
         }
     }
     return quads;
