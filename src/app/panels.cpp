@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <span>
 #include <utility>
 
@@ -139,6 +140,12 @@ void App::menu_bar() {
             reset_docks();
         }
         ImGui::SetItemTooltip("Shows all panels in their usual places");
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Interface size")) {
+            for (const int percent : kInterfaceSizes)
+                if (ImGui::MenuItem((std::to_string(percent) + "%").c_str(), nullptr, percent == std::lround(interface_size_ * 100.0f))) set_interface_size(percent);
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     ImGui::Separator();

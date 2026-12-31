@@ -41,6 +41,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Render page: left drag | Orbit, or turn and raise the sun while "Move sun" is on |
 | Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
 | View menu, Panels | Show or hide each panel |
+| View menu, Interface size | Make everything smaller or larger |
 | Palette: right-click a color | Blend, swap, replace, select |
 | Escape | Cancel the current drag |
 | Cmd/Ctrl + N, O, S, Shift + S | New, open, save, save as |

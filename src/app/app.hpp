@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -25,6 +26,7 @@ enum class Output { Image, Turntable, Animation, Sprites };
 inline constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
 inline constexpr float kLowestSun = -10.0f;  // degrees
 inline constexpr int kVideoRate = 30;        // images per second
+inline constexpr std::array kInterfaceSizes{75, 100, 125, 150, 175, 200};  // percent
 
 struct StampFace {
     std::array<ImVec2, 4> corners;
@@ -37,7 +39,7 @@ public:
 
     void handle(const platform::Event& event);
     // Draws one frame. True when another is needed without waiting for input.
-    bool frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& info);
+    bool frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& window);
     bool finished() const { return finished_; }
     void open(const std::filesystem::path& path);
     const Editor& editor() const { return editor_; }
@@ -226,6 +228,8 @@ private:
     void stop_export();
     void update_title();
     void keep_layout();
+    void load_interface_size();
+    void set_interface_size(int percent);
     void quit();
     void keep_backup(double seconds);
     void recovery_dialog();
@@ -243,6 +247,7 @@ private:
     Backup backup_;
     std::vector<std::filesystem::path> recent_;  // the last one first
     std::string title_;
+    float interface_size_ = 1.0f;
     int cursor_ = 0;
     bool finished_ = false;
     std::string error_;

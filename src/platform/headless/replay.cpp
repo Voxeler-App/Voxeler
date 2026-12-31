@@ -114,7 +114,7 @@ public:
             start();
         } else if (command == "move") {
             const ImVec2 at = read_point(in, view());
-            app_->handle(platform::PointerMove{at.x, at.y});
+            app_->handle(pointer_at(at));
         } else if (command == "down" || command == "up") {
             app_->handle(platform::PointerButton{read<int>(in), command == "down"});
         } else if (command == "drag") {
@@ -221,6 +221,11 @@ private:
         return {origin, {origin.x + size.x, origin.y + size.y}};
     }
     // Two numbers in window units, or two percentages of the area.
+    // Widgets are found in the units of the interface, which differ from the window's when its size is changed.
+    platform::PointerMove pointer_at(ImVec2 at) const {
+        const float size = info_.width / ImGui::GetIO().DisplaySize.x;
+        return {at.x * size, at.y * size};
+    }
     static ImVec2 read_point(std::istringstream& in, const WidgetBox& area) {
         const auto along = [&](float low, float high) {
             const std::string text = read<std::string>(in);
@@ -232,7 +237,7 @@ private:
     }
 
     void click(float x, float y, int button = 0) {
-        for (const platform::Event& e : {platform::Event{platform::PointerMove{x, y}}, platform::Event{platform::PointerButton{button, true}}, platform::Event{platform::PointerButton{button, false}}}) {
+        for (const platform::Event& e : {platform::Event{pointer_at({x, y})}, platform::Event{platform::PointerButton{button, true}}, platform::Event{platform::PointerButton{button, false}}}) {
             app_->handle(e);
             draw();
         }
@@ -300,11 +305,11 @@ private:
             app_->handle(e);
             draw();
         };
-        step(platform::PointerMove{from.x, from.y});
+        step(pointer_at(from));
         step(platform::PointerButton{button, true});
         for (int i = 1; i <= 8; ++i) {
             const float t = static_cast<float>(i) / 8.0f;
-            step(platform::PointerMove{from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t});
+            step(pointer_at({from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t}));
         }
         step(platform::PointerButton{button, false});
         draw();

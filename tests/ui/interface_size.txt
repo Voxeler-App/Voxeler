@@ -1,0 +1,32 @@
+# The interface grows as a whole, the pointer still meets what it shows, and the size is kept.
+size 1400 1000
+press View
+press Interface size
+press 150%
+frames 3
+shot large.png
+key V
+click 49.0% 75.0%
+expect voxels 1
+restart
+frames 3
+press Erase
+click 49.0% 75.0%
+expect voxels 0
+expect error no
+press View
+press Interface size
+press 75%
+frames 3
+shot small.png
+different large.png small.png
+press Add
+click 49.0% 75.0%
+expect voxels 1
+size 1400 1000 2
+press View
+press Interface size
+press 200%
+frames 3
+shot sharp.png
+expect error no

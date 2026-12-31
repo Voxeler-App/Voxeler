@@ -87,13 +87,14 @@ platform::Cursor cursor_for(ImGuiMouseCursor cursor) {
 App::App(gpu::Device& device, platform::Host& host)
     : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()), backup_(host.own_folder() / "backup.vox") {
     apply_theme();
+    guarded([&] { backup_.look_for_left_over(); });
+    guarded([&] { load_interface_size(); });
     guarded([&] {
         std::istringstream hidden(host_.load_setting("hidden_panels"));
         for (std::string name; std::getline(hidden, name);) hidden_panels_.insert(name);
         if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
         std::istringstream recent(host_.load_setting("recent_files"));
         for (std::string name; std::getline(recent, name);) recent_.push_back(from_utf8(name));
-        backup_.look_for_left_over();
     });
     editor_.brush.color = 82;
     use_script(script_library().front().name, script_library().front().source);
@@ -127,7 +128,8 @@ void App::guarded_ui(const std::function<void()>& action) {
 }
 
 void App::handle(const platform::Event& event) {
-    ui_.feed(event);
+    if (const auto* move = std::get_if<platform::PointerMove>(&event)) ui_.feed(platform::PointerMove{move->x / interface_size_, move->y / interface_size_});
+    else ui_.feed(event);
     if (const auto* drop = std::get_if<platform::FileDrop>(&event)) {
         const std::filesystem::path path = drop->path;
         guarded([&] { load_file(path); });
@@ -195,7 +197,9 @@ void App::recall_view(int slot) {
 
 void App::toggle_projection() { camera_.projection = camera_.projection == Projection::Perspective ? Projection::Orthographic : Projection::Perspective; }
 
-bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& info) {
+bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& window) {
+    // Laid out as in a smaller window with larger pixels, so that everything grows alike and stays sharp.
+    const platform::FrameInfo info{window.width / interface_size_, window.height / interface_size_, window.scale * interface_size_, window.seconds, window.gpu_time};
     playing_ = playing_ && editor_.mode == Mode::Sculpt && last_frame(editor_.document()) > 0;
     if (playing_) {
         play_time_ += info.seconds * static_cast<double>(frames_per_second_);
@@ -243,6 +247,23 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
     return playing_ || turning_ || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
+}
+
+void App::load_interface_size() {
+    const std::string text = host_.load_setting("interface_size");
+    if (text.empty()) return;
+    const auto size = std::find_if(kInterfaceSizes.begin(), kInterfaceSizes.end(), [&](int percent) { return std::to_string(percent) == text; });
+    if (size == kInterfaceSizes.end()) throw InvalidArgument("unknown interface size in the settings: " + text);
+    interface_size_ = static_cast<float>(*size) / 100.0f;
+}
+
+void App::set_interface_size(int percent) {
+    const float size = static_cast<float>(percent) / 100.0f;
+    // The pointer stays where it is on the screen.
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(io.MousePos.x * interface_size_ / size, io.MousePos.y * interface_size_ / size);
+    interface_size_ = size;
+    host_.save_setting("interface_size", std::to_string(percent));
 }
 
 void App::keep_hidden_panels() {
