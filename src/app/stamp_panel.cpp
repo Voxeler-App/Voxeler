@@ -13,13 +13,13 @@ namespace vxl {
 namespace {
 
 // Seen from the front right and above, nearest voxels last.
-std::vector<StampPanel::Face> stamp_faces(const VoxelModel& pattern, const Palette& palette, ImVec2 area) {
+std::vector<StampPanel::Face> stamp_faces(const VoxelModel& stamp, const Palette& palette, ImVec2 area) {
     constexpr int kMostCells = 40;
     constexpr float kWide = 0.866f, kSlope = 0.5f;
-    const Vec3i full = pattern.size();
+    const Vec3i full = stamp.size();
     const int step = (std::max({full.x, full.y, full.z}) + kMostCells - 1) / kMostCells;
     const Vec3i size = (full + Vec3i{step - 1, step - 1, step - 1}) / step;
-    const auto cell = [&](Vec3i p) { return pattern.get(p * step); };
+    const auto cell = [&](Vec3i p) { return stamp.get(p * step); };
     const Vec3f s = to_float(size);
     const float scale = std::min({area.x / ((s.x + s.y) * kWide), area.y / ((s.x + s.y) * kSlope + s.z), 14.0f});
     const ImVec2 corner{(area.x - (s.x + s.y) * kWide * scale) * 0.5f, (area.y + (s.y * kSlope + s.z - s.x * kSlope) * scale) * 0.5f};
@@ -65,13 +65,13 @@ void draw_faces(std::span<const StampPanel::Face> faces, ImVec2 area) {
 }
 
 // The first model of a file, in the closest colors of the current palette.
-void open_pattern(Editor& editor, const std::filesystem::path& path) {
+void open_stamp(Editor& editor, const std::filesystem::path& path) {
     const Document other = read_vox(read_file(path));
     std::array<uint8_t, 256> map{};
     const std::array<bool, 256> used = used_colors(other);
     for (size_t i = 1; i < 256; ++i)
         if (used[i]) map[i] = nearest_color(editor.document().palette, other.palette[i]);
-    editor.brush.pattern = std::make_shared<VoxelModel>(fitted(remapped(*other.models.front(), map)));
+    editor.brush.solid = std::make_shared<VoxelModel>(fitted(remapped(*other.models.front(), map)));
     editor.brush.stamp_kind = StampKind::Solid;
 }
 
@@ -140,24 +140,24 @@ void StampPanel::flat_controls(FlatStamp& stamp) {
 
 void StampPanel::solid_controls(Editor& editor, platform::Host& host) {
     BrushSettings& b = editor.brush;
-    if (b.pattern) {
+    if (b.solid) {
         const ImVec2 area{ImGui::GetContentRegionAvail().x, 130.0f};
         const Palette& palette = editor.document().palette;
-        if (picture_.pattern != b.pattern || picture_.palette != palette || picture_.width != area.x) picture_ = {b.pattern, palette, area.x, stamp_faces(*b.pattern, palette, area)};
+        if (picture_.solid != b.solid || picture_.palette != palette || picture_.width != area.x) picture_ = {b.solid, palette, area.x, stamp_faces(*b.solid, palette, area)};
         draw_faces(picture_.faces, area);
-        const Vec3i s = b.pattern->size();
+        const Vec3i s = b.solid->size();
         ImGui::TextDisabled("%d x %d x %d", s.x, s.y, s.z);
     } else {
         ImGui::TextWrapped("Take one from the scene, or open a .vox file.");
     }
     const float half = column_width(2);
     ImGui::BeginDisabled(editor.active_node() < 0);
-    if (ImGui::Button("Take", {half, 0.0f})) editor.take_pattern();
+    if (ImGui::Button("Take", {half, 0.0f})) editor.take_stamp();
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Use the selected voxels, or the whole object");
     ImGui::SameLine();
-    if (ImGui::Button("Open...##pattern", {half, 0.0f}))
-        if (const auto path = host.choose_open({"Voxel model", "vox"})) open_pattern(editor, *path);
+    if (ImGui::Button("Open...##solid", {half, 0.0f}))
+        if (const auto path = host.choose_open({"Voxel model", "vox"})) open_stamp(editor, *path);
     if (b.tool == Tool::Stamp) {
         ImGui::Checkbox("Follow surface", &b.turn_stamp);
         ImGui::SetItemTooltip("Stand it on the side you click");

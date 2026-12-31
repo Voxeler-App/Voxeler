@@ -432,7 +432,7 @@ void App::drag_view(ViewControl::Motion motion, const Ray& ray) {
 void App::press_left(const Ray& ray) {
     const ImGuiIO& io = ImGui::GetIO();
     const Tool tool = editor_.brush.tool;
-    const bool selects = tool == Tool::SelectArea || tool == Tool::SelectRegion || tool == Tool::SelectColor;
+    const bool selects = tool == Tool::SelectArea || tool == Tool::SelectLinked || tool == Tool::SelectColor;
     combine_ = io.KeyShift ? Combine::Add : (io.KeyAlt || io.KeyCtrl ? Combine::Subtract : Combine::Replace);
     if (editor_.mode == Mode::Render) {
         if (page_.moves_sun()) drag_ = Drag::Sun;
@@ -450,7 +450,7 @@ void App::press_left(const Ray& ray) {
         const VoxelModel& model = editor_.model();
         const auto hit = raycast(model, model_ray(*editor_.active(), model.size(), ray));
         if (!hit) editor_.clear_selection();
-        else editor_.select(tool == Tool::SelectRegion ? region_marks(model, hit->cell) : color_marks(model, model.at(hit->cell)), combine_);
+        else editor_.select(tool == Tool::SelectLinked ? region_marks(model, hit->cell) : color_marks(model, model.at(hit->cell)), combine_);
     } else {
         editor_.begin_stroke(ray);
         if (editor_.stroking()) drag_ = Drag::Tool;

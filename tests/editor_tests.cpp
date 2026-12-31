@@ -42,7 +42,7 @@ Editor slab_editor() {
 
 }  // namespace
 
-TEST_CASE("pen builds on the floor and does not climb during one stroke") {
+TEST_CASE("the voxel brush builds on the floor and does not climb during one stroke") {
     Editor e = empty_editor();
     e.brush.color = 9;
     stroke(e, {down(3.5f, 3.5f), down(3.5f, 3.5f), down(4.5f, 3.5f)});
@@ -72,7 +72,7 @@ TEST_CASE("box, depth, erase, paint and mirror") {
     CHECK(e.model().at({3, 2, 0}) == 7);
     CHECK(e.model().at({4, 2, 0}) == 5);
     e.brush.action = Action::Erase;
-    e.brush.tool = Tool::Pen;
+    e.brush.tool = Tool::Voxel;
     e.brush.mirror = {true, false, false};
     stroke(e, {down(7.5f, 5.5f)});
     CHECK(count(e.model()) == 46);
@@ -105,7 +105,7 @@ TEST_CASE("a missed or empty stroke leaves no undo step") {
     stroke(e, {down(4.5f, 4.5f)});
     e.undo();
     CHECK(count(e.model()) == 0);
-    e.brush.action = Action::Attach;
+    e.brush.action = Action::Add;
     e.begin_stroke(down(4.5f, 4.5f));
     e.cancel_stroke();
     CHECK(count(e.model()) == 0);
@@ -155,7 +155,7 @@ TEST_CASE("changing the frame ends a stroke without a trace") {
     const VoxelModel later = e.model();
     e.set_frame(0);
     const VoxelModel first = e.model();
-    for (const Tool tool : {Tool::Move, Tool::Pen}) {
+    for (const Tool tool : {Tool::Move, Tool::Voxel}) {
         e.brush.tool = tool;
         e.begin_stroke(down(4.5f, 4.5f));
         e.continue_stroke(down(6.5f, 4.5f));
@@ -172,7 +172,7 @@ TEST_CASE("changing the frame ends a stroke without a trace") {
 
 TEST_CASE("moving a selection over other voxels does not destroy them") {
     Editor e = slab_editor();
-    e.brush.tool = Tool::Pen;
+    e.brush.tool = Tool::Voxel;
     stroke(e, {down(12.5f, 4.5f)});
     select_cells(e, {{9, 4, 0}});
     for (int i = 0; i < 4; ++i) e.nudge({1, 0, 0});
@@ -268,7 +268,7 @@ TEST_CASE("objects: move, turn, duplicate, group, delete") {
     e.delete_nodes();
     CHECK(flatten(e.document(), 0).empty());
     CHECK(e.active_node() == -1);
-    e.brush.tool = Tool::Pen;
+    e.brush.tool = Tool::Voxel;
     e.begin_stroke(down(4.5f, 4.5f));
     CHECK_FALSE(e.stroking());
     e.undo();
@@ -313,7 +313,7 @@ TEST_CASE("stamps stand on the floor and on walls, and tile while dragging") {
     Editor e = empty_editor();
     e.brush.tool = Tool::Stamp;
     e.brush.stamp_kind = StampKind::Solid;
-    e.brush.pattern = two_tone();
+    e.brush.solid = two_tone();
     CHECK(e.hover(down(8.5f, 8.5f)).boxes.at(0).lo.z == 0);
     stroke(e, {down(8.5f, 8.5f)});
     CHECK(count(e.model()) == 6);
@@ -323,7 +323,7 @@ TEST_CASE("stamps stand on the floor and on walls, and tile while dragging") {
     stroke(e, {down(4.5f, 4.5f), down(5.4f, 4.5f), down(6.5f, 4.5f), down(8.5f, 5.5f)});
     CHECK(count(e.model()) == 18);
     e.undo();
-    // On the far wall the pattern's top points at the viewer.
+    // On the far wall the stamp's top points at the viewer.
     stroke(e, {along_y(8.5f, 8.5f)});
     CHECK(count(e.model()) == 6);
     CHECK(e.model().at({8, 13, 8}) == 30);
@@ -338,7 +338,7 @@ TEST_CASE("stamps erase, paint and mirror") {
     Editor e = slab_editor();
     e.brush.tool = Tool::Stamp;
     e.brush.stamp_kind = StampKind::Solid;
-    e.brush.pattern = two_tone();
+    e.brush.solid = two_tone();
     e.brush.action = Action::Paint;
     stroke(e, {down(5.5f, 5.5f)});
     CHECK(count(e.model()) == 48);
@@ -346,7 +346,7 @@ TEST_CASE("stamps erase, paint and mirror") {
     e.brush.action = Action::Erase;
     stroke(e, {down(5.5f, 5.5f)});
     CHECK(count(e.model()) == 46);
-    e.brush.action = Action::Attach;
+    e.brush.action = Action::Add;
     e.brush.mirror = {true, false, false};
     e.edit_model(VoxelModel({16, 16, 16}));
     stroke(e, {down(3.5f, 3.5f)});
@@ -354,16 +354,16 @@ TEST_CASE("stamps erase, paint and mirror") {
     CHECK(e.model().at({12, 3, 2}) == 30);
 }
 
-TEST_CASE("pattern fill repeats across a shape") {
+TEST_CASE("a fill with a stamp repeats across a shape") {
     Editor e = empty_editor();
-    e.brush.fill = Fill::Pattern;
+    e.brush.fill = Fill::Stamp;
     e.brush.stamp_kind = StampKind::Solid;
     CHECK_THROWS_AS(stroke(e, {down(1.5f, 1.5f)}), InvalidArgument);
     e.cancel_stroke();
     VoxelModel checks({2, 2, 1});
     checks.set({0, 0, 0}, 7);
     checks.set({1, 1, 0}, 8);
-    e.brush.pattern = std::make_shared<VoxelModel>(checks);
+    e.brush.solid = std::make_shared<VoxelModel>(checks);
     e.brush.tool = Tool::Box;
     stroke(e, {down(0.5f, 0.5f), down(7.5f, 7.5f)});
     CHECK(count(e.model()) == 32);
@@ -388,7 +388,7 @@ TEST_CASE("script brush works through every shape tool") {
     stroke(e, {down(1.5f, 1.5f)});
     CHECK(e.model().at({1, 1, 1}) == 90);
     CHECK(count(e.model()) == 32);
-    e.brush.tool = Tool::Pen;
+    e.brush.tool = Tool::Voxel;
     e.brush.size = 3;
     stroke(e, {down(1.5f, 1.5f)});
     CHECK(e.model().at({2, 2, 1}) == 90);
@@ -415,14 +415,14 @@ TEST_CASE("scripts run on the model, on the selection and as an animation") {
     CHECK_THROWS_AS(e.run_script_on_model(), InvalidArgument);
 }
 
-TEST_CASE("taking a pattern crops to the content") {
+TEST_CASE("taking a stamp crops to the content") {
     Editor e = slab_editor();
-    e.take_pattern();
-    CHECK(e.brush.pattern->size() == Vec3i{8, 6, 1});
+    e.take_stamp();
+    CHECK(e.brush.solid->size() == Vec3i{8, 6, 1});
     select_cells(e, {{2, 2, 0}, {4, 2, 0}});
-    e.take_pattern();
-    CHECK(e.brush.pattern->size() == Vec3i{3, 1, 1});
-    CHECK(count(*e.brush.pattern) == 2);
+    e.take_stamp();
+    CHECK(e.brush.solid->size() == Vec3i{3, 1, 1});
+    CHECK(count(*e.brush.solid) == 2);
 }
 
 TEST_CASE("aligning, grounding, merging and adding scenes") {
@@ -497,17 +497,17 @@ TEST_CASE("a turned or flipped object is sculpted as it looks") {
     const std::vector<std::pair<std::string, void (*)(Editor&)>> steps{
         {"box", [](Editor& e) { e.brush.tool = Tool::Box; e.brush.depth = 2; stroke(e, {down(2.5f, 3.5f), down(9.5f, 7.5f)}); }},
         {"box up a wall", [](Editor& e) { stroke(e, {down(12.5f, 10.5f), along_y(14.5f, 6.5f)}); }},
-        {"mirrored pen", [](Editor& e) { e.brush.tool = Tool::Pen; e.brush.mirror = {true, false, false}; e.brush.color = 9; stroke(e, {down(1.5f, 12.5f)}); e.brush.mirror = {}; }},
-        {"wide pen", [](Editor& e) { e.brush.size = 2; stroke(e, {down(13.5f, 13.5f)}); e.brush.size = 1; }},
+        {"mirrored brush", [](Editor& e) { e.brush.tool = Tool::Voxel; e.brush.mirror = {true, false, false}; e.brush.color = 9; stroke(e, {down(1.5f, 12.5f)}); e.brush.mirror = {}; }},
+        {"wide brush", [](Editor& e) { e.brush.size = 2; stroke(e, {down(13.5f, 13.5f)}); e.brush.size = 1; }},
         {"flat stamp on the floor", [](Editor& e) { e.brush.tool = Tool::Stamp; e.brush.flat = corner_mark(); stroke(e, {down(12.5f, 4.5f)}); }},
         {"flat stamp on a wall", [](Editor& e) { stroke(e, {along_y(4.5f, 9.5f)}); }},
-        {"solid stamp on a wall", [](Editor& e) { e.brush.stamp_kind = StampKind::Solid; e.brush.pattern = two_tone(); stroke(e, {along_y(11.5f, 11.5f)}); }},
+        {"solid stamp on a wall", [](Editor& e) { e.brush.stamp_kind = StampKind::Solid; e.brush.solid = two_tone(); stroke(e, {along_y(11.5f, 11.5f)}); }},
         {"solid stamp upright", [](Editor& e) { e.brush.turn_stamp = false; stroke(e, {along_y(13.5f, 6.5f)}); }},
-        {"filled box", [](Editor& e) { e.brush.stamp_kind = StampKind::Flat; e.brush.fill = Fill::Pattern; e.brush.tool = Tool::Box; e.brush.color = 33; stroke(e, {along_y(1.5f, 11.5f), along_y(8.5f, 15.5f)}); e.brush.fill = Fill::Color; }},
+        {"filled box", [](Editor& e) { e.brush.stamp_kind = StampKind::Flat; e.brush.fill = Fill::Stamp; e.brush.tool = Tool::Box; e.brush.color = 33; stroke(e, {along_y(1.5f, 11.5f), along_y(8.5f, 15.5f)}); e.brush.fill = Fill::Color; }},
         {"face", [](Editor& e) { e.brush.tool = Tool::Face; stroke(e, {down(5.5f, 5.5f), along_y(5.5f, 4.5f)}); }},
         {"script", [](Editor& e) { set_script(e, "old ? (z > 3 ? 50 : 60 + x % 4) : 0"); e.run_script_on_model(); }},
         {"nudge", [](Editor& e) { e.nudge({1, 0, 0}); e.nudge({0, -1, 2}); }},
-        {"move", [](Editor& e) { e.brush.tool = Tool::Move; e.brush.action = Action::Attach; stroke(e, {down(5.5f, 5.5f), down(7.5f, 6.5f)}); e.clear_selection(); }},
+        {"move", [](Editor& e) { e.brush.tool = Tool::Move; e.brush.action = Action::Add; stroke(e, {down(5.5f, 5.5f), down(7.5f, 6.5f)}); e.clear_selection(); }},
         {"resize", [](Editor& e) { e.resize({20, 17, 13}); }},
         {"scale", [](Editor& e) { e.stretch({10, 34, 13}); }},
         {"repeat", [](Editor& e) { e.repeat({2, 1, 3}); }},
@@ -570,7 +570,7 @@ TEST_CASE("brushes build on other objects, and point at the ones out of reach") 
 
     // Moved over the slab, its box takes voxels that rest on the slab.
     e.move_nodes({-13, 0, 0});
-    e.brush.tool = Tool::Pen;
+    e.brush.tool = Tool::Voxel;
     e.brush.color = 44;
     CHECK_FALSE(e.hover(down(4.5f, 6.5f)).other.has_value());
     CHECK(e.hover(down(4.5f, 6.5f)).boxes == Boxes{box_between({-4, -2, 1}, {-4, -2, 1})});
@@ -609,7 +609,7 @@ TEST_CASE("something is always selected, and hidden objects are left alone") {
     CHECK(e.active_node() == first);
     CHECK(e.selected_nodes() == std::vector<int>{first});
     e.apply(with_visibility(e.document(), first, false));
-    e.brush.tool = Tool::Pen;
+    e.brush.tool = Tool::Voxel;
     e.begin_stroke(down(1.5f, 1.5f));
     CHECK_FALSE(e.stroking());
     CHECK(e.hover(down(1.5f, 1.5f)).boxes.empty());
@@ -730,7 +730,7 @@ TEST_CASE("a trail is one stroke, however often it crosses itself") {
         stroke(e, {down(3.5f, 3.5f), down(6.5f, 4.5f), down(3.5f, 3.5f), down(9.5f, 9.5f), down(6.5f, 4.5f)});
     };
     Editor e = slab_editor();
-    draw(e, Tool::Pen, Action::Erase);
+    draw(e, Tool::Voxel, Action::Erase);
     // One layer deep, although the ray meets the floor below on the way back.
     CHECK(count(e.model()) == 48 - 9 - 9 - 6);
     e.undo();
@@ -738,7 +738,7 @@ TEST_CASE("a trail is one stroke, however often it crosses itself") {
 
     // Scripts change each cell once.
     set_script(e, "old ? old + 1 : 0");
-    draw(e, Tool::Pen, Action::Script);
+    draw(e, Tool::Voxel, Action::Script);
     for_each_voxel(e.model(), [&](Vec3i, uint8_t c) { CHECK((c == 5 || c == 6)); });
     CHECK(count(color_marks(e.model(), 6)) > 9);
 }
@@ -825,7 +825,7 @@ TEST_CASE("drawing past the walls makes the object grow") {
             CHECK(e.hover(down(40.5f, 0.5f)).boxes.empty());
         }
         // A stroke that starts up on voxels does not fall to the ground.
-        e.brush.action = Action::Attach;
+        e.brush.action = Action::Add;
         stroke(e, {down(3.5f, 3.5f), down(40.5f, 0.5f)});
         CHECK(count(e.model()) == 2);
     }
@@ -936,7 +936,7 @@ TEST_CASE("the work plane takes voxels in mid-air") {
     // Erasing goes through.
     e.brush.action = Action::Erase;
     CHECK(e.hover(down(3.5f, 3.5f)).boxes == Boxes{box_between({-5, -5, 8}, {-5, -5, 8})});
-    e.brush.action = Action::Attach;
+    e.brush.action = Action::Add;
 
     // Below the ground, and wide brushes reach to both sides.
     e.plane->at = -4;

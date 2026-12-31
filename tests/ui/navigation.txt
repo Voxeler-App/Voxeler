@@ -338,7 +338,7 @@ release D
 up 1
 expect moved aside
 wait 1
-expect holding pen
+expect holding voxel
 # On a French keyboard they are where W, A, S and D would be.
 sign W z
 sign A q
@@ -371,7 +371,7 @@ release W
 up 1
 expect moved no
 wait 1
-expect holding pen
+expect holding voxel
 press Edit
 press Shortcuts...
 frames 2

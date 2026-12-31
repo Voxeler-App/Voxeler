@@ -109,7 +109,7 @@ public:
     void erode(int reach);
     void feather(int reach);
     // From the selection, or the whole model when nothing is selected.
-    void take_pattern();
+    void take_stamp();
     void run_script_on_model();
     // One result per frame, as voxel keys starting at frame 0.
     void run_script_on_frames(int frames);
@@ -185,7 +185,7 @@ private:
     void keep_layers(int first, int last);
     Box room_around(const VoxelHit& hit) const;
     // Whether the object gets larger where the brush or the moved voxels leave it.
-    bool grows() const { return growable_ && (brush.tool == Tool::Move || (is_brush(brush.tool) && brush.action == Action::Attach)); }
+    bool grows() const { return growable_ && (brush.tool == Tool::Move || (is_brush(brush.tool) && brush.action == Action::Add)); }
     // The brush on the edited object.
     Brushwork work() const { return {brush, placed(), base(), grows(), frame_}; }
     Rotation scene_to_model() const { return active_->transform.rotation.transposed(); }

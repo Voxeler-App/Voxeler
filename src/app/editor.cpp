@@ -307,10 +307,10 @@ void Editor::edit_edge(VoxelModel (*of_selection)(const VoxelModel&, const Voxel
 void Editor::erode(int reach) { edit_edge(eroded_marks, eroded, reach); }
 void Editor::feather(int reach) { edit_edge(feathered_marks, feathered, reach); }
 
-void Editor::take_pattern() {
+void Editor::take_stamp() {
     if (!content_bounds(model())) throw InvalidArgument("the object is empty");
     const auto patch = has_selection() ? lifted(model(), *selection()) : std::nullopt;
-    brush.pattern = std::make_shared<VoxelModel>(transformed(patch ? patch->voxels : fitted(model()), active_->transform.rotation));
+    brush.solid = std::make_shared<VoxelModel>(transformed(patch ? patch->voxels : fitted(model()), active_->transform.rotation));
 }
 
 void Editor::run_script_on_model() { edit_model(work().scripted(model(), selection().get())); }
@@ -553,7 +553,7 @@ Editor::Hover Editor::hover(const Ray& ray) const {
     const Vec3i cell = is_brush(brush.tool) ? work().brush_cell(*aimed.hit) : aimed.hit->cell, normal = aimed.hit->normal;
     const auto show = [&](const Box& box) { out.boxes.push_back(world_box(*active_, m.size(), box)); };
     if (brush.tool == Tool::Stamp) {
-        if (brush.stamp_kind == StampKind::Solid && !brush.pattern) return out;
+        if (brush.stamp_kind == StampKind::Solid && !brush.solid) return out;
         const Vec3i size = work().stamp_size(normal);
         show(moved({{}, size}, work().stamp_corner(cell, normal, size)));
         if (brush.stamp_kind == StampKind::Solid) return out;
@@ -562,7 +562,7 @@ Editor::Hover Editor::hover(const Ray& ray) const {
         const VoxelModel drawing = transformed(stamp_model(brush.flat, brush.color), turn_onto_face(out.side));
         for (const Box& run : runs_of(drawing))
             if (out.side[axis] > 0 ? run.hi[axis] == drawing.size()[axis] : run.lo[axis] == 0) out.drawing.push_back(moved(run, out.boxes.front().lo));
-    } else if (brush.tool == Tool::Pen || brush.tool == Tool::Line) {
+    } else if (brush.tool == Tool::Voxel || brush.tool == Tool::Line) {
         const Box around = moved(turned(cube_boxes(brush.size).front(), scene_to_model()), cell);
         for (const Print& print : with_mirrors(colored({around}, brush.color), m.size(), work().mirror_axes())) show(print.boxes.front());
     } else {

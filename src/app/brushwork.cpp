@@ -18,7 +18,7 @@ Boxes moved_boxes(Boxes boxes, Vec3i delta) {
 
 int axis_of(Vec3i normal) { return normal.x != 0 ? 0 : (normal.y != 0 ? 1 : 2); }
 
-bool Brushwork::grows_outward() const { return brush_.action == Action::Attach || (brush_.action == Action::Script && brush_.tool != Tool::Region); }
+bool Brushwork::grows_outward() const { return brush_.action == Action::Add || (brush_.action == Action::Script && brush_.tool != Tool::Region); }
 
 Vec3i Brushwork::brush_cell(const VoxelHit& hit) const { return grows_outward() ? hit.cell + hit.normal : hit.cell; }
 
@@ -48,23 +48,23 @@ std::array<bool, 3> Brushwork::mirror_axes() const {
     return out;
 }
 
-Vec3i Brushwork::pattern_size() const {
+Vec3i Brushwork::unturned_size() const {
     if (brush_.stamp_kind == StampKind::Flat) return {brush_.flat.size, brush_.flat.size, brush_.flat.depth};
-    if (!brush_.pattern) throw InvalidArgument("choose a stamp first");
-    return brush_.pattern->size();
+    if (!brush_.solid) throw InvalidArgument("choose a stamp first");
+    return brush_.solid->size();
 }
 
-// From the pattern to the model, for the side it is placed on.
-Rotation Brushwork::pattern_turn(Vec3i normal) const {
+// From the stamp to the model, for the side it is placed on.
+Rotation Brushwork::stamp_turn(Vec3i normal) const {
     const Vec3i side = placed_.transform.rotation * normal;
     if (brush_.stamp_kind == StampKind::Flat) return scene_to_model() * turn_onto_face(side);
     return brush_.turn_stamp && brush_.tool == Tool::Stamp ? scene_to_model() * turn_from_up(side) : scene_to_model();
 }
 
-VoxelModel Brushwork::pattern(const Rotation& turn) const {
+VoxelModel Brushwork::stamp(const Rotation& turn) const {
     if (brush_.stamp_kind == StampKind::Flat) return transformed(stamp_model(brush_.flat, brush_.color), turn);
-    if (!brush_.pattern) throw InvalidArgument("choose a stamp first");
-    return transformed(*brush_.pattern, turn);
+    if (!brush_.solid) throw InvalidArgument("choose a stamp first");
+    return transformed(*brush_.solid, turn);
 }
 
 // Lowest cell of a copy that stands on the clicked face, or sinks into it when erasing or painting.
@@ -78,7 +78,7 @@ Vec3i Brushwork::stamp_corner(Vec3i cell, Vec3i normal, Vec3i size) const {
     return corner;
 }
 
-Vec3i Brushwork::stamp_size(Vec3i normal) const { return turned_size(pattern_size(), pattern_turn(normal)); }
+Vec3i Brushwork::stamp_size(Vec3i normal) const { return turned_size(unturned_size(), stamp_turn(normal)); }
 
 // Copies made during one drag sit edge to edge.
 Vec3i Brushwork::stamp_anchor(const BrushStroke& s, const Ray& local) const {
@@ -100,9 +100,9 @@ VoxelModel Brushwork::scripted(const VoxelModel& m, const VoxelModel* marks) con
 }
 
 Print Brushwork::inked(Boxes boxes, Vec3i normal) const {
-    const bool patterned = brush_.fill == Fill::Pattern && (brush_.action == Action::Attach || brush_.action == Action::Paint);
-    if (!patterned) return colored(std::move(boxes), brush_.color);
-    VoxelModel tile = pattern(pattern_turn(normal));
+    const bool with_stamp = brush_.fill == Fill::Stamp && (brush_.action == Action::Add || brush_.action == Action::Paint);
+    if (!with_stamp) return colored(std::move(boxes), brush_.color);
+    VoxelModel tile = stamp(stamp_turn(normal));
     // Copies are counted from the origin of the scene, so they still line up once the object has grown.
     const auto cell_at = [&](Vec3i scene_cell) { return model_cell(placed_, base_.size(), scene_cell); };
     const Vec3i corner = min(cell_at({}), cell_at(turned_size(tile.size(), placed_.transform.rotation) - Vec3i{1, 1, 1}));
@@ -110,7 +110,7 @@ Print Brushwork::inked(Boxes boxes, Vec3i normal) const {
 }
 
 Print Brushwork::stamped(Vec3i anchor, Vec3i normal) const {
-    VoxelModel copy = pattern(pattern_turn(normal));
+    VoxelModel copy = stamp(stamp_turn(normal));
     const Vec3i corner = stamp_corner(anchor, normal, copy.size());
     const auto drawn = content_bounds(copy);
     return {drawn ? Boxes{moved(*drawn, corner)} : Boxes{}, std::move(copy), corner};
@@ -125,7 +125,7 @@ Patch Brushwork::brushed(BrushStroke& s, std::vector<Print> originals) const {
     const bool adds = leaves_trail(s.tool) && s.result;
     Patch onto = adds ? *s.result : Patch{{}, *s.base};
     switch (brush_.action) {
-        case Action::Attach:
+        case Action::Add:
             if (const auto reach = bounds_of(prints); reach && grows_ && touches(*reach, s.room)) onto = with_room(std::move(onto), overlap(*reach, s.room));
             for (Print& p : prints) p = moved(std::move(p), -onto.origin);
             return {onto.origin, attach(onto.voxels, prints)};

@@ -23,14 +23,14 @@ struct ToolEntry {
     Tool tool;
     Command command;
 };
-constexpr std::array kBrushes{ToolEntry{Icon::Voxel, "Voxel", "Draw freely", Tool::Pen, Command::Voxel},
+constexpr std::array kBrushes{ToolEntry{Icon::Voxel, "Voxel", "Draw freely", Tool::Voxel, Command::Voxel},
                               ToolEntry{Icon::Box, "Box", "Drag from corner to corner. Pull it onto a wall or other voxels to raise it", Tool::Box, Command::Box},
                               ToolEntry{Icon::Line, "Line", "Drag a line", Tool::Line, Command::Line},
                               ToolEntry{Icon::Face, "Face", "Click or pull a flat side", Tool::Face, Command::Face},
                               ToolEntry{Icon::Region, "Region", "Connected voxels of one color", Tool::Region, Command::Region},
                               ToolEntry{Icon::Stamp, "Stamp", "Place a drawing or a model", Tool::Stamp, Command::Stamp}};
 constexpr std::array kSelectors{ToolEntry{Icon::Area, "Area", "Drag on screen. Shift adds, Alt removes", Tool::SelectArea, Command::Area},
-                                ToolEntry{Icon::Linked, "Linked", "Connected voxels of one color", Tool::SelectRegion, Command::Linked},
+                                ToolEntry{Icon::Linked, "Linked", "Connected voxels of one color", Tool::SelectLinked, Command::Linked},
                                 ToolEntry{Icon::SameColor, "Color", "Every voxel of one color", Tool::SelectColor, Command::SameColor},
                                 ToolEntry{Icon::Move, "Move", "Drag the selected voxels inside the object", Tool::Move, Command::Move},
                                 ToolEntry{Icon::Pick, "Pick", "Take a color, or hold Alt", Tool::PickColor, Command::Pick}};
@@ -41,7 +41,7 @@ struct ActionEntry {
     Action action;
     Command command;
 };
-constexpr std::array kActions{ActionEntry{Icon::Add, "Add", "Add voxels", Action::Attach, Command::Add},
+constexpr std::array kActions{ActionEntry{Icon::Add, "Add", "Add voxels", Action::Add, Command::Add},
                               ActionEntry{Icon::Erase, "Erase", "Remove voxels", Action::Erase, Command::Erase},
                               ActionEntry{Icon::Paint, "Paint", "Recolor voxels", Action::Paint, Command::Paint},
                               ActionEntry{Icon::Script, "Script", "Let a formula fill the shape", Action::Script, Command::Script}};
@@ -222,7 +222,7 @@ void App::sculpt_tools() {
     };
     ImGui::SeparatorText("Brush");
     tiles(kBrushes);
-    if (b.tool == Tool::Pen || b.tool == Tool::Line) {
+    if (b.tool == Tool::Voxel || b.tool == Tool::Line) {
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::SliderInt("##size", &b.size, 1, 32, "Size %d", ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("Round", &b.ball);
@@ -231,13 +231,13 @@ void App::sculpt_tools() {
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::SliderInt("##depth", &b.depth, 1, 64, "Layers %d", ImGuiSliderFlags_AlwaysClamp);
     }
-    const bool draws = b.tool <= Tool::Region && (b.action == Action::Attach || b.action == Action::Paint);
+    const bool draws = b.tool <= Tool::Region && (b.action == Action::Add || b.action == Action::Paint);
     if (draws) {
-        bool pattern = b.fill == Fill::Pattern;
-        if (ImGui::Checkbox("Fill with stamp", &pattern)) b.fill = pattern ? Fill::Pattern : Fill::Color;
+        bool stamp = b.fill == Fill::Stamp;
+        if (ImGui::Checkbox("Fill with stamp", &stamp)) b.fill = stamp ? Fill::Stamp : Fill::Color;
         ImGui::SetItemTooltip("Repeat the stamp instead of using one color");
     }
-    if (b.tool == Tool::Stamp || (draws && b.fill == Fill::Pattern)) {
+    if (b.tool == Tool::Stamp || (draws && b.fill == Fill::Stamp)) {
         next_group();
         stamps_.controls(editor_, host_);
     }

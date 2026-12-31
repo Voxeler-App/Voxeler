@@ -14,26 +14,26 @@
 
 namespace vxl {
 
-enum class Tool { Pen, Box, Line, Face, Region, Stamp, SelectArea, SelectRegion, SelectColor, Move, PickColor, Object };
+enum class Tool { Voxel, Box, Line, Face, Region, Stamp, SelectArea, SelectLinked, SelectColor, Move, PickColor, Object };
 constexpr bool is_brush(Tool tool) { return tool <= Tool::Stamp; }
-constexpr bool leaves_trail(Tool tool) { return tool == Tool::Pen || tool == Tool::Stamp; }
-enum class Action { Attach, Erase, Paint, Script };
-enum class Fill { Color, Pattern };
+constexpr bool leaves_trail(Tool tool) { return tool == Tool::Voxel || tool == Tool::Stamp; }
+enum class Action { Add, Erase, Paint, Script };
+enum class Fill { Color, Stamp };
 enum class StampKind { Flat, Solid };
 
 struct BrushSettings {
-    Tool tool = Tool::Pen;
-    Action action = Action::Attach;
+    Tool tool = Tool::Voxel;
+    Action action = Action::Add;
     uint8_t color = 1;
     int size = 1;
     bool ball = false;
     int depth = 1;  // layers for the box tool
     std::array<bool, 3> mirror{};
     Fill fill = Fill::Color;
-    StampKind stamp_kind = StampKind::Flat;  // for the stamp tool and pattern fill
+    StampKind stamp_kind = StampKind::Flat;  // for the stamp tool and fill
     FlatStamp flat = starter_stamp();
-    ModelPtr pattern;
-    bool turn_stamp = true;  // stand the pattern on the face it is placed on
+    ModelPtr solid;
+    bool turn_stamp = true;  // stand the solid one on the face it is placed on
     std::shared_ptr<const Script> script;
     std::vector<float> script_values;
 };
@@ -55,7 +55,7 @@ struct BrushStroke {
     Vec3i end_normal;
     std::optional<Boxes> surface{};  // for the face and region tools
     Boxes shape{};
-    std::vector<Vec3i> trail{};  // where the pen or stamp has been
+    std::vector<Vec3i> trail{};  // where the brush has been
     std::optional<Patch> result{};
     std::optional<VoxelModel> marks{};  // the cells a script may change
     std::optional<VoxelModel> seen{};   // the base in the axes of the scene, for scripts
@@ -94,9 +94,9 @@ public:
 private:
     Rotation scene_to_model() const { return placed_.transform.rotation.transposed(); }
     Boxes tip() const;
-    Vec3i pattern_size() const;
-    Rotation pattern_turn(Vec3i normal) const;
-    VoxelModel pattern(const Rotation& turn) const;
+    Vec3i unturned_size() const;
+    Rotation stamp_turn(Vec3i normal) const;
+    VoxelModel stamp(const Rotation& turn) const;
     Print stamped(Vec3i anchor, Vec3i normal) const;
     // `seen` and the result are in the axes of the scene.
     VoxelModel script_result(const VoxelModel& seen, const VoxelModel* marks) const;

@@ -5,7 +5,7 @@
 //   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | fingers Y X (on a trackpad) | pinch SCALE | remember_view (for "expect moved": no, turned, aside, closer, away) | sign KEY TEXT (on the user's keyboard) | break_gpu (the next command fails, and all textures are damaged) | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
-//     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)|drawing (the last frame drew the view)
+//     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|solid|frame|view|title|samples|exporting|error|resting (nothing left to draw)|drawing (the last frame drew the view)
 // X and Y are window units, or percentages of the view ("50% 40%") or of the widget.
 // "@/" at the start of a path is the folder of the script.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
@@ -431,7 +431,7 @@ private:
         if (what == "undo") return e.can_undo() ? "yes" : "no";
         if (what == "tool") return e.brush.tool == Tool::Object ? "object" : (is_brush(e.brush.tool) ? "brush" : "selector");
         if (what == "holding") {
-            constexpr std::array kNames{"pen", "box", "line", "face", "region", "stamp", "area", "linked", "same_color", "move", "pick", "object"};
+            constexpr std::array kNames{"voxel", "box", "line", "face", "region", "stamp", "area", "linked", "same_color", "move", "pick", "object"};
             return kNames.at(static_cast<size_t>(e.brush.tool));
         }
         if (what == "moved") {
@@ -452,7 +452,7 @@ private:
         if (what == "bounds") return e.selected_bounds() ? text(e.selected_bounds()->lo) + " " + text(e.selected_bounds()->hi) : "none";
         if (what == "error") return app_->error().empty() ? "no" : "yes";
         if (what == "stamp") return std::to_string(std::accumulate(e.brush.flat.cells.begin(), e.brush.flat.cells.end(), 0));
-        if (what == "patterned") return e.brush.pattern ? text(e.brush.pattern->size()) : "none";
+        if (what == "solid") return e.brush.solid ? text(e.brush.solid->size()) : "none";
         if (what == "frames") return std::to_string(last_frame(e.document()) + 1);
         if (what == "frame") return std::to_string(e.frame());
         if (what == "name") return node_name(e.document(), e.selected_nodes().front());

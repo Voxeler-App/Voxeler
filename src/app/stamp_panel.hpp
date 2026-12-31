@@ -26,7 +26,7 @@ private:
     void solid_controls(Editor& editor, platform::Host& host);
 
     struct Picture {
-        ModelPtr pattern;
+        ModelPtr solid;
         Palette palette{};
         float width = 0.0f;
         std::vector<Face> faces;

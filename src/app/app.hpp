@@ -257,7 +257,7 @@ private:
     bool playing_ = false;
     double play_time_ = 0.0;
     float frames_per_second_ = 8.0f;
-    Tool last_brush_ = Tool::Pen;
+    Tool last_brush_ = Tool::Voxel;
 };
 
 }  // namespace vxl
