@@ -86,7 +86,7 @@ double Reducer::Error::at(const Point& p) const {
     return m[0] * x * x + 2 * m[1] * x * y + 2 * m[2] * x * z + 2 * m[3] * x + m[4] * y * y + 2 * m[5] * y * z + 2 * m[6] * y + m[7] * z * z + 2 * m[8] * z + m[9];
 }
 
-Reducer::Reducer(const TriangleMesh& mesh) : errors_(mesh.points.size()), ages_(mesh.points.size()), triangles_(mesh.triangles), gone_(mesh.triangles.size()), around_(mesh.points.size()), left_(mesh.triangles.size()) {
+Reducer::Reducer(const TriangleMesh& mesh, const StopFlag& stop) : stop_(stop), errors_(mesh.points.size()), ages_(mesh.points.size()), triangles_(mesh.triangles), gone_(mesh.triangles.size()), around_(mesh.points.size()), left_(mesh.triangles.size()) {
     points_.reserve(mesh.points.size());
     for (const Vec3f p : mesh.points) points_.push_back({p.x, p.y, p.z});
     for (uint32_t t = 0; t < triangles_.size(); ++t) {
@@ -205,7 +205,7 @@ void Reducer::apply(const Merge& m) {
 
 void Reducer::run(size_t target, double limit) {
     std::vector<Merge> refused;
-    while (left_ > target && !queue_.empty() && queue_.front().cost <= limit) {
+    while (!stop_ && left_ > target && !queue_.empty() && queue_.front().cost <= limit) {
         std::pop_heap(queue_.begin(), queue_.end(), std::greater<>{});
         const Merge m = queue_.back();
         queue_.pop_back();

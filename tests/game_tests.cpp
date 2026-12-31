@@ -4,6 +4,7 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
+#include <future>
 #include <map>
 #include <random>
 #include <set>
@@ -24,6 +25,8 @@ std::array<bool, 256> every_color() {
     std::fill(out.begin() + 1, out.end(), true);
     return out;
 }
+
+const StopFlag kNever{false};
 
 TriangleMesh around(const VoxelModel& m) { return surface_of(brickmap_of_model(m), every_color()); }
 
@@ -76,7 +79,7 @@ Document showing(VoxelModel m) { return with_model(new_document(m.size()), 0, st
 
 TEST_CASE("the exact shape needs no more triangles than its corners") {
     const VoxelModel cube = with_box(VoxelModel{{20, 20, 20}}, {2, 2, 2}, {17, 15, 9}, 3);
-    Reducer reducer(around(cube));
+    Reducer reducer(around(cube), kNever);
     CHECK(reducer.triangles() > 12);
     reducer.flatten();
     CHECK(reducer.triangles() == 12);
@@ -88,7 +91,7 @@ TEST_CASE("the exact shape needs no more triangles than its corners") {
         const TriangleMesh rough = around(m);
         CHECK(is_closed(rough));
         CHECK(volume_of(rough) == doctest::Approx(voxels(m)));
-        Reducer exact(rough);
+        Reducer exact(rough, kNever);
         exact.flatten();
         const TriangleMesh mesh = exact.mesh();
         CHECK(mesh.triangles.size() < rough.triangles.size());
@@ -100,7 +103,7 @@ TEST_CASE("the exact shape needs no more triangles than its corners") {
 
 TEST_CASE("reducing keeps the body closed and close to its shape") {
     const VoxelModel m = ball(40);
-    Reducer reducer(around(m));
+    Reducer reducer(around(m), kNever);
     reducer.flatten();
     const size_t exact = reducer.triangles();
     for (const size_t share : {2u, 8u, 32u}) {
@@ -124,10 +127,10 @@ TEST_CASE("every voxel side finds its color in the texture") {
         CAPTURE(texels);
         const VoxelModel m = noise(10, 0.4, 9);
         const BrickMap map = brickmap_of_model(m);
-        Reducer reducer(surface_of(map, every_color()));
+        Reducer reducer(surface_of(map, every_color()), kNever);
         reducer.flatten();
         const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
-        const Unwrapped flat = unwrap(sources, texels);
+        const Unwrapped flat = unwrap(sources, texels, kNever);
         const TexturedMesh& mesh = flat.meshes[0];
         std::map<std::pair<int, int>, size_t> owner;
         int checked = 0;
@@ -175,11 +178,11 @@ TEST_CASE("pieces of the texture do not overlap") {
         CAPTURE(triangles);
         const VoxelModel m = ball(side);
         const BrickMap map = brickmap_of_model(m);
-        Reducer reducer(surface_of(map, every_color()));
+        Reducer reducer(surface_of(map, every_color()), kNever);
         reducer.flatten();
         reducer.reduce_to(static_cast<size_t>(triangles));
         const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
-        check_no_overlap(unwrap(sources, texels));
+        check_no_overlap(unwrap(sources, texels, kNever));
     }
 }
 
@@ -191,16 +194,24 @@ TEST_CASE("objects far from the middle of the world keep their shape") {
         return doc;
     };
     const Document near = scene_of({{3, 3, 0}}), far = scene_of({{16777219, -16777213, 0}});
-    for (const bool separate : {false, true})
-        for (const Pivot pivot : {Pivot::Feet, Pivot::Center}) {
-            const GameOptions options{.separate = separate, .pivot = pivot};
-            const GameModel a = game_model(near, 0, options), b = game_model(far, 0, options);
-            CHECK(a.objects[0].levels[0].solid.points == b.objects[0].levels[0].solid.points);
-            CHECK(a.colors == b.colors);
-        }
-    CHECK(triangles_of(game_model(far, 0, {.pivot = Pivot::Scene}), 0) == triangles_of(game_model(near, 0, {}), 0));
-    CHECK_THROWS_AS(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {}), InvalidArgument);
-    CHECK(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {.separate = true}).objects.size() == 2);
+    for (const bool separate : {false, true}) {
+        const GameModel a = game_model(near, 0, {.separate = separate}, kNever), b = game_model(far, 0, {.separate = separate}, kNever);
+        CHECK(a.objects[0].levels[0].solid.points == b.objects[0].levels[0].solid.points);
+        CHECK(a.colors == b.colors);
+    }
+    CHECK_THROWS_AS(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {}, kNever), InvalidArgument);
+    CHECK(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {.separate = true}, kNever).objects.size() == 2);
+}
+
+TEST_CASE("work that nobody waits for stops soon") {
+    const Document doc = showing(ball(120));
+    StopFlag stop{false};
+    std::future<GameModel> made = std::async(std::launch::async, [&] { return game_model(doc, 0, {.levels = 5, .texels = 8}, stop); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    stop = true;
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_THROWS_AS(static_cast<void>(made.get()), Stopped);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }
 
 TEST_CASE("a texture that gets too large is refused before it is painted") {
@@ -211,9 +222,9 @@ TEST_CASE("a texture that gets too large is refused before it is painted") {
     };
     const auto start = std::chrono::steady_clock::now();
     const std::array too_wide{square(8200.0f)};
-    CHECK_THROWS_AS(unwrap(too_wide, 1), InvalidArgument);
+    CHECK_THROWS_AS(unwrap(too_wide, 1, kNever), InvalidArgument);
     const std::vector<TextureSource> too_many(10, square(3000.0f));
-    CHECK_THROWS_AS(unwrap(too_many, 1), InvalidArgument);
+    CHECK_THROWS_AS(unwrap(too_many, 1, kNever), InvalidArgument);
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(20));
 }
 
@@ -228,12 +239,12 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
     doc.materials = materials;
     doc = duplicate_linked(doc, flatten(doc, 0)[0].node, 0, {30, 0, 0}).doc;
 
-    const GameModel whole = game_model(doc, 0, {});
+    const GameModel whole = game_model(doc, 0, {}, kNever);
     REQUIRE(whole.objects.size() == 1);
     CHECK(whole.objects[0].places.size() == 1);
     CHECK_FALSE(whole.objects[0].levels[0].clear.indices.empty());
 
-    const GameModel apart = game_model(doc, 0, {.levels = 3, .separate = true});
+    const GameModel apart = game_model(doc, 0, {.levels = 3, .separate = true}, kNever);
     REQUIRE(apart.objects.size() == 1);
     REQUIRE(apart.objects[0].places.size() == 2);
     CHECK(apart.objects[0].places[0].name == "Object 1");
@@ -244,6 +255,21 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
     float low = 1e9f;
     for (const Vec3f p : apart.objects[0].levels[0].solid.points) low = std::min(low, p.z);
     CHECK(low == 0.0f);
+
+    // The scene shows the same, whatever the points are counted from.
+    const auto lowest = [](const GameModel& model) {
+        Vec3f low{1e9f, 1e9f, 1e9f};
+        for (const GameObject::Place& place : model.objects[0].places)
+            for (const Vec3f p : model.objects[0].levels[0].solid.points) low = min(low, p + place.at);
+        return low;
+    };
+    const GameModel centered = with_pivot(apart, Pivot::Center), as_in_scene = with_pivot(apart, Pivot::Scene);
+    CHECK(centered.objects[0].places[0].at - apart.objects[0].places[0].at == Vec3f{0.0f, 0.0f, 3.0f});
+    CHECK(as_in_scene.objects[0].places[0].at == to_float(flatten(doc, 0)[0].transform.translation));
+    CHECK(lowest(centered) == lowest(apart));
+    CHECK(lowest(as_in_scene) == lowest(apart));
+    CHECK(lowest(with_pivot(whole, Pivot::Scene)) == lowest(apart));
+    CHECK(lowest(with_pivot(whole, Pivot::Center)).z == -3.0f);
 
     const GameTextures t = textures_of(whole, doc.palette, *doc.materials);
     CHECK(std::any_of(t.color.pixels.begin(), t.color.pixels.end(), [](Rgba c) { return c.a < 100; }));
@@ -267,8 +293,8 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
     CHECK(std::any_of(shown.pixels.begin(), shown.pixels.end(), [](Rgba c) { return c.a == 255; }));
     CHECK(shown.at(0, 0).a == 0);
 
-    CHECK_THROWS_AS(game_model(new_document({4, 4, 4}), 0, {}), InvalidArgument);
-    CHECK_THROWS_AS(game_model(doc, 0, {.levels = 0}), InvalidArgument);
+    CHECK_THROWS_AS(game_model(new_document({4, 4, 4}), 0, {}, kNever), InvalidArgument);
+    CHECK_THROWS_AS(game_model(doc, 0, {.levels = 0}, kNever), InvalidArgument);
 }
 
 TEST_CASE("numbers in files are exact") {

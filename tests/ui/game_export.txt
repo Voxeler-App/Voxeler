@@ -47,3 +47,29 @@ expect error no
 press Close
 frames 20
 expect resting yes
+
+# Another setting while the last one is still at work, another pivot, and leaving in the middle of it.
+chord Command+Z
+press File
+press Export
+press For games...
+frames 1
+press 8##texels
+frames 1
+press 2##texels
+finish_export
+press Scene
+frames 2
+expect error no
+dialog again.glb
+press Save GLB...
+exists again.glb
+press 8##texels
+frames 1
+press Close
+frames 20
+expect resting yes
+press File
+press Export
+press For games...
+press 8##texels

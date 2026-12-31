@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "brickmap.hpp"
+#include "stop.hpp"
 
 namespace vxl {
 
@@ -22,7 +23,7 @@ TriangleMesh surface_of(const BrickMap& map, const std::array<bool, 256>& inside
 // Points stay on their grid while the shape does.
 class Reducer {
 public:
-    explicit Reducer(const TriangleMesh& mesh);
+    Reducer(const TriangleMesh& mesh, const StopFlag& stop);  // which leaves it as far as it is
     void flatten();  // drops what the shape does not need
     void reduce_to(size_t target);
     size_t triangles() const { return left_; }
@@ -51,6 +52,7 @@ private:
     void run(size_t target, double limit);
     std::vector<uint32_t> neighbors(uint32_t point) const;
 
+    const StopFlag& stop_;
     std::vector<Point> points_;
     std::vector<Error> errors_;
     std::vector<uint32_t> ages_;  // how often each point changed

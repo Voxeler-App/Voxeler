@@ -182,12 +182,13 @@ public:
     }
 
     // Connected triangles facing the same way. Where a piece would cover itself, another one begins.
-    std::vector<Piece> pieces(size_t source) const {
+    std::vector<Piece> pieces(size_t source, const StopFlag& stop) const {
         std::vector<Piece> out;
         std::vector<bool> placed(sides_.size());
         std::vector<uint32_t> reached, seen(sides_.size());
         for (uint32_t first = 0; first < sides_.size(); ++first) {
             if (placed[first]) continue;
+            go_on_unless(stop);
             Piece piece = framed(source, first, placed, seen);
             reached.assign(1, first);
             placed[first] = true;
@@ -427,7 +428,7 @@ private:
 };
 
 // Finds the smallest image that holds all pieces, and their places in it.
-std::pair<int, int> arrange(std::vector<Piece*>& pieces) {
+std::pair<int, int> arrange(std::vector<Piece*>& pieces, const StopFlag& stop) {
     std::sort(pieces.begin(), pieces.end(), [](const Piece* a, const Piece* b) {
         return std::tuple(std::max(a->width, a->height), a->width) > std::tuple(std::max(b->width, b->height), b->width);
     });
@@ -438,13 +439,17 @@ std::pair<int, int> arrange(std::vector<Piece*>& pieces) {
     while (static_cast<size_t>(width) * static_cast<size_t>(height) < taken) grow();
     for (; width <= kLargest; grow()) {
         Sheet sheet(width, height);
-        if (std::all_of(pieces.begin(), pieces.end(), [&](Piece* p) { return sheet.place(*p); })) return {width, height};
+        const auto place = [&](Piece* p) {
+            go_on_unless(stop);
+            return sheet.place(*p);
+        };
+        if (std::all_of(pieces.begin(), pieces.end(), place)) return {width, height};
     }
     throw too_large();
 }
 
 // Colors the texels of all pieces. Large ones are shared by several threads.
-void paint(const std::vector<Shape>& shapes, std::vector<Piece>& pieces) {
+void paint(const std::vector<Shape>& shapes, std::vector<Piece>& pieces, const StopFlag& stop) {
     struct Part {
         Piece* piece;
         size_t first, count;  // triangles
@@ -472,10 +477,12 @@ void paint(const std::vector<Shape>& shapes, std::vector<Piece>& pieces) {
         }
     }
     parallel_for(static_cast<int>(parts.size()), [&](int i) {
+        if (stop) return;
         const Part& part = parts[static_cast<size_t>(i)];
         shapes[part.piece->source].paint(*part.piece, std::span(part.piece->triangles).subspan(part.first, part.count), part.rows);
     });
     parallel_for(static_cast<int>(pieces.size()), [&](int i) {
+        if (stop) return;
         Piece& p = pieces[static_cast<size_t>(i)];
         shapes[p.source].paint_edges(p);
         p.covered.grow();
@@ -485,24 +492,25 @@ void paint(const std::vector<Shape>& shapes, std::vector<Piece>& pieces) {
 
 }  // namespace
 
-Unwrapped unwrap(std::span<const TextureSource> sources, int texels_per_voxel) {
+Unwrapped unwrap(std::span<const TextureSource> sources, int texels_per_voxel, const StopFlag& stop) {
     if (texels_per_voxel < 1) throw InvalidArgument("a voxel needs at least one texel");
     std::vector<Shape> shapes;
     std::vector<Piece> pieces;
     size_t covered = 0;
     for (size_t i = 0; i < sources.size(); ++i) {
         shapes.emplace_back(sources[i], texels_per_voxel);
-        for (Piece& p : shapes[i].pieces(i)) {
+        for (Piece& p : shapes[i].pieces(i, stop)) {
             covered += p.covered.count();
             if (covered > size_t{kLargest} * kLargest) throw too_large();
             pieces.push_back(std::move(p));
         }
     }
-    paint(shapes, pieces);
+    paint(shapes, pieces, stop);
+    go_on_unless(stop);
     std::vector<Piece*> order;
     for (Piece& p : pieces) order.push_back(&p);
     Unwrapped out;
-    std::tie(out.width, out.height) = arrange(order);
+    std::tie(out.width, out.height) = arrange(order, stop);
     out.colors.resize(static_cast<size_t>(out.width) * static_cast<size_t>(out.height));
     out.meshes.resize(sources.size());
     for (const Piece& p : pieces) {

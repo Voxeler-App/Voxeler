@@ -36,26 +36,33 @@ void GameWindow::open(const Document& doc, int frame) {
     made_.reset();
 }
 
+void GameWindow::take_in() {
+    std::optional<Made> made;
+    std::string problem;
+    try {
+        made = making_.get();
+    } catch (const std::exception& e) {
+        problem = e.what();
+    }
+    if (stop_) return;
+    made_ = std::move(made);
+    problem_ = problem;
+    drawn_.reset();
+    view_.level = std::min(view_.level, static_cast<size_t>(asked_->levels) - 1);
+}
+
 void GameWindow::keep_up() {
     if (!open_) return;
     if (making_.valid()) {
+        if (asked_ != options_) stop_ = true;
         if (making_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        problem_.clear();
-        drawn_.reset();
-        try {
-            made_ = making_.get();
-        } catch (const std::exception& e) {
-            made_.reset();
-            problem_ = e.what();
-        }
-        // Of the scene before, when the window was closed and opened again meanwhile.
-        if (!asked_) made_.reset();
-        else view_.level = std::min(view_.level, static_cast<size_t>(asked_->levels) - 1);
+        take_in();
     }
     if (asked_ == options_) return;
     asked_ = options_;
-    making_ = std::async(std::launch::async, [doc = doc_, frame = frame_, options = options_] {
-        GameModel model = game_model(doc, frame, options);
+    stop_ = false;
+    making_ = std::async(std::launch::async, [doc = doc_, frame = frame_, options = options_, &stop = stop_] {
+        GameModel model = game_model(doc, frame, options, stop);
         GameTextures textures = textures_of(model, doc.palette, *doc.materials);
         return Made{std::move(model), std::move(textures)};
     });
@@ -95,7 +102,7 @@ void GameWindow::settings() {
     choices("Texture pixels per voxel", std::array{std::pair{"1##texels", 1}, std::pair{"2##texels", 2}, std::pair{"4##texels", 4}, std::pair{"8##texels", 8}}, options_.texels);
     choices("Objects", std::array{std::pair{"One mesh", false}, std::pair{"Separate", true}}, options_.separate);
     ImGui::SetItemTooltip("Copies of an object share one mesh");
-    choices("Pivot", std::array{std::pair{"Feet", Pivot::Feet}, std::pair{"Center##pivot", Pivot::Center}, std::pair{"Scene", Pivot::Scene}}, options_.pivot);
+    choices("Pivot", std::array{std::pair{"Feet", Pivot::Feet}, std::pair{"Center##pivot", Pivot::Center}, std::pair{"Scene", Pivot::Scene}}, pivot_);
     ImGui::TextUnformatted("Size of a voxel");
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloat("##voxel", &voxel_size_, 0.001f, 0.001f, 100.0f, "%.3f m", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
@@ -138,6 +145,7 @@ GameWindow::Save GameWindow::draw(UiBackend& ui) {
     ImGui::EndDisabled();
     if (ImGui::Button("Close", {-1.0f, 0.0f}) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
         open_ = false;
+        stop_ = true;
         made_.reset();
         doc_ = {};
         ImGui::CloseCurrentPopup();

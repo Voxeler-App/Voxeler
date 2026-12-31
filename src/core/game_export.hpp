@@ -7,14 +7,11 @@
 
 namespace vxl {
 
-enum class Pivot { Feet, Center, Scene };  // middle of the underside, middle, or the scene's own origin
-
 struct GameOptions {
     float detail = 1.0f;  // share of the triangles the exact shape needs
     int levels = 1;       // each with half the triangles of the one before
     int texels = 1;       // per voxel
     bool separate = false;  // keep the objects of the scene apart
-    Pivot pivot = Pivot::Feet;
     friend bool operator==(const GameOptions&, const GameOptions&) = default;
 };
 
@@ -30,15 +27,21 @@ struct GameObject {
     };
     std::vector<Place> places;  // where the scene shows it
     std::vector<GameLevel> levels;
+    Vec3f scene_pivot;
 };
 struct GameModel {
     std::vector<GameObject> objects;
     int width = 0, height = 0;    // of the textures
     std::vector<uint8_t> colors;  // of each texel
     size_t plain_triangles = 0;   // two for each visible side of a voxel
+    bool separate = false;
 };
-// What the scene shows at this frame. Copies of an object share their mesh.
-GameModel game_model(const Document& doc, int frame, const GameOptions& options);
+// What the scene shows at this frame, each object around the middle of its underside. Copies of an object share their mesh.
+GameModel game_model(const Document& doc, int frame, const GameOptions& options, const StopFlag& stop);
+
+enum class Pivot { Feet, Center, Scene };  // middle of the underside, middle, or the scene's own origin
+// `model` is one from above.
+GameModel with_pivot(GameModel model, Pivot pivot);
 size_t triangles_of(const GameModel& model, size_t level);
 
 struct GameTextures {

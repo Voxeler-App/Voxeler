@@ -25,8 +25,8 @@ double area_of(const TriangleMesh& mesh) {
     return sum;
 }
 
-std::vector<TriangleMesh> levels_of(const TriangleMesh& surface, const GameOptions& options) {
-    Reducer reducer(surface);
+std::vector<TriangleMesh> levels_of(const TriangleMesh& surface, const GameOptions& options, const StopFlag& stop) {
+    Reducer reducer(surface, stop);
     reducer.flatten();
     const auto exact = static_cast<double>(reducer.triangles());
     std::vector<TriangleMesh> out;
@@ -37,19 +37,31 @@ std::vector<TriangleMesh> levels_of(const TriangleMesh& surface, const GameOptio
     return out;
 }
 
-Vec3f pivot_of(Vec3f low, Vec3f high, Vec3f scene, Pivot pivot) {
-    const Vec3f middle = (low + high) * 0.5f;
-    if (pivot == Pivot::Scene) return scene;
-    return pivot == Pivot::Center ? middle : Vec3f{middle.x, middle.y, low.z};
+std::pair<Vec3f, Vec3f> bounds_of(const GameObject& object) {
+    Vec3f low{1e30f, 1e30f, 1e30f}, high = -low;
+    for (const TexturedMesh* mesh : {&object.levels.front().solid, &object.levels.front().clear})
+        for (const Vec3f p : mesh->points) {
+            low = min(low, p);
+            high = max(high, p);
+        }
+    return {low, high};
+}
+
+void move_pivot(GameObject& object, Vec3f to) {
+    for (GameLevel& level : object.levels)
+        for (TexturedMesh* mesh : {&level.solid, &level.clear})
+            for (Vec3f& p : mesh->points) p = p - to;
+    object.scene_pivot = object.scene_pivot - to;
 }
 
 std::string name_of_level(const std::string& name, size_t level) { return name + "_LOD" + std::to_string(level); }
 
 }  // namespace
 
-GameModel game_model(const Document& doc, int frame, const GameOptions& options) {
+GameModel game_model(const Document& doc, int frame, const GameOptions& options, const StopFlag& stop) {
     if (options.levels < 1 || options.levels > 8) throw InvalidArgument("levels of detail must be 1 to 8");
     GameModel out;
+    out.separate = options.separate;
     std::vector<BrickMap> maps;
     std::vector<Instance> shown = flatten(doc, frame);
     std::erase_if(shown, [](const Instance& i) { return !i.visible; });
@@ -70,7 +82,7 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options)
             out.objects[object].places.push_back({names.at(i.node), to_float(at)});
         }
     } else if (!shown.empty()) {
-        out.objects.push_back({{{"model", {}}}, {}});
+        out.objects.push_back({{{"model", {}}}, {}, {}});
         maps.push_back(brickmap_of_instances(doc, shown));
     }
 
@@ -92,8 +104,9 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options)
         part.clear = n % 2 == 1;
         const TriangleMesh surface = surface_of(maps[part.object], part.clear ? clear : solid);
         areas[n] = area_of(surface);
-        part.levels = levels_of(surface, options);
+        part.levels = levels_of(surface, options, stop);
     });
+    go_on_unless(stop);
 
     std::vector<TextureSource> sources;
     for (Part& part : parts) {
@@ -103,7 +116,7 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options)
         for (TriangleMesh& mesh : part.levels) sources.push_back({std::move(mesh), &maps[part.object], part.clear ? clear : solid});
     }
     if (std::all_of(sources.begin(), sources.end(), [](const TextureSource& s) { return s.mesh.triangles.empty(); })) throw InvalidArgument("there is nothing visible to export");
-    Unwrapped flat = unwrap(sources, options.texels);
+    Unwrapped flat = unwrap(sources, options.texels, stop);
     out.width = flat.width;
     out.height = flat.height;
     out.colors = std::move(flat.colors);
@@ -115,21 +128,26 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options)
     }
     for (size_t i = 0; i < out.objects.size(); ++i) {
         GameObject& object = out.objects[i];
-        Vec3f low{1e30f, 1e30f, 1e30f}, high = -low;
-        for (const TexturedMesh* mesh : {&object.levels.front().solid, &object.levels.front().clear})
-            for (const Vec3f p : mesh->points) {
-                low = min(low, p);
-                high = max(high, p);
-            }
-        const Vec3f origin = to_float(maps[i].origin), pivot = pivot_of(low, high, -origin, options.pivot);
-        for (GameLevel& level : object.levels)
-            for (TexturedMesh* mesh : {&level.solid, &level.clear})
-                for (Vec3f& p : mesh->points) p = p - pivot;
+        const auto [low, high] = bounds_of(object);
+        const Vec3f origin = to_float(maps[i].origin), feet{(low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f, low.z};
+        object.scene_pivot = -origin;
+        move_pivot(object, feet);
         if (!options.separate) continue;
-        for (GameObject::Place& place : object.places) place.at = place.at + origin + pivot;
+        for (GameObject::Place& place : object.places) place.at = place.at + origin + feet;
     }
     std::erase_if(out.objects, [](const GameObject& o) { return o.levels.front().triangles() == 0; });
     return out;
+}
+
+GameModel with_pivot(GameModel model, Pivot pivot) {
+    if (pivot == Pivot::Feet) return model;
+    for (GameObject& object : model.objects) {
+        const Vec3f to = pivot == Pivot::Scene ? object.scene_pivot : Vec3f{0.0f, 0.0f, bounds_of(object).second.z * 0.5f};
+        move_pivot(object, to);
+        if (!model.separate) continue;
+        for (GameObject::Place& place : object.places) place.at = place.at + to;
+    }
+    return model;
 }
 
 size_t triangles_of(const GameModel& model, size_t level) {

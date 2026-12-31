@@ -27,6 +27,6 @@ struct Unwrapped {
 };
 
 // Lays the surfaces out flat in one image, without overlaps, and fills it with the colors of the nearest voxels.
-Unwrapped unwrap(std::span<const TextureSource> sources, int texels_per_voxel);
+Unwrapped unwrap(std::span<const TextureSource> sources, int texels_per_voxel, const StopFlag& stop);
 
 }  // namespace vxl
