@@ -152,6 +152,24 @@ TEST_CASE("furnace: white surfaces in uniform light are invisible") {
     }
 }
 
+TEST_CASE("glass and wax on the ground show the ground through them") {
+    const Material glass{.kind = MaterialKind::Glass, .roughness = 0.0f, .transparency = 1.0f, .refraction = 1.0f, .density = 0.0f};
+    const Material wax{.kind = MaterialKind::Wax, .roughness = 0.0f, .refraction = 1.0f, .density = 0.01f};
+    const auto light = [](const Material& material, float ground) {
+        Scene s = white_cube(material);
+        s.model = with_box(VoxelModel({16, 16, 8}), {0, 0, 0}, {15, 15, 1}, 1);
+        s.settings.ground = true;
+        s.settings.ground_color = {ground, ground, ground};
+        s.camera = {{8.0f, 8.0f, 1.0f}, 0.4f, 0.9f, 60.0f, 4.0f};
+        return center_light(s, 32, 12, 256).x;
+    };
+    CHECK(light(glass, 0.0f) < 0.001f);
+    CHECK(light(glass, 1.0f) == doctest::Approx(1.0f).epsilon(0.01f));
+    // Wax sends some light back by itself.
+    CHECK(light(wax, 0.0f) < 0.4f);
+    CHECK(light(wax, 1.0f) == doctest::Approx(1.0f).epsilon(0.02f));
+}
+
 TEST_CASE("light passes through wax, less so where it is thick") {
     // Lit from behind only.
     const auto glow = [](MaterialKind kind, float density) {
@@ -252,6 +270,20 @@ TEST_CASE("furnace: white fog in uniform light is invisible") {
         s.sky = {32, 16, std::vector<float>(32 * 16 * 3, 1.0f)};
     }
     CHECK(center_light(s, 64, 24, 256).y == doctest::Approx(1.0f).epsilon(0.01f));
+}
+
+TEST_CASE("thin fog does not darken the underside of an object") {
+    for (const SkyKind sky : {SkyKind::Image, SkyKind::Uniform}) {
+        Scene s = white_cube({});
+        s.model = with_box(VoxelModel({16, 16, 8}), {0, 0, 0}, {15, 15, 3}, 1);
+        s.settings.sky = sky;
+        if (sky == SkyKind::Image) s.sky = {32, 16, std::vector<float>(32 * 16 * 3, 1.0f)};
+        else s.settings.sun_intensity = 1.0f, s.settings.sun_elevation = -60.0f;
+        s.camera = {{8.0f, 8.0f, 0.0f}, 0.4f, -0.9f, 60.0f, 4.0f};
+        const float clear = center_light(s, 32, 12, 256).x;
+        s.settings.fog = 0.01f;
+        CHECK(center_light(s, 32, 12, 256).x == doctest::Approx(clear).epsilon(0.01f));
+    }
 }
 
 TEST_CASE("absorbing fog dims the sky by its analytic depth") {

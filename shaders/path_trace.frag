@@ -129,6 +129,7 @@ FogSpan fog_span(vec3 origin, vec3 direction, float reach) {
 float fog_depth(vec3 origin, vec3 direction, float reach) {
     if (fog.w <= 0.0) return 0.0;
     FogSpan f = fog_span(origin, direction, reach);
+    if (f.end <= f.start) return 0.0;
     float slope = direction.z / fog_shape.x, bend = slope * (f.end - f.start);
     if (abs(bend) < 1e-3) return f.density * (f.end - f.start) * (1.0 - 0.5 * bend);
     return (f.density - fog.w * exp(-(origin.z + direction.z * f.end) / fog_shape.x)) / slope;
@@ -188,10 +189,11 @@ bool find_surface(vec3 origin, vec3 direction, ivec3 cell, bool has_cell, out Su
     Hit hit;
     bool found = has_cell ? march(brick_index, brick_atlas, origin, direction, cell, vec3(0.0), 0.0, bricks.xyz, hit) : trace(brick_index, brick_atlas, origin, direction, bricks.xyz, hit);
     if (found) s = Surface(origin + direction * hit.t, hit.normal, hit.cell + ivec3(hit.normal), hit.cell, hit.color, hit.t, true);
-    if (counters.w == 1 && direction.z < 0.0 && origin.z > 0.0) {
-        float t = -origin.z / direction.z;
+    // Rays that leave the underside of glass or wax on the ground start a rounding error above or below it.
+    if (counters.w == 1 && direction.z < 0.0 && origin.z > -1e-2) {
+        float t = max(-origin.z / direction.z, 0.0);
         if (!found || t < s.distance) {
-            s = Surface(vec3((origin + direction * t).xy, 1e-3), vec3(0.0, 0.0, 1.0), ivec3(0), ivec3(0), GROUND, t, false);
+            s = Surface(vec3((origin + direction * t).xy, 0.0), vec3(0.0, 0.0, 1.0), ivec3(0), ivec3(0), GROUND, t, false);
             found = true;
         }
     }

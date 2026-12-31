@@ -76,11 +76,10 @@ bool trace(usampler3D brick_index, usampler3D brick_atlas, vec3 origin, vec3 dir
     vec3 near = min(a, b), far = max(a, b);
     float enter = max(max(near.x, near.y), max(near.z, 0.0));
     if (enter >= min(far.x, min(far.y, far.z))) return false;
+    // Rays from the ground start right on a side of the grid. Those from within have crossed none.
+    int axis = near.x == enter ? 0 : (near.y == enter ? 1 : (near.z == enter ? 2 : -1));
     vec3 normal = vec3(0.0);
-    if (enter > 0.0) {
-        int axis = near.x == enter ? 0 : (near.y == enter ? 1 : 2);
-        normal[axis] = direction[axis] > 0.0 ? -1.0 : 1.0;
-    }
+    if (axis >= 0) normal[axis] = direction[axis] > 0.0 ? -1.0 : 1.0;
     ivec3 cell = clamp(ivec3(floor(origin + direction * enter)), ivec3(0), bricks * 8 - 1);
     return march(brick_index, brick_atlas, origin, direction, cell, normal, enter, bricks, hit);
 }
