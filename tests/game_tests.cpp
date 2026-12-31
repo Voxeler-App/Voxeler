@@ -191,14 +191,14 @@ TEST_CASE("objects far from the middle of the world keep their shape") {
         for (const Vec3i at : places) doc = add_instance(doc, m, at).doc;
         return doc;
     };
-    const Document near = scene_of({{3, 3, 0}}), far = scene_of({{16777219, -16777213, 0}});
+    const Document near = scene_of({{3, 3, 0}}), far = scene_of({{16777216, -16777213, 0}});
     for (const bool separate : {false, true}) {
         const GameModel a = game_model(near, 0, {.separate = separate}, kNever), b = game_model(far, 0, {.separate = separate}, kNever);
         CHECK(a.objects[0].levels[0].solid.points == b.objects[0].levels[0].solid.points);
         CHECK(a.colors == b.colors);
     }
-    CHECK_THROWS_AS(game_model(scene_of({{0, 0, 0}, {17000000, 0, 0}}), 0, {}, kNever), InvalidArgument);
-    CHECK(game_model(scene_of({{0, 0, 0}, {17000000, 0, 0}}), 0, {.separate = true}, kNever).objects.size() == 2);
+    CHECK_THROWS_AS(game_model(scene_of({{-8500000, 0, 0}, {8500000, 0, 0}}), 0, {}, kNever), InvalidArgument);
+    CHECK(game_model(scene_of({{-8500000, 0, 0}, {8500000, 0, 0}}), 0, {.separate = true}, kNever).objects.size() == 2);
 }
 
 TEST_CASE("work that nobody waits for stops") {

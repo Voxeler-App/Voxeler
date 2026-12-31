@@ -274,4 +274,5 @@ Document document_from_voxels(std::span<const ColoredVoxel> voxels) {
     doc.palette = q.palette;
     return add_instance(doc, std::move(model), {0, 0, extent.z / 2}).doc;
 }
+
 }  // namespace vxl
