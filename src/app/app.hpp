@@ -173,6 +173,8 @@ private:
     void brush_overlay(const Ray& ray);
     void outline_box(Vec3f low, Vec3f high, unsigned color, float thickness);
     const std::optional<Box>& selection_box();
+    const std::optional<Box>& selected_bounds();
+    void drag_nodes(Vec3i delta);
     // The handles for moving objects, on screen.
     struct Arrow {
         ImVec2 from, to;
@@ -311,6 +313,7 @@ private:
     int drag_axis_ = -1;
     Vec3f drag_anchor_{};
     float drag_offset_ = 0.0f;
+    Vec3i dragged_by_{};
     Combine combine_ = Combine::Replace;
 
     // What the GPU holds, to skip work when nothing visible changed.
@@ -342,8 +345,8 @@ private:
         friend bool operator==(const SculptShot&, const SculptShot&) = default;
     };
     std::optional<SculptShot> shown_;  // what the view texture holds, unless a render does
-    std::optional<Box> selection_box_;
-    int selection_box_for_ = -1;
+    std::optional<Box> selection_box_, selected_bounds_;
+    int selection_box_for_ = -1, selected_bounds_for_ = -1;
 
     LiveRender live_{device_, renderer_};
     bool refining_ = false;

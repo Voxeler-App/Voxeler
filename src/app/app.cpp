@@ -555,7 +555,8 @@ void App::press_left(const Ray& ray) {
 
 void App::press_object(const Ray& ray) {
     const ImGuiIO& io = ImGui::GetIO();
-    const auto bounds = editor_.selected_bounds();
+    const auto bounds = selected_bounds();
+    dragged_by_ = {};
     drag_axis_ = bounds ? hovered_axis(arrows_on(*bounds)) : -1;
     if (drag_axis_ >= 0) {
         drag_anchor_ = to_float(bounds->lo + bounds->hi) * 0.5f;
@@ -627,7 +628,7 @@ void App::view_input(bool hovered) {
         case Drag::NodesOnAxis: {
             const Vec3i axis = unit_axis(drag_axis_);
             const float moved = distance_along_axis(drag_anchor_, to_float(axis), ray) - drag_offset_;
-            editor_.draft_move_nodes(axis * static_cast<int>(std::lround(moved)));
+            drag_nodes(axis * static_cast<int>(std::lround(moved)));
             break;
         }
         case Drag::NodesOnGround: {
@@ -635,7 +636,7 @@ void App::view_input(bool hovered) {
             if (dragged && std::abs(ray.direction.z) > 1e-3f) {
                 const float t = (drag_anchor_.z - ray.origin.z) / ray.direction.z;
                 const Vec3f moved = ray.origin + ray.direction * t - drag_anchor_;
-                if (t > 0.0f) editor_.draft_move_nodes({static_cast<int>(std::lround(moved.x)), static_cast<int>(std::lround(moved.y)), 0});
+                if (t > 0.0f) drag_nodes({static_cast<int>(std::lround(moved.x)), static_cast<int>(std::lround(moved.y)), 0});
             }
             break;
         }
@@ -654,6 +655,13 @@ void App::view_input(bool hovered) {
     }
 }
 
+// Changes the scene for every cell, not for every frame.
+void App::drag_nodes(Vec3i delta) {
+    if (delta == dragged_by_) return;
+    dragged_by_ = delta;
+    editor_.draft_move_nodes(delta);
+}
+
 void App::outline_box(Vec3f low, Vec3f high, unsigned color, float thickness) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     std::array<ScreenPoint, 8> p;
@@ -669,6 +677,14 @@ const std::optional<Box>& App::selection_box() {
         selection_box_for_ = editor_.revision();
     }
     return selection_box_;
+}
+
+const std::optional<Box>& App::selected_bounds() {
+    if (selected_bounds_for_ != editor_.revision()) {
+        selected_bounds_ = editor_.selected_bounds();
+        selected_bounds_for_ = editor_.revision();
+    }
+    return selected_bounds_;
 }
 
 void App::view_overlay() {
@@ -737,7 +753,7 @@ void App::brush_overlay(const Ray& ray) {
 }
 
 void App::object_overlay() {
-    const auto bounds = editor_.selected_bounds();
+    const auto& bounds = selected_bounds();
     if (!bounds) return;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     outline_box(to_float(bounds->lo), to_float(bounds->hi), kAccentLine, 1.6f);
