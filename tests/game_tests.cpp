@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <random>
@@ -149,14 +150,7 @@ TEST_CASE("every voxel side finds its color in the texture") {
     }
 }
 
-TEST_CASE("pieces of the texture do not overlap") {
-    const VoxelModel m = ball(24);
-    const BrickMap map = brickmap_of_model(m);
-    Reducer reducer(surface_of(map, every_color()));
-    reducer.flatten();
-    reducer.reduce_to(reducer.triangles() / 3);
-    const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
-    const Unwrapped flat = unwrap(sources, 3);
+void check_no_overlap(const Unwrapped& flat) {
     const TexturedMesh& mesh = flat.meshes[0];
     std::set<std::pair<int, int>> taken;
     for (size_t i = 0; i < mesh.indices.size(); i += 3) {
@@ -173,6 +167,34 @@ TEST_CASE("pieces of the texture do not overlap") {
             }
     }
     CHECK(taken.size() > 500);
+}
+
+TEST_CASE("pieces of the texture do not overlap") {
+    // The rough shape has places without a voxel near them.
+    for (const auto& [side, triangles, texels] : {std::tuple{24, 1000, 3}, {80, 8, 1}}) {
+        CAPTURE(triangles);
+        const VoxelModel m = ball(side);
+        const BrickMap map = brickmap_of_model(m);
+        Reducer reducer(surface_of(map, every_color()));
+        reducer.flatten();
+        reducer.reduce_to(static_cast<size_t>(triangles));
+        const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
+        check_no_overlap(unwrap(sources, texels));
+    }
+}
+
+TEST_CASE("a texture that gets too large is refused before it is painted") {
+    const BrickMap map = brickmap_of_model(solid({1, 1, 1}, 1));
+    const auto square = [&](float side) {
+        const TriangleMesh mesh{{{0, 0, 0}, {side, 0, 0}, {side, side, 0}, {0, side, 0}}, {{0, 1, 2}, {0, 2, 3}}};
+        return TextureSource{mesh, &map, every_color()};
+    };
+    const auto start = std::chrono::steady_clock::now();
+    const std::array too_wide{square(8200.0f)};
+    CHECK_THROWS_AS(unwrap(too_wide, 1), InvalidArgument);
+    const std::vector<TextureSource> too_many(10, square(3000.0f));
+    CHECK_THROWS_AS(unwrap(too_many, 1), InvalidArgument);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(20));
 }
 
 TEST_CASE("game models: objects, copies, pivots, glass and glow") {

@@ -4,8 +4,10 @@
 #include <bit>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 #include "parallel.hpp"
 
@@ -47,24 +49,73 @@ bool covers(Flat a, Flat b, Flat p) {
 
 using FlatTriangle = std::array<Flat, 3>;
 
-// Calls f(x, y) for each texel whose center is inside.
-template <typename F>
-void for_each_center(const FlatTriangle& t, const F& f) {
-    const auto [left, right] = std::minmax({t[0].x, t[1].x, t[2].x});
+struct Rows {
+    int first = 0, end = 0;
+};
+Rows rows_of(const FlatTriangle& t) {
     const auto [low, high] = std::minmax({t[0].y, t[1].y, t[2].y});
-    for (int y = static_cast<int>(std::floor(low)); y < static_cast<int>(std::ceil(high)); ++y)
-        for (int x = static_cast<int>(std::floor(left)); x < static_cast<int>(std::ceil(right)); ++x) {
+    return {static_cast<int>(std::floor(low)), static_cast<int>(std::ceil(high))};
+}
+
+// Calls f(x, y) for each texel in these rows whose center is inside.
+template <typename F>
+void for_each_center(const FlatTriangle& t, Rows rows, const F& f) {
+    for (int y = rows.first; y < rows.end; ++y) {
+        double left = 1e30, right = -1e30;
+        for (size_t i = 0; i < 3; ++i) {
+            const Flat a = t[i], b = t[(i + 1) % 3];
+            if (a.y == b.y || y + 0.5 < std::min(a.y, b.y) || y + 0.5 > std::max(a.y, b.y)) continue;
+            const double x = a.x + (b.x - a.x) * (y + 0.5 - a.y) / (b.y - a.y);
+            left = std::min(left, x), right = std::max(right, x);
+        }
+        if (left > right) continue;
+        for (int x = static_cast<int>(std::floor(left)) - 1; x <= static_cast<int>(std::floor(right)) + 1; ++x) {
             const Flat p{x + 0.5, y + 0.5};
             if (covers(t[0], t[1], p) && covers(t[1], t[2], p) && covers(t[2], t[0], p)) f(x, y);
         }
+    }
 }
+template <typename F>
+void for_each_center(const FlatTriangle& t, const F& f) { for_each_center(t, rows_of(t), f); }
+
+InvalidArgument too_large() { return InvalidArgument("the texture would be larger than " + std::to_string(kLargest) + " pixels. Lower the pixels per voxel or the detail, or export fewer objects."); }
+
+// One bit for each texel, 64 to a word.
+class Bits {
+public:
+    Bits() = default;
+    Bits(int width, int height) : words_((static_cast<size_t>(width) + 63) / 64), rows_(words_ * static_cast<size_t>(height)) {}
+
+    std::span<const uint64_t> row(size_t y) const { return std::span(rows_).subspan(y * words_, words_); }
+    bool at(int x, int y) const { return (rows_[word(x, y)] >> (x % 64) & 1) != 0; }
+    void set(int x, int y) { rows_[word(x, y)] |= uint64_t{1} << (x % 64); }
+    size_t count() const {
+        return std::accumulate(rows_.begin(), rows_.end(), size_t{0}, [](size_t sum, uint64_t bits) { return sum + static_cast<size_t>(std::popcount(bits)); });
+    }
+    // Takes in the texels around those that are set. None of them may lie at the border.
+    void grow() {
+        std::vector<uint64_t> wide(rows_.size());
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const size_t w = i % words_;
+            wide[i] = rows_[i] | rows_[i] << 1 | rows_[i] >> 1 | (w > 0 ? rows_[i - 1] >> 63 : 0) | (w + 1 < words_ ? rows_[i + 1] << 63 : 0);
+        }
+        for (size_t i = 0; i < rows_.size(); ++i) rows_[i] = wide[i] | (i >= words_ ? wide[i - words_] : 0) | (i + words_ < rows_.size() ? wide[i + words_] : 0);
+    }
+
+private:
+    size_t word(int x, int y) const { return static_cast<size_t>(y) * words_ + static_cast<size_t>(x) / 64; }
+
+    size_t words_ = 0;
+    std::vector<uint64_t> rows_;
+};
 
 struct Piece {
     size_t source = 0, side = 0;
     std::vector<uint32_t> triangles;
-    int left = 0, low = 0, width = 0, height = 0;  // in texels, before it gets its place
-    std::vector<uint8_t> colors;                   // bottom row first, 0 outside of the surface
-    int x = 0, y = 0;                              // its place, gap included
+    int left = 0, low = 0, width = 0, height = 0;  // in texels with the gap, before it gets its place
+    Bits covered;                                  // by the surface, bottom row first. Later also the gap
+    std::vector<uint8_t> colors;                   // 0 outside of the surface, and where no voxel is near
+    int x = 0, y = 0;                              // its place
 };
 
 class Shape {
@@ -100,17 +151,16 @@ public:
     std::vector<Piece> pieces(size_t source) const {
         std::vector<Piece> out;
         std::vector<bool> placed(sides_.size());
-        std::vector<uint32_t> reached;
+        std::vector<uint32_t> reached, seen(sides_.size());
         for (uint32_t first = 0; first < sides_.size(); ++first) {
             if (placed[first]) continue;
-            Piece piece = framed(source, first, placed);
-            std::vector<bool> used(static_cast<size_t>(piece.width) * static_cast<size_t>(piece.height));
+            Piece piece = framed(source, first, placed, seen);
             reached.assign(1, first);
             placed[first] = true;
-            take(piece, first, used);
+            take(piece, first);
             for (size_t i = 0; i < reached.size(); ++i)
                 for (const uint32_t next : beside_[reached[i]]) {
-                    if (placed[next] || !take(piece, next, used)) continue;
+                    if (placed[next] || !take(piece, next)) continue;
                     placed[next] = true;
                     reached.push_back(next);
                 }
@@ -120,18 +170,16 @@ public:
         return out;
     }
 
-    void paint(Piece& piece) const {
-        piece.colors.assign(static_cast<size_t>(piece.width) * static_cast<size_t>(piece.height), 0);
-        const auto paint_at = [&](uint32_t t, const FlatTriangle& f, Flat p) {
-            const int x = std::clamp(static_cast<int>(std::floor(p.x)) - piece.left, 0, piece.width - 1), y = std::clamp(static_cast<int>(std::floor(p.y)) - piece.low, 0, piece.height - 1);
-            uint8_t& to = piece.colors[static_cast<size_t>(y) * static_cast<size_t>(piece.width) + static_cast<size_t>(x)];
-            if (to == 0) to = color_near(on_surface(t, f, p), normals_[t]);
-        };
-        for (const uint32_t t : piece.triangles) {
+    // Some rows of some triangles. Each texel has its center in only one triangle, so several threads can share a piece.
+    void paint(Piece& piece, std::span<const uint32_t> triangles, Rows rows) const {
+        for (const uint32_t t : triangles) {
             const FlatTriangle f = flat(t);
-            for_each_center(f, [&](int x, int y) { paint_at(t, f, {x + 0.5, y + 0.5}); });
+            const Rows own = rows_of(f);
+            for_each_center(f, {std::max(rows.first, own.first), std::min(rows.end, own.end)}, [&](int x, int y) { paint_at(piece, x - piece.left, y - piece.low, t, f, {x + 0.5, y + 0.5}); });
         }
-        // Slivers between the centers.
+    }
+    // Slivers between the centers, after all of them have their colors.
+    void paint_edges(Piece& piece) const {
         for (const uint32_t t : piece.triangles) {
             const FlatTriangle f = flat(t);
             const Flat middle{(f[0].x + f[1].x + f[2].x) / 3.0, (f[0].y + f[1].y + f[2].y) / 3.0};
@@ -141,17 +189,26 @@ public:
                 for (int s = 0; s <= steps; ++s) {
                     const double along = static_cast<double>(s) / steps;
                     const Flat p{a.x + (b.x - a.x) * along, a.y + (b.y - a.y) * along};
-                    paint_at(t, f, {p.x + (middle.x - p.x) * 1e-3, p.y + (middle.y - p.y) * 1e-3});
+                    const Flat in{p.x + (middle.x - p.x) * 1e-3, p.y + (middle.y - p.y) * 1e-3};
+                    const int x = std::clamp(static_cast<int>(std::floor(in.x)) - piece.left, kGap, piece.width - kGap - 1), y = std::clamp(static_cast<int>(std::floor(in.y)) - piece.low, kGap, piece.height - kGap - 1);
+                    if (piece.covered.at(x, y)) continue;
+                    piece.covered.set(x, y);
+                    paint_at(piece, x, y, t, f, in);
                 }
             }
         }
     }
 
 private:
-    // The size all reachable triangles would need.
-    Piece framed(size_t source, uint32_t first, const std::vector<bool>& placed) const {
+    void paint_at(Piece& piece, int x, int y, uint32_t t, const FlatTriangle& f, Flat p) const {
+        piece.colors[static_cast<size_t>(y) * static_cast<size_t>(piece.width) + static_cast<size_t>(x)] = color_near(on_surface(t, f, p), normals_[t]);
+    }
+
+    // The size all reachable triangles would need. `seen` is for this function alone, and remembers which piece came by last.
+    Piece framed(size_t source, uint32_t first, const std::vector<bool>& placed, std::vector<uint32_t>& seen) const {
         std::vector<uint32_t> reached{first};
-        std::unordered_map<uint32_t, bool> seen{{first, true}};
+        const uint32_t mark = first + 1;
+        seen[first] = mark;
         Flat low{1e30, 1e30}, high{-1e30, -1e30};
         for (size_t i = 0; i < reached.size(); ++i) {
             for (const Flat p : flat(reached[i])) {
@@ -159,28 +216,25 @@ private:
                 high = {std::max(high.x, p.x), std::max(high.y, p.y)};
             }
             for (const uint32_t next : beside_[reached[i]])
-                if (!placed[next] && seen.try_emplace(next, true).second) reached.push_back(next);
+                if (!placed[next] && std::exchange(seen[next], mark) != mark) reached.push_back(next);
         }
         Piece piece;
         piece.source = source;
         piece.side = sides_[first];
-        piece.left = static_cast<int>(std::floor(low.x));
-        piece.low = static_cast<int>(std::floor(low.y));
-        piece.width = std::max(static_cast<int>(std::ceil(high.x)) - piece.left, 1);
-        piece.height = std::max(static_cast<int>(std::ceil(high.y)) - piece.low, 1);
+        piece.left = static_cast<int>(std::floor(low.x)) - kGap;
+        piece.low = static_cast<int>(std::floor(low.y)) - kGap;
+        piece.width = std::max(static_cast<int>(std::ceil(high.x)) - piece.left, kGap + 1) + kGap;
+        piece.height = std::max(static_cast<int>(std::ceil(high.y)) - piece.low, kGap + 1) + kGap;
+        if (std::max(piece.width, piece.height) > kLargest) throw too_large();
+        piece.covered = Bits(piece.width, piece.height);
         return piece;
     }
 
-    bool take(const Piece& piece, uint32_t t, std::vector<bool>& used) const {
-        std::vector<size_t> texels;
+    bool take(Piece& piece, uint32_t t) const {
+        const FlatTriangle f = flat(t);
         bool free = true;
-        for_each_center(flat(t), [&](int x, int y) {
-            const size_t at = static_cast<size_t>(y - piece.low) * static_cast<size_t>(piece.width) + static_cast<size_t>(x - piece.left);
-            free = free && !used[at];
-            texels.push_back(at);
-        });
-        if (free)
-            for (const size_t at : texels) used[at] = true;
+        for_each_center(f, [&](int x, int y) { free = free && !piece.covered.at(x - piece.left, y - piece.low); });
+        if (free) for_each_center(f, [&](int x, int y) { piece.covered.set(x - piece.left, y - piece.low); });
         return free;
     }
 
@@ -204,6 +258,8 @@ private:
     uint8_t color_near(Vec3f p, Vec3f normal) const {
         const Vec3f at = p - normal * 0.5f - to_float(source_.map->origin);
         const Vec3i middle = floor_to_int(at);
+        // No other one is nearer than the voxel around the place itself.
+        if (is_surface(middle)) return color_at(*source_.map, middle);
         float best = 1e30f;
         uint8_t color = 0;
         for (int reach = 0; reach <= kReach && best > static_cast<float>(reach) - 0.5f; ++reach)
@@ -226,17 +282,26 @@ private:
 };
 
 // Fills what is empty from the texels around it.
-std::vector<uint8_t> grown(const std::vector<uint8_t>& colors, int width, int height) {
-    std::vector<uint8_t> out = colors;
-    const auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= width || y >= height ? uint8_t{0} : colors[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)]; };
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x) {
-            uint8_t& to = out[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+void grow(std::vector<uint8_t>& colors, int width, int height) {
+    const auto across = static_cast<size_t>(width);
+    // The two rows above as they were, with nothing around the image.
+    std::vector<uint8_t> above(across + 2), here(across + 2), below(across + 2);
+    const auto read = [&](std::vector<uint8_t>& row, int y) {
+        if (y < height) std::copy_n(colors.begin() + static_cast<std::ptrdiff_t>(y) * width, across, row.begin() + 1);
+        else std::fill(row.begin(), row.end(), uint8_t{0});
+    };
+    read(below, 0);
+    for (int y = 0; y < height; ++y) {
+        std::swap(above, here);
+        std::swap(here, below);
+        read(below, y + 1);
+        for (size_t x = 1; x <= across; ++x) {
+            uint8_t& to = colors[static_cast<size_t>(y) * across + x - 1];
             // Straight neighbors first.
-            for (const auto& [dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}})
-                if (to == 0) to = at(x + dx, y + dy);
+            for (const uint8_t from : {here[x - 1], here[x + 1], above[x], below[x], above[x - 1], above[x + 1], below[x - 1], below[x + 1]})
+                if (to == 0) to = from;
         }
-    return out;
+    }
 }
 
 void fill_free(Unwrapped& image) {
@@ -265,61 +330,48 @@ void fill_free(Unwrapped& image) {
     }
 }
 
-// Which texels of the image are taken, 64 to a word.
+// Which texels of the image are taken.
 class Sheet {
 public:
     Sheet(int width, int height) : width_(width), height_(height), words_(static_cast<size_t>(width) / 64 + 1), rows_(words_ * static_cast<size_t>(height)) {}
 
     bool place(Piece& piece) {
-        const std::vector<uint64_t> mask = mask_of(piece);
         // A place that was too small for a piece of this size stays too small for the next.
         auto& [x, y] = tried_[{piece.width, piece.height}];
         const int step = std::max(1, std::min(piece.width, piece.height) / 32);
         for (; y + piece.height <= height_; y += step, x = 0)
             for (; x + piece.width <= width_; x += step)
-                if (fits(piece, mask, x, y)) {
+                if (fits(piece, x, y)) {
                     piece.x = x;
                     piece.y = y;
-                    mark(piece, mask);
+                    mark(piece);
                     return true;
                 }
         return false;
     }
 
 private:
-    static size_t words_of(const Piece& piece) { return (static_cast<size_t>(piece.width) + 63) / 64; }
-
-    static std::vector<uint64_t> mask_of(const Piece& piece) {
-        const size_t words = words_of(piece), width = static_cast<size_t>(piece.width);
-        std::vector<uint64_t> mask(words * static_cast<size_t>(piece.height));
-        for (size_t y = 0; y < static_cast<size_t>(piece.height); ++y)
-            for (size_t x = 0; x < width; ++x)
-                if (piece.colors[y * width + x]) mask[y * words + x / 64] |= uint64_t{1} << (x % 64);
-        return mask;
-    }
-
     // Calls f(word of the image, bits) until it returns false.
     template <typename F>
-    bool each_word(const Piece& piece, const std::vector<uint64_t>& mask, int x, int y, const F& f) {
-        const size_t words = words_of(piece), start = static_cast<size_t>(x) / 64;
+    bool each_word(const Piece& piece, int x, int y, const F& f) {
+        const size_t start = static_cast<size_t>(x) / 64;
         const int shift = x % 64;
         for (size_t row = 0; row < static_cast<size_t>(piece.height); ++row) {
             uint64_t* to = &rows_[(static_cast<size_t>(y) + row) * words_ + start];
             uint64_t carry = 0;
-            for (size_t w = 0; w < words; ++w) {
-                const uint64_t bits = mask[row * words + w];
-                if (!f(to[w], bits << shift | carry)) return false;
+            for (const uint64_t bits : piece.covered.row(row)) {
+                if (!f(*to++, bits << shift | carry)) return false;
                 carry = shift ? bits >> (64 - shift) : 0;
             }
-            if (carry && !f(to[words], carry)) return false;
+            if (carry && !f(*to, carry)) return false;
         }
         return true;
     }
-    bool fits(const Piece& piece, const std::vector<uint64_t>& mask, int x, int y) {
-        return each_word(piece, mask, x, y, [](uint64_t taken, uint64_t bits) { return (taken & bits) == 0; });
+    bool fits(const Piece& piece, int x, int y) {
+        return each_word(piece, x, y, [](uint64_t taken, uint64_t bits) { return (taken & bits) == 0; });
     }
-    void mark(const Piece& piece, const std::vector<uint64_t>& mask) {
-        each_word(piece, mask, piece.x, piece.y, [](uint64_t& taken, uint64_t bits) {
+    void mark(const Piece& piece) {
+        each_word(piece, piece.x, piece.y, [](uint64_t& taken, uint64_t bits) {
             taken |= bits;
             return true;
         });
@@ -337,7 +389,7 @@ std::pair<int, int> arrange(std::vector<Piece*>& pieces) {
         return std::tuple(std::max(a->width, a->height), a->width) > std::tuple(std::max(b->width, b->height), b->width);
     });
     size_t taken = 0;
-    for (const Piece* p : pieces) taken += p->colors.size() - static_cast<size_t>(std::count(p->colors.begin(), p->colors.end(), uint8_t{0}));
+    for (const Piece* p : pieces) taken += p->covered.count();
     int width = 16, height = 16;
     const auto grow = [&] { (width == height ? width : height) *= 2; };
     while (static_cast<size_t>(width) * static_cast<size_t>(height) < taken) grow();
@@ -345,7 +397,47 @@ std::pair<int, int> arrange(std::vector<Piece*>& pieces) {
         Sheet sheet(width, height);
         if (std::all_of(pieces.begin(), pieces.end(), [&](Piece* p) { return sheet.place(*p); })) return {width, height};
     }
-    throw InvalidArgument("the texture would be larger than " + std::to_string(kLargest) + " pixels. Lower the pixels per voxel or the detail, or export fewer objects.");
+    throw too_large();
+}
+
+// Colors the texels of all pieces. Large ones are shared by several threads.
+void paint(const std::vector<Shape>& shapes, std::vector<Piece>& pieces) {
+    struct Part {
+        Piece* piece;
+        size_t first, count;  // triangles
+        Rows rows;
+    };
+    constexpr int64_t kTogether = 1 << 14;  // texels
+    std::vector<Part> parts;
+    for (Piece& p : pieces) {
+        p.colors.assign(static_cast<size_t>(p.width) * static_cast<size_t>(p.height), 0);
+        const Rows all{p.low, p.low + p.height};
+        int64_t texels = kTogether;
+        for (size_t i = 0; i < p.triangles.size(); ++i) {
+            const auto [first, end] = rows_of(shapes[p.source].flat(p.triangles[i]));
+            const int64_t own = int64_t{end - first} * p.width;
+            if (texels + own > kTogether) {
+                parts.push_back({&p, i, 0, all});
+                texels = 0;
+            }
+            texels += own;
+            ++parts.back().count;
+            if (own <= kTogether) continue;
+            const int step = std::max(static_cast<int>(kTogether / p.width), 1);
+            parts.pop_back();
+            for (int y = first; y < end; y += step) parts.push_back({&p, i, 1, {y, std::min(y + step, end)}});
+        }
+    }
+    parallel_for(static_cast<int>(parts.size()), [&](int i) {
+        const Part& part = parts[static_cast<size_t>(i)];
+        shapes[part.piece->source].paint(*part.piece, std::span(part.piece->triangles).subspan(part.first, part.count), part.rows);
+    });
+    parallel_for(static_cast<int>(pieces.size()), [&](int i) {
+        Piece& p = pieces[static_cast<size_t>(i)];
+        shapes[p.source].paint_edges(p);
+        p.covered.grow();
+        grow(p.colors, p.width, p.height);
+    });
 }
 
 }  // namespace
@@ -354,23 +446,16 @@ Unwrapped unwrap(std::span<const TextureSource> sources, int texels_per_voxel) {
     if (texels_per_voxel < 1) throw InvalidArgument("a voxel needs at least one texel");
     std::vector<Shape> shapes;
     std::vector<Piece> pieces;
+    size_t covered = 0;
     for (size_t i = 0; i < sources.size(); ++i) {
         shapes.emplace_back(sources[i], texels_per_voxel);
-        for (Piece& p : shapes[i].pieces(i)) pieces.push_back(std::move(p));
+        for (Piece& p : shapes[i].pieces(i)) {
+            covered += p.covered.count();
+            if (covered > size_t{kLargest} * kLargest) throw too_large();
+            pieces.push_back(std::move(p));
+        }
     }
-    parallel_for(static_cast<int>(pieces.size()), [&](int i) {
-        Piece& p = pieces[static_cast<size_t>(i)];
-        shapes[p.source].paint(p);
-        // Room for the gap.
-        const int width = p.width + 2 * kGap, height = p.height + 2 * kGap;
-        std::vector<uint8_t> wide(static_cast<size_t>(width) * static_cast<size_t>(height));
-        for (int y = 0; y < p.height; ++y) std::copy_n(p.colors.begin() + static_cast<std::ptrdiff_t>(y) * p.width, p.width, wide.begin() + static_cast<std::ptrdiff_t>(y + kGap) * width + kGap);
-        p.colors = grown(wide, width, height);
-        p.left -= kGap;
-        p.low -= kGap;
-        p.width = width;
-        p.height = height;
-    });
+    paint(shapes, pieces);
     std::vector<Piece*> order;
     for (Piece& p : pieces) order.push_back(&p);
     Unwrapped out;
