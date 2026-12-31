@@ -245,12 +245,6 @@ ModelBricks::Change ModelBricks::show(ModelPtr model, ModelPtr marks) {
     return change;
 }
 
-BrickMap brickmap_of_model(const VoxelModel& model) {
-    ModelBricks bricks;
-    bricks.show(std::make_shared<VoxelModel>(model), nullptr);
-    return bricks.map();
-}
-
 BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> instances) {
     std::optional<Box> all;
     for (const Instance& i : instances) {

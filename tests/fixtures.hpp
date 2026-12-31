@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/brickmap.hpp"
 #include "core/brush.hpp"
 
 namespace vxl {
@@ -29,6 +30,11 @@ inline std::vector<Vec3i> cells_of(const VoxelModel& marks) {
     std::vector<Vec3i> out;
     for_each_voxel(marks, [&](Vec3i p, uint8_t) { out.push_back(p); });
     return out;
+}
+inline BrickMap brickmap_of_model(const VoxelModel& m) {
+    ModelBricks bricks;
+    bricks.show(std::make_shared<VoxelModel>(m), nullptr);
+    return bricks.map();
 }
 inline int64_t cells_in(const Boxes& boxes) {
     int64_t n = 0;
