@@ -5,6 +5,7 @@
 #include <map>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 
@@ -72,6 +73,8 @@ private:
 
     // Panels
     void menu_bar();
+    void panel_choices();
+    void keep_hidden_panels();
     void sculpt_tools();
     void choose_tool(Tool tool);
     void take_brush();
@@ -303,6 +306,7 @@ private:
     std::string script_name_, script_source_, script_error_;
     bool script_open_ = false;
     int script_frames_ = 8;
+    std::set<std::string> hidden_panels_;
     std::array<int, 3> repeat_{2, 1, 1};
     int reach_ = 1;  // of the edge tools
     std::optional<std::filesystem::path> importing_;

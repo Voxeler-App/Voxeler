@@ -111,8 +111,14 @@ void App::menu_bar() {
         ImGui::Separator();
         ImGui::MenuItem("Walls", nullptr, &view_options_.show_walls);
         ImGui::MenuItem("Voxel edges", nullptr, &view_options_.show_edges);
-        ImGui::Separator();
-        if (ImGui::MenuItem("Reset panels")) reset_docks();
+        ImGui::SeparatorText("Panels");
+        panel_choices();
+        if (ImGui::MenuItem("Reset panels")) {
+            hidden_panels_.clear();
+            keep_hidden_panels();
+            reset_docks();
+        }
+        ImGui::SetItemTooltip("Shows all panels in their usual places");
         ImGui::EndMenu();
     }
     ImGui::Separator();
@@ -120,6 +126,20 @@ void App::menu_bar() {
         if (choice(label, editor_.mode == mode)) set_mode(mode);
     }
     ImGui::EndMainMenuBar();
+}
+
+// The menu stays open, so that several can be changed at once.
+void App::panel_choices() {
+    ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+    const std::span<const char* const> names = editor_.mode == Mode::Render ? std::span<const char* const>(panels::kRenderPage) : panels::kSculpt;
+    for (const char* name : names) {
+        const bool shown = !hidden_panels_.contains(name);
+        if (!ImGui::MenuItem((std::string(name) + "##panel").c_str(), nullptr, shown)) continue;
+        if (shown) hidden_panels_.insert(name);
+        else hidden_panels_.erase(name);
+        keep_hidden_panels();
+    }
+    ImGui::PopItemFlag();
 }
 
 void App::choose_tool(Tool tool) {

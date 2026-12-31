@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <sstream>
 #include <utility>
 
 #include <imgui_internal.h>
@@ -87,6 +88,8 @@ App::App(gpu::Device& device, platform::Host& host)
     : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()) {
     apply_theme();
     guarded([&] {
+        std::istringstream hidden(host_.load_setting("hidden_panels"));
+        for (std::string name; std::getline(hidden, name);) hidden_panels_.insert(name);
         if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
     });
     editor_.brush.color = 82;
@@ -197,7 +200,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
     guarded_ui([&] { menu_bar(); });
     const FreeSpace free = dock_space(editor_.mode);
     const auto panel = [&](const char* name, void (App::*content)()) {
-        if (ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse)) guarded_ui([&] { (this->*content)(); });
+        if (hidden_panels_.contains(name)) return;
+        if (ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing)) guarded_ui([&] { (this->*content)(); });
         ImGui::End();
     };
     if (editor_.mode == Mode::Render) {
@@ -229,6 +233,12 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
     return playing_ || turning_ || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
+}
+
+void App::keep_hidden_panels() {
+    std::string names;
+    for (const std::string& name : hidden_panels_) names += name + "\n";
+    host_.save_setting("hidden_panels", names);
 }
 
 void App::keep_layout() {
