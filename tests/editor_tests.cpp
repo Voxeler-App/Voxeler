@@ -862,6 +862,94 @@ TEST_CASE("the work plane takes voxels in mid-air") {
     }
 }
 
+TEST_CASE("a linked copy becomes independent") {
+    Editor e = slab_editor();
+    const int first = e.active_node();
+    CHECK_FALSE(are_linked(e.document(), e.selected_nodes()));
+    e.duplicate_nodes(true);
+    e.duplicate_nodes(true);
+    const int third = e.active_node();
+    REQUIRE(are_linked(e.document(), e.selected_nodes()));
+    const Placed before = scene_voxels(e);
+    e.unlink_selected();
+    CHECK(scene_voxels(e) == before);
+    CHECK_FALSE(are_linked(e.document(), std::array{third}));
+    CHECK(are_linked(e.document(), std::array{first}));
+    e.edit_model(VoxelModel({16, 16, 16}));
+    CHECK(scene_voxels(e).size() == 2 * 48);
+    e.undo();
+    // All of them at once: each has its own, without one left over.
+    e.undo();
+    e.set_selected_nodes({root_group(e.document()).children});
+    e.unlink_selected();
+    CHECK(e.document().models.size() == 3);
+    CHECK_FALSE(are_linked(e.document(), root_group(e.document()).children));
+    CHECK(scene_voxels(e) == before);
+}
+
+TEST_CASE("objects are selected by an area, and selections inverted") {
+    Editor e = slab_editor();
+    const int a = e.active_node();
+    e.duplicate_nodes(false);
+    const int b = e.active_node();
+    e.duplicate_nodes(false);
+    const int c = e.active_node();
+    e.group_selected();
+    const int group = e.selected_nodes().front();
+    Camera camera;
+    camera.projection = Projection::Orthographic;
+    camera.pitch = 1.55f;
+    camera.yaw = 0.0f;
+    camera.target = {16.0f, 0.0f, 0.0f};
+    camera.distance = 200.0f;
+    const CameraFrame view = camera_frame(camera, 1.0f);
+    const ScreenArea all{-1.0f, -1.0f, 1.0f, 1.0f};
+    const auto around = [&](int node) {
+        const Box box = *node_bounds(e.document(), node, 0);
+        ScreenArea out{9.0f, 9.0f, -9.0f, -9.0f};
+        for (const int x : {box.lo.x, box.hi.x})
+            for (const int y : {box.lo.y, box.hi.y})
+                for (const int z : {box.lo.z, box.hi.z}) {
+                    const ScreenPoint p = project(view, to_float({x, y, z}));
+                    out = {std::min(out.x0, p.x - 0.001f), std::min(out.y0, p.y - 0.001f), std::max(out.x1, p.x + 0.001f), std::max(out.y1, p.y + 0.001f)};
+                }
+        return out;
+    };
+    const auto selected = [&] { return std::set<int>(e.selected_nodes().begin(), e.selected_nodes().end()); };
+    e.select_nodes_in(view, all, Combine::Replace);
+    CHECK(selected() == std::set<int>{a, b, group});
+    e.select_nodes_in(view, around(b), Combine::Subtract);
+    CHECK(selected() == std::set<int>{a, group});
+    e.select_nodes_in(view, around(b), Combine::Replace);
+    CHECK(selected() == std::set<int>{b});
+    e.select_nodes_in(view, around(a), Combine::Add);
+    CHECK(selected() == std::set<int>{a, b});
+    // Only what lies in it as a whole. Nothing leaves the selection alone.
+    ScreenArea part = around(b);
+    part.x1 = part.x0 + (part.x1 - part.x0) / 4.0f;
+    e.select_nodes_in(view, part, Combine::Replace);
+    CHECK(selected() == std::set<int>{a, b});
+    e.invert_selected_nodes();
+    CHECK(selected() == std::set<int>{group});
+    CHECK(e.active_node() == c);
+    e.select_node(c, false);
+    e.invert_selected_nodes();
+    CHECK(selected() == std::set<int>{a, b});
+
+    e.set_active(a);
+    e.select(marked_box(e, {2, 2, 0}, {9, 2, 0}), Combine::Replace);
+    CHECK(e.selected_count() == 8);
+    e.invert_selection();
+    CHECK(e.selected_count() == 40);
+    e.invert_selection();
+    CHECK(e.selected_count() == 8);
+    e.clear_selection();
+    e.invert_selection();
+    CHECK(e.selected_count() == 48);
+    e.invert_selection();
+    CHECK_FALSE(e.has_selection());
+}
+
 TEST_CASE("the cursor shows every mirror image") {
     Editor e = empty_editor();
     e.brush.size = 2;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <utility>
 
 #include "core/edges.hpp"
@@ -177,6 +178,11 @@ void Editor::clear_selection() {
     if (!has_selection()) return;
     selection_.reset();
     ++revision_;
+}
+
+void Editor::invert_selection() {
+    if (!active_) return;
+    select(has_selection() ? without_marked(model(), *selection_) : model(), Combine::Replace);
 }
 
 void Editor::select_area(const CameraFrame& view, const ScreenArea& a, Combine combine) {
@@ -755,6 +761,42 @@ void Editor::select_tagged(const std::string& tag) {
         if (std::none_of(tagged.begin(), tagged.end(), [&](int other) { return is_above(document(), other, n); })) top.push_back(n);
     set_selected_nodes(std::move(top));
 }
+
+void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& a, Combine combine) {
+    const float x0 = std::min(a.x0, a.x1), x1 = std::max(a.x0, a.x1), y0 = std::min(a.y0, a.y1), y1 = std::max(a.y0, a.y1);
+    std::map<int, bool> inside;
+    for (const Instance& i : flatten(document(), frame_)) {
+        if (!i.visible) continue;
+        const VoxelModel& m = *document().models[static_cast<size_t>(i.model)];
+        const Box b = world_box(i, m.size(), content_bounds(m).value_or(m.box()));
+        bool whole = true;
+        for (const int x : {b.lo.x, b.hi.x})
+            for (const int y : {b.lo.y, b.hi.y})
+                for (const int z : {b.lo.z, b.hi.z}) {
+                    const ScreenPoint s = project(view, to_float({x, y, z}));
+                    whole = whole && s.in_front && s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1;
+                }
+        bool& all = inside.try_emplace(top_level_node(document(), i.node), true).first->second;
+        all = all && whole;
+    }
+    std::vector<int> next = combine == Combine::Replace ? std::vector<int>{} : nodes_;
+    for (const auto& [node, in] : inside) {
+        if (!in) continue;
+        // A group stands for everything in it.
+        std::erase_if(next, [&](int other) { return other == node || is_above(document(), node, other); });
+        if (combine != Combine::Subtract) next.push_back(node);
+    }
+    if (!next.empty()) set_selected_nodes(std::move(next));
+}
+
+void Editor::invert_selected_nodes() {
+    std::vector<int> others;
+    for (const int n : root_group(document()).children)
+        if (std::none_of(nodes_.begin(), nodes_.end(), [&](int s) { return s == n || is_above(document(), n, s); })) others.push_back(n);
+    if (!others.empty()) set_selected_nodes(std::move(others));
+}
+
+void Editor::unlink_selected() { apply(with_own_voxels(history_.current(), nodes_)); }
 
 std::vector<int> Editor::highlighted_leaves() const {
     std::vector<int> out;

@@ -63,6 +63,10 @@ std::map<int, std::string> node_labels(const Document& doc);
 Document with_model(const Document& doc, int model, ModelPtr voxels);
 Document with_model(const Document& doc, int model, VoxelModel voxels);
 // Swaps in a model of another size. Objects showing only this model move so that `new_cell` lands where `old_cell` was.
+// Whether an object in there shares its voxels with another one.
+bool are_linked(const Document& doc, std::span<const int> nodes);
+// Gives every object in there voxels of its own.
+Document with_own_voxels(const Document& doc, std::span<const int> nodes);
 // Not when one of its objects has other voxels at other frames, which would shift.
 bool can_resize_in_place(const Document& doc, int model);
 Document with_resized_model(const Document& doc, int model, VoxelModel voxels, Vec3i old_cell, Vec3i new_cell);

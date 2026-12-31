@@ -77,6 +77,7 @@ private:
     void keep_hidden_panels();
     void sculpt_tools();
     void choose_tool(Tool tool);
+    void invert_selection();  // of voxels, or of objects while arranging
     void take_brush();
     void toggle_moving();
     void choose_action(Action action);

@@ -104,6 +104,8 @@ public:
     void select(const VoxelModel& marks, Combine combine);
     void select_all();
     void clear_selection();
+    // The other voxels of the object.
+    void invert_selection();
     void select_area(const CameraFrame& view, const ScreenArea& area, Combine combine);
     void nudge(Vec3i delta);
     void delete_selected();
@@ -151,6 +153,11 @@ public:
     void select_node(int node, bool extend);
     void set_selected_nodes(std::vector<int> nodes);
     void select_tagged(const std::string& tag);
+    // Those whose voxels all lie in the area. A group counts as one.
+    void select_nodes_in(const CameraFrame& view, const ScreenArea& area, Combine combine);
+    // Everything else at the top of the scene.
+    void invert_selected_nodes();
+    void unlink_selected();
     std::vector<int> highlighted_leaves() const;
     std::optional<Box> selected_bounds() const;
     void move_nodes(Vec3i delta);

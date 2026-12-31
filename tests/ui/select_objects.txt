@@ -1,0 +1,27 @@
+# Drag around objects to select them, invert the selection, and make a linked copy independent.
+size 1000 800
+key B
+drag 0 45% 60% 60% 65%
+key Q
+press Linked copy
+frames 2
+press Linked copy
+frames 2
+expect instances 3
+expect nodes 1
+key Home
+frames 2
+drag 0 2% 5% 98% 97%
+expect nodes 3
+shot all_objects.png
+press Make independent
+expect error no
+frames 2
+shot independent.png
+# The button is gone, nothing is shared any more.
+different all_objects.png independent.png
+key Q
+key B
+chord Command+A
+chord Command+I
+expect error no

@@ -30,13 +30,13 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | V, B, L, F, H, P | Voxel, box, line, face, region, stamp |
 | Click another object | Work on that one |
 | Tab | Show only the current object |
-| Q, or Move in the Objects panel | Drag objects around the scene. Alt + click picks inside a group, double-click goes back to the brush |
+| Q, or Move in the Objects panel | Drag objects around the scene, or drag around them to select several. Alt + click picks inside a group, double-click goes back to the brush |
 | Box: drag onto a wall or other voxels | Raises it to that height |
 | S, W, E, M | Select area, linked, by color; move |
 | I, or Alt + click | Pick a color |
 | [ and ] | Brush size |
 | Arrows, Page Up, Page Down | Nudge voxels, or objects with Q, by 1. With Shift by 8 |
-| Cmd/Ctrl + Z, C, X, V, A, D | Undo, copy, cut, paste, select all, deselect. With Q: D duplicates, G groups |
+| Cmd/Ctrl + Z, C, X, V, A, D, I | Undo, copy, cut, paste, select all, deselect, invert the selection. With Q: D duplicates, G groups |
 | Cmd/Ctrl + Shift + Z, or Y | Redo |
 | Render page: left drag | Orbit, or turn and raise the sun while "Move sun" is on |
 | Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
@@ -45,7 +45,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Escape | Cancel the current drag |
 | Cmd/Ctrl + N, O, S, Shift + S | New, open, save, save as |
 
-Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette),
+Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette), `.obj` mesh,
 `.gpl`, `.pal` or `.hex` palette, `.hdr` sky, `.vxscript` brush script.
 
 ## Stamps

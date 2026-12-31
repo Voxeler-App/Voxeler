@@ -102,6 +102,7 @@ void App::menu_bar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Select all", VOXELER_COMMAND "+A", false, sculpting)) editor_.select_all();
         if (ImGui::MenuItem("Deselect##edit", VOXELER_COMMAND "+D", false, selected)) editor_.clear_selection();
+        if (ImGui::MenuItem("Invert selection", VOXELER_COMMAND "+I", false, editor_.mode == Mode::Sculpt && editor_.active_node() >= 0)) invert_selection();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
@@ -145,6 +146,11 @@ void App::panel_choices() {
         keep_hidden_panels();
     }
     ImGui::PopItemFlag();
+}
+
+void App::invert_selection() {
+    if (arranging()) editor_.invert_selected_nodes();
+    else editor_.invert_selection();
 }
 
 void App::choose_tool(Tool tool) {
@@ -402,6 +408,7 @@ void App::shortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_Period, false)) frame_object();
     const ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl || io.KeySuper) {
+        if (editor_.mode == Mode::Sculpt && editor_.active_node() >= 0 && chord(ImGuiMod_Ctrl | ImGuiKey_I)) invert_selection();
         if (arranging()) {
             if (chord(ImGuiMod_Ctrl | ImGuiKey_D)) editor_.duplicate_nodes(false);
             if (chord(ImGuiMod_Ctrl | ImGuiKey_G)) editor_.group_selected();

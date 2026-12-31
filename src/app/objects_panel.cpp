@@ -204,6 +204,12 @@ void App::object_controls() {
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.apply(with_name(editor_.document(), node, name.data()));
     }
 
+    if (are_linked(editor_.document(), selected)) {
+        row_icon(Icon::Link, "Linked");
+        if (ImGui::Button("Make independent", {-1.0f, 0.0f})) editor_.unlink_selected();
+        explain("Shares its voxels with a copy, so that sculpting one changes both. This gives it its own");
+    }
+
     row_icon(Icon::Move, "Position");
     constexpr float kGround = 30.0f;
     const Vec3i at = key_at(transform_node(editor_.document(), node), editor_.frame()).transform.translation;

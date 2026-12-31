@@ -496,7 +496,10 @@ void App::press_object(const Ray& ray) {
         return;
     }
     const auto hit = editor_.pick(ray);
-    if (!hit) return;
+    if (!hit) {
+        drag_ = Drag::Marquee;
+        return;
+    }
     const int leaf = hit->instance.node, node = io.KeyAlt ? leaf : top_level_node(editor_.document(), leaf);
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         editor_.select_node(leaf, false);
@@ -584,7 +587,8 @@ void App::view_input(bool hovered) {
         if (drag_ == Drag::NodesOnAxis || drag_ == Drag::NodesOnGround || drag_ == Drag::Sun) editor_.commit_draft();
         if (drag_ == Drag::Marquee && editor_.active_node() >= 0) {
             const ImVec2 a = to_view(drag_start_);
-            editor_.select_area(view_, {a.x, a.y, at.x, at.y}, combine_);
+            if (arranging()) editor_.select_nodes_in(view_, {a.x, a.y, at.x, at.y}, combine_);
+            else editor_.select_area(view_, {a.x, a.y, at.x, at.y}, combine_);
         }
         drag_ = Drag::None;
     }
@@ -635,14 +639,15 @@ void App::view_overlay() {
         }
     if (arranging()) {
         object_overlay();
-        draw->AddText({view_origin_.x + 12.0f, view_origin_.y + 28.0f}, IM_COL32(170, 176, 188, 220), "Drag the object, or an arrow for one direction");
-    } else if (drag_ == Drag::Marquee) {
+        draw->AddText({view_origin_.x + 12.0f, view_origin_.y + 28.0f}, IM_COL32(170, 176, 188, 220), "Drag an object or an arrow, or drag around objects to select them");
+    }
+    if (drag_ == Drag::Marquee) {
         // Dear ImGui draws nothing when the corners are the wrong way round.
         const ImVec2 low = ImMin(drag_start_, mouse), high = ImMax(drag_start_, mouse);
         draw->AddRectFilled(low, high, IM_COL32(255, 176, 48, 44));
         draw->AddRect(low, high, kShadowLine, 0.0f, 5.0f);
         draw->AddRect(low, high, kSelectionLine, 0.0f, 2.5f);
-    } else if (drag_ == Drag::None && ImGui::IsItemHovered()) {
+    } else if (!arranging() && drag_ == Drag::None && ImGui::IsItemHovered()) {
         const ImVec2 at = to_view(mouse);
         brush_overlay(camera_ray(view_, at.x, at.y));
     }

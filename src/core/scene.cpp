@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 
 #include "edit_ops.hpp"
 #include "tags.hpp"
@@ -91,6 +92,18 @@ GroupNode& parent_ref(Document& doc, int transform) {
     const auto parent = parent_group(doc, transform);
     if (!parent) throw SceneError("scene node " + std::to_string(transform) + " has no parent group");
     return node_ref<GroupNode>(doc, *parent);
+}
+
+// How many objects use each model.
+std::vector<int> shapes_by_model(const Document& doc) {
+    std::vector<int> uses(doc.models.size());
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* shape = std::get_if<ShapeNode>(&node)) {
+            std::set<int> own;
+            for (const ModelKey& k : shape->keys) own.insert(k.model);
+            for (const int m : own) ++uses[static_cast<size_t>(m)];
+        }
+    return uses;
 }
 
 Added duplicate(const Document& doc, int node, int frame, Vec3i world_offset, bool unique_models) {
@@ -275,6 +288,36 @@ Document with_model(const Document& doc, int model, ModelPtr voxels) {
     return d;
 }
 Document with_model(const Document& doc, int model, VoxelModel voxels) { return with_model(doc, model, std::make_shared<VoxelModel>(std::move(voxels))); }
+
+bool are_linked(const Document& doc, std::span<const int> nodes) {
+    const std::vector<int> uses = shapes_by_model(doc);
+    return std::any_of(nodes.begin(), nodes.end(), [&](int node) {
+        const std::vector<int> leaves = leaf_nodes(doc, node);
+        return std::any_of(leaves.begin(), leaves.end(), [&](int leaf) {
+            const std::vector<ModelKey>& keys = std::get<ShapeNode>(doc.nodes.at(transform_node(doc, leaf).child)).keys;
+            return std::any_of(keys.begin(), keys.end(), [&](const ModelKey& k) { return uses[static_cast<size_t>(k.model)] > 1; });
+        });
+    });
+}
+
+Document with_own_voxels(const Document& doc, std::span<const int> nodes) {
+    Document d = doc;
+    std::vector<int> uses = shapes_by_model(doc);
+    for (const int node : nodes)
+        for (const int leaf : leaf_nodes(doc, node)) {
+            std::map<int, int> own;
+            for (ModelKey& k : node_ref<ShapeNode>(d, transform_node(d, leaf).child).keys) {
+                const auto [it, added] = own.try_emplace(k.model, k.model);
+                if (added && uses[static_cast<size_t>(k.model)] > 1) {
+                    --uses[static_cast<size_t>(k.model)];
+                    it->second = static_cast<int>(d.models.size());
+                    d.models.push_back(d.models[static_cast<size_t>(k.model)]);
+                }
+                k.model = it->second;
+            }
+        }
+    return d;
+}
 
 bool can_resize_in_place(const Document& doc, int model) {
     return std::none_of(doc.nodes.begin(), doc.nodes.end(), [&](const auto& entry) {
