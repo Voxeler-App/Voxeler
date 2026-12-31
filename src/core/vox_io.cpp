@@ -1,8 +1,8 @@
 #include "vox_io.hpp"
 
 #include "paths.hpp"
-#include "readers.hpp"
 #include "scene.hpp"
+#include "scene_io.hpp"
 #include "tags.hpp"
 #include "tiles.hpp"
 
@@ -29,10 +29,6 @@
 namespace vxl {
 namespace {
 
-constexpr size_t kMaxTotalBytes = size_t{1} << 31;
-// Small enough that adding a few never overflows.
-constexpr int kMaxNodeId = 1 << 24;
-
 int parse_int(std::string_view text, std::string_view what, int low, int high) {
     int value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -42,82 +38,28 @@ int parse_int(std::string_view text, std::string_view what, int low, int high) {
     return value;
 }
 
-class Reader : public ByteReader<VoxFormatError> {
+class Writer : public SceneWriter {
 public:
-    using ByteReader::ByteReader;
-
-    int32_t i32(std::string_view what) { return number<int32_t>(what); }
-    std::string string(std::string_view what) { return text(i32(what), what); }
-    // Element count checked against the bytes left, so a corrupt count cannot trigger a huge allocation.
-    int32_t count(int64_t min_element_bytes, std::string_view what) {
-        const int32_t n = i32(what);
-        if (n < 0 || n * min_element_bytes > static_cast<int64_t>(remaining()))
-            throw VoxFormatError("bad count for " + std::string(what) + ": " + std::to_string(n));
-        return n;
-    }
-    Dict dict(std::string_view what) {
-        Dict d;
-        const int32_t n = count(8, what);
-        for (int32_t i = 0; i < n; ++i) {
-            std::string key = string(what);
-            d[std::move(key)] = string(what);
-        }
-        return d;
-    }
-};
-
-class Writer {
-public:
-    void i32(int32_t value) {
-        const auto v = static_cast<uint32_t>(value);
-        for (int i = 0; i < 4; ++i) out_.push_back(static_cast<std::byte>(v >> (8 * i)));
-    }
-    void raw(std::span<const std::byte> b) { out_.insert(out_.end(), b.begin(), b.end()); }
-    void bytes(std::array<uint8_t, 4> b) { raw(std::as_bytes(std::span(b))); }
-    void text(std::string_view s) { raw(std::as_bytes(std::span(s.data(), s.size()))); }
-    void string(std::string_view s) {
-        i32(size_of(s.size()));
-        text(s);
-    }
-    void dict(const Dict& d) {
-        i32(size_of(d.size()));
-        for (const auto& [k, v] : d) {
-            string(k);
-            string(v);
-        }
-    }
     // The size is filled in after the content is written.
     template <typename Fill>
     void chunk(std::string_view id, const Fill& fill) {
         text(id);
-        const size_t at = out_.size();
+        const size_t at = position();
         i32(0);
         i32(0);
         fill();
-        set_i32(at, size_of(out_.size() - at - 8));
+        set_i32(at, size_of(position() - at - 8));
     }
     // Like a chunk, for one that only holds others.
     template <typename Fill>
     void parent_chunk(std::string_view id, const Fill& fill) {
         text(id);
         i32(0);
-        const size_t at = out_.size();
+        const size_t at = position();
         i32(0);
         fill();
-        set_i32(at, size_of(out_.size() - at - 4));
+        set_i32(at, size_of(position() - at - 4));
     }
-    size_t position() const { return out_.size(); }
-    void set_i32(size_t at, int32_t value) {
-        for (size_t i = 0; i < 4; ++i) out_[at + i] = static_cast<std::byte>(static_cast<uint32_t>(value) >> (8 * i));
-    }
-    static int32_t size_of(size_t n) {
-        if (n > static_cast<size_t>(std::numeric_limits<int32_t>::max())) throw VoxFormatError("the scene is too large for a .vox file");
-        return static_cast<int32_t>(n);
-    }
-    std::vector<std::byte> take() && { return std::move(out_); }
-
-private:
-    std::vector<std::byte> out_;
 };
 
 struct Chunk {
@@ -126,7 +68,7 @@ struct Chunk {
     std::span<const std::byte> children;
 };
 
-Chunk next_chunk(Reader& r) {
+Chunk next_chunk(SceneReader& r) {
     Chunk c;
     c.id = r.text(4, "chunk id");
     const int32_t content = r.i32("chunk size");
@@ -160,11 +102,6 @@ int take_frame(Dict& d) {
     return f.empty() ? 0 : parse_int(f, "frame", 0, kMaxFrame);
 }
 
-template <typename Key>
-void sort_by_frame(std::vector<Key>& keys) {
-    std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.frame < b.frame; });
-}
-
 TransformKey parse_transform_key(Dict d) {
     TransformKey key;
     if (const std::string r = take_attribute(d, "_r"); !r.empty()) key.transform.rotation = decode_rotation(static_cast<uint8_t>(parse_int(r, "rotation", 0, 127)));
@@ -183,7 +120,7 @@ Dict transform_key_dict(const TransformKey& key) {
     return d;
 }
 
-ModelPtr parse_voxels(Vec3i size, Reader r) {
+ModelPtr parse_voxels(Vec3i size, SceneReader r) {
     auto model = std::make_shared<VoxelModel>(size);
     CellWriter write(*model);
     const int32_t n = r.count(4, "voxels");
@@ -197,11 +134,6 @@ ModelPtr parse_voxels(Vec3i size, Reader r) {
     return model;
 }
 
-void insert_node(Document& doc, int id, SceneNode node) {
-    if (id < 0 || id > kMaxNodeId) throw VoxFormatError("node id out of range: " + std::to_string(id));
-    if (!doc.nodes.emplace(id, std::move(node)).second) throw VoxFormatError("duplicate node id " + std::to_string(id));
-}
-
 // Files put each object on one of a few layers, which have a name and can be hidden.
 struct Layers {
     std::map<int, Dict> attributes;
@@ -209,7 +141,7 @@ struct Layers {
 };
 
 void read_node(Document& doc, Layers& layers, const Chunk& c) {
-    Reader r(c.content);
+    SceneReader r(c.content);
     const int id = r.i32("node id");
     Dict attributes = r.dict("node attributes");
     if (c.id == "nTRN") {
@@ -247,37 +179,6 @@ void read_node(Document& doc, Layers& layers, const Chunk& c) {
     }
 }
 
-void validate_node(const Document& doc, int id, int depth, std::set<int>& seen) {
-    // Tiles add two to large objects.
-    if (depth > kMaxDepth + 2) throw VoxFormatError("scene graph too deep");
-    const auto it = doc.nodes.find(id);
-    if (it == doc.nodes.end()) throw VoxFormatError("missing scene node " + std::to_string(id));
-    if (!seen.insert(id).second) throw VoxFormatError("scene node used twice: " + std::to_string(id));
-    if (const auto* t = std::get_if<TransformNode>(&it->second)) {
-        const auto child = doc.nodes.find(t->child);
-        if (child != doc.nodes.end() && std::holds_alternative<TransformNode>(child->second))
-            throw VoxFormatError("transform node cannot hold a transform: " + std::to_string(id));
-        validate_node(doc, t->child, depth + 1, seen);
-    } else if (const auto* g = std::get_if<GroupNode>(&it->second)) {
-        for (const int child : g->children) {
-            const auto found = doc.nodes.find(child);
-            if (found != doc.nodes.end() && !std::holds_alternative<TransformNode>(found->second))
-                throw VoxFormatError("group child must be a transform: " + std::to_string(child));
-            validate_node(doc, child, depth + 1, seen);
-        }
-    } else {
-        for (const ModelKey& key : std::get<ShapeNode>(it->second).keys)
-            if (key.model < 0 || static_cast<size_t>(key.model) >= doc.models.size())
-                throw VoxFormatError("shape uses missing model " + std::to_string(key.model));
-    }
-}
-
-void keep_reached_nodes(Document& doc) {
-    std::set<int> seen;
-    validate_node(doc, kRootNode, 0, seen);
-    std::erase_if(doc.nodes, [&](const auto& entry) { return !seen.contains(entry.first); });
-}
-
 std::string layer_tag(int id, const Dict& attributes) {
     const auto it = attributes.find("_name");
     std::string name = it == attributes.end() ? "" : it->second;
@@ -296,17 +197,6 @@ void turn_layers_into_tags(Document& doc, const Layers& layers) {
             for (const int n : nodes) std::get<TransformNode>(doc.nodes.at(n)).attributes["_hidden"] = "1";
         if (used.size() > 1) doc = with_tag(std::move(doc), nodes, layer_tag(layer, attributes));
     }
-}
-
-void give_root_a_group(Document& doc) {
-    auto* root = std::get_if<TransformNode>(&doc.nodes.at(kRootNode));
-    if (!root) throw VoxFormatError("the scene does not start with a transform node");
-    if (std::holds_alternative<GroupNode>(doc.nodes.at(root->child))) return;
-    const int group = doc.nodes.rbegin()->first + 1;
-    TransformNode object;
-    object.child = std::exchange(root->child, group);
-    doc.nodes[group] = GroupNode{{}, {group + 1}};
-    doc.nodes[group + 1] = object;
 }
 
 // Files from before the scene graph existed only list models. Lay them out along x.
@@ -351,7 +241,7 @@ Rotation decode_rotation(uint8_t bits) {
 }
 
 Document read_vox(std::span<const std::byte> bytes) {
-    Reader file(bytes);
+    SceneReader file(bytes);
     if (bytes.size() < 8 || file.text(4, "magic") != "VOX ") throw VoxFormatError("not a .vox file");
     Document doc;
     doc.version = file.i32("version");
@@ -364,10 +254,10 @@ Document read_vox(std::span<const std::byte> bytes) {
     std::vector<RawChunk> unknown;
     Materials materials{};
     Layers layers;
-    Reader r(main.children);
+    SceneReader r(main.children);
     while (!r.done()) {
         const Chunk c = next_chunk(r);
-        Reader content(c.content);
+        SceneReader content(c.content);
         if (c.id == "SIZE") {
             Vec3i size;
             for (int a = 0; a < 3; ++a) {
@@ -379,7 +269,7 @@ Document read_vox(std::span<const std::byte> bytes) {
             if (doc.models.size() >= sizes.size()) throw VoxFormatError("XYZI chunk without SIZE");
             doc.models.push_back(parse_voxels(sizes[doc.models.size()], content));
             total_bytes += doc.models.back()->bytes();
-            if (total_bytes > kMaxTotalBytes) throw VoxFormatError("the models need too much memory");
+            if (total_bytes > kMaxSceneBytes) throw VoxFormatError("the models need too much memory");
         } else if (c.id == "RGBA") {
             const auto data = content.take(1024, "palette");
             for (size_t i = 0; i < 256; ++i) {
@@ -470,29 +360,13 @@ void write_node(Writer& w, int id, const ShapeNode& s) {
     });
 }
 
-// Nodes keep their numbers, unless the reader would refuse one.
-Document with_low_ids(Document doc) {
-    if (next_node_id(doc) - 1 <= kMaxNodeId) return doc;
-    std::map<int, int> numbers;
-    for (const auto& [id, node] : doc.nodes) numbers.emplace(id, static_cast<int>(numbers.size()));
-    std::map<int, SceneNode> nodes;
-    for (auto& [id, node] : doc.nodes) {
-        if (auto* t = std::get_if<TransformNode>(&node)) t->child = numbers.at(t->child);
-        if (auto* g = std::get_if<GroupNode>(&node))
-            for (int& c : g->children) c = numbers.at(c);
-        nodes.emplace(numbers.at(id), std::move(node));
-    }
-    doc.nodes = std::move(nodes);
-    return doc;
-}
-
 }  // namespace
 
 std::vector<std::byte> write_vox(const Document& whole) {
     const Document doc = with_low_ids(with_tiles(whole));
     size_t bytes = 0;
     for (const ModelPtr& m : doc.models) bytes += m->bytes();
-    if (bytes > kMaxTotalBytes) throw VoxFormatError("the scene is too large for a .vox file");
+    if (bytes > kMaxSceneBytes) throw VoxFormatError("the scene is too large for a .vox file");
     Writer w;
     w.text("VOX ");
     w.i32(doc.version);

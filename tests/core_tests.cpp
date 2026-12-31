@@ -9,6 +9,7 @@
 #include <tuple>
 
 #include "core/brickmap.hpp"
+#include "core/checksum.hpp"
 #include "core/edges.hpp"
 #include "core/edit_ops.hpp"
 #include "core/history.hpp"
@@ -24,6 +25,7 @@
 #include "core/tiles.hpp"
 #include "core/vox_io.hpp"
 #include "core/voxel_coder.hpp"
+#include "core/vxlr_io.hpp"
 #include "fixtures.hpp"
 
 using namespace vxl;
@@ -38,6 +40,8 @@ VoxelModel random_model(Vec3i size, unsigned seed, int percent) {
     });
     return m;
 }
+
+bool survives_files(const Document& d) { return same_content(read_vox(write_vox(d)), d) && same_content(read_vxlr(write_vxlr(d)), d); }
 
 std::vector<Rotation> all_rotations() {
     std::vector<Rotation> out;
@@ -73,7 +77,7 @@ TEST_CASE("rotation byte round-trips for all 48 signed permutations") {
     CHECK_THROWS_AS(decode_rotation(0), VoxFormatError);
 }
 
-TEST_CASE("vox round trip keeps everything") {
+TEST_CASE("files keep everything") {
     Document d = new_document({7, 5, 9});
     d = with_model(d, 0, random_model({7, 5, 9}, 1, 40));
     d = add_instance(d, random_model({3, 3, 3}, 2, 90), {20, -4, 6}).doc;
@@ -86,7 +90,61 @@ TEST_CASE("vox round trip keeps everything") {
     d.materials = std::make_shared<Materials>(materials);
     d.render_objects = with_render_settings({}, {});
     d.extra_chunks = std::make_shared<std::vector<RawChunk>>(1, RawChunk{"ABCD", std::vector<std::byte>(5, std::byte{3}), {}});
-    CHECK(same_content(d, read_vox(write_vox(d))));
+    d.cameras.push_back({3, {{"_radius", "40"}, {"_focus", "1 2 3"}}});
+    CHECK(survives_files(d));
+    CHECK(same_content(read_scene(write_vox(d)), d));
+    CHECK(same_content(read_scene(write_vxlr(d)), d));
+    CHECK(write_vxlr(d) == write_vxlr(read_vxlr(write_vxlr(d))));
+}
+
+TEST_CASE("any damage to a .vxlr file is noticed") {
+    const std::vector<std::byte> good = write_vxlr(add_instance(new_document({4, 4, 4}), random_model({20, 3, 3}, 2, 30), {9, 0, 0}).doc);
+    REQUIRE_NOTHROW(read_vxlr(good));
+    int missed = 0;
+    for (size_t i = 0; i < good.size(); ++i) {
+        std::vector<std::byte> bad = good;
+        bad[i] ^= std::byte{0x10};
+        for (const std::span<const std::byte> bytes : {std::span<const std::byte>(bad), std::span(good).first(i)}) {
+            try {
+                read_vxlr(bytes);
+                ++missed;
+            } catch (const VoxFormatError&) {
+            }
+        }
+    }
+    CHECK(missed == 0);
+    std::vector<std::byte> longer = good, newer = good;
+    longer.push_back({});
+    CHECK_THROWS_WITH_AS(read_vxlr(longer), "the file goes on after its end", VoxFormatError);
+    newer[4] = std::byte{2};
+    CHECK_THROWS_WITH_AS(read_vxlr(newer), "the file was made by a newer version of Voxeler", VoxFormatError);
+    // A part of a later version, in front of the last one.
+    constexpr size_t kLast = 16;
+    std::vector<std::byte> unknown(good.end() - kLast, good.end());
+    std::memcpy(unknown.data(), "MORE", 4);
+    const uint32_t checksum = crc32(std::span(unknown).first(12));
+    std::memcpy(&unknown[12], &checksum, 4);
+    newer = good;
+    newer.insert(newer.end() - kLast, unknown.begin(), unknown.end());
+    CHECK_THROWS_WITH_AS(read_vxlr(newer), "the file was made by a newer version of Voxeler, which added MORE", VoxFormatError);
+    CHECK(crc32(std::as_bytes(std::span("123456789", 9))) == 0xcbf43926u);
+}
+
+TEST_CASE("a .vxlr file holds large objects in one piece") {
+    VoxelModel wide({16384, 16384, 128}), long_one({1, 16384, 17});
+    wide.set({16383, 16383, 127}, 9);
+    wide.set({0, 8000, 3}, 200);
+    long_one.set({0, 16383, 16}, 1);
+    Document doc = add_instance(with_model(new_document({4, 4, 4}), 0, wide), long_one, {5, 6, 7}).doc;
+    doc = add_instance(doc, with_ball(VoxelModel({200, 200, 200}), {100, 100, 100}, 180, 3), {}).doc;
+    const std::vector<std::byte> bytes = write_vxlr(doc);
+    CHECK(same_content(read_vxlr(bytes), doc));
+    CHECK(bytes.size() < 40'000);
+    // Blocks that lost their voxels do not come back.
+    VoxelModel cleared({40, 40, 40});
+    cleared.set({20, 20, 20}, 1);
+    cleared.set({20, 20, 20}, 0);
+    CHECK(blocks_of(*read_vxlr(write_vxlr(with_model(doc, 0, cleared))).models[0]).empty());
 }
 
 TEST_CASE("vox reader rejects malformed files") {
@@ -285,7 +343,7 @@ TEST_CASE("files from before the scene graph lay their models out along x") {
     CHECK(second.lo.z == 0);
     CHECK(*d.models[0] == *old.models[0]);
     CHECK(*d.models[1] == *old.models[1]);
-    CHECK(same_content(d, read_vox(write_vox(d))));
+    CHECK(survives_files(d));
 }
 
 #ifndef _WIN32
@@ -381,10 +439,10 @@ TEST_CASE("objects larger than a .vox model are saved in tiles and come back who
     SUBCASE("with voxels of another size at a later frame") { doc = with_model(with_model_key(doc, 2, 4), 2, larger); }
     SUBCASE("empty") {
         doc = with_model(doc, 0, VoxelModel({300, 1, 1}));
-        CHECK(same_content(read_vox(write_vox(doc)), doc));
+        CHECK(survives_files(doc));
         // One that is as large, but not linked to it, stays on its own.
         doc = add_instance(doc, VoxelModel({300, 1, 1}), {0, 50, 0}).doc;
-        CHECK(same_content(read_vox(write_vox(doc)), doc));
+        CHECK(survives_files(doc));
         return;
     }
 
@@ -403,7 +461,7 @@ TEST_CASE("objects larger than a .vox model are saved in tiles and come back who
         CHECK(voxels(tiled) == voxels(doc));
     }
     CHECK(same_content(without_tiles(tiled), doc));
-    CHECK(same_content(read_vox(write_vox(doc)), doc));
+    CHECK(survives_files(doc));
 
     // A tile that was moved, hidden or removed by another program is respected.
     const int first = std::get<GroupNode>(tiled.nodes.at(transform_node(tiled, 2).child)).children.front();
@@ -577,7 +635,7 @@ TEST_CASE("scene edits") {
     CHECK(remove_nodes(unique.doc, std::vector<int>{2}).models.size() == 1);
     const Document empty = remove_nodes(d, std::vector<int>{2});
     CHECK(flatten(empty, 0).empty());
-    CHECK(same_content(empty, read_vox(write_vox(empty))));
+    CHECK(survives_files(empty));
 
     CHECK_FALSE(flatten(with_visibility(d, 2, false), 0)[0].visible);
 }
@@ -674,14 +732,16 @@ TEST_CASE("the reader drops what the scene does not reach and gives the root a g
     Document stray = d;
     stray.nodes[40] = ShapeNode{{}, {ModelKey{0, 0, {}}}};
     CHECK(same_content(read_vox(write_vox(stray)), d));
+    CHECK(same_content(read_vxlr(write_vxlr(stray)), d));
 
     Document bare = d;
     bare.nodes = {{0, TransformNode{{}, 1, {TransformKey{0, {{}, {5, 6, 7}}, {}}}}}, {1, ShapeNode{{}, {ModelKey{0, 0, {}}}}}};
     const Document read = read_vox(write_vox(bare));
+    CHECK(same_content(read_vxlr(write_vxlr(bare)), read));
     CHECK(root_group(read).children.size() == 1);
     REQUIRE(flatten(read, 0).size() == 1);
     CHECK(flatten(read, 0)[0].transform.translation == Vec3i{5, 6, 7});
-    CHECK(same_content(read, read_vox(write_vox(read))));
+    CHECK(survives_files(read));
 
     std::vector<std::byte> bytes = write_vox(d);
     constexpr std::string_view kShape = "nSHP";
@@ -704,17 +764,17 @@ TEST_CASE("positions of nested groups in a file may not add up too far") {
         return d;
     };
     const Document near = nested(16, {0, 0, -kMaxPosition / 16});
-    CHECK(same_content(read_vox(write_vox(near)), near));
+    CHECK(survives_files(near));
     CHECK_THROWS_AS(read_vox(write_vox(nested(17, {0, 0, -kMaxPosition / 16}))), VoxFormatError);
     CHECK_THROWS_AS(read_vox(write_vox(nested(120, {kMaxPosition, 0, 0}))), VoxFormatError);
+    CHECK_THROWS_AS(read_vxlr(write_vxlr(nested(17, {0, 0, -kMaxPosition / 16}))), VoxFormatError);
 }
 
 TEST_CASE("whatever an edit makes can be saved and opened again") {
-    const auto comes_back = [](const Document& d) { return same_content(read_vox(write_vox(d)), d); };
-    const Document small = with_model(new_document({1, 1, 1}), 0, solid({1, 1, 1}, 1)), large = with_model(small, 0, solid({300, 1, 1}, 1));
+        const Document small = with_model(new_document({1, 1, 1}), 0, solid({1, 1, 1}, 1)), large = with_model(small, 0, solid({300, 1, 1}, 1));
     for (const Document& d : {small, large}) {
         const Document far = moved_nodes(d, std::array{2}, 0, {-kMaxPosition, kMaxPosition, 0});
-        CHECK(comes_back(far));
+        CHECK(survives_files(far));
         CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {0, 1, 0}), SceneError);
         CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 0}), SceneError);
         CHECK_THROWS_AS(turned_nodes(far, std::array{2}, 0, quarter_turn(2), {kMaxPosition, 0, 0}), SceneError);
@@ -734,21 +794,21 @@ TEST_CASE("whatever an edit makes can be saved and opened again") {
         } catch (const SceneError&) {
         }
         CHECK(groups == 126);
-        CHECK(comes_back(deep));
+        CHECK(survives_files(deep));
         CHECK_THROWS_AS(with_scene(d, deep, "deep"), SceneError);
     }
     CHECK_THROWS_AS(with_transform_key(small, 2, kMaxFrame + 1), InvalidArgument);
 
     Document wide = small;
     for (int i = 0; i < 32; ++i) wide = add_instance(wide, VoxelModel({4096, 4096, 2048}), {}).doc;
-    CHECK(comes_back(wide));
+    CHECK(survives_files(wide));
     CHECK_THROWS_AS(write_vox(add_instance(wide, VoxelModel({4096, 4096, 2048}), {}).doc), VoxFormatError);
 
     Document high = small;
     high.nodes[1 << 24] = high.nodes.at(3);
     std::get<TransformNode>(high.nodes.at(2)).child = 1 << 24;
     high.nodes.erase(3);
-    CHECK(comes_back(high));
+    CHECK(survives_files(high));
     CHECK(flatten(read_vox(write_vox(add_instance(high, VoxelModel({2, 2, 2}), {5, 6, 7}).doc)), 0) == flatten(add_instance(small, VoxelModel({2, 2, 2}), {5, 6, 7}).doc, 0));
 }
 
@@ -761,7 +821,7 @@ TEST_CASE("tags are added, renamed, joined and removed") {
     CHECK(tags_of(d, 4) == Tags{"garden"});
     CHECK(tagged_nodes(d, "garden") == both);
     CHECK(same_content(with_tag(d, both, "garden"), d));
-    CHECK(same_content(d, read_vox(write_vox(d))));
+    CHECK(survives_files(d));
     CHECK(all_tags(with_renamed_tag(d, "garden", "yard")) == Tags{"lights", "yard"});
     CHECK(tags_of(with_renamed_tag(d, "garden", "lights"), 2) == Tags{"lights"});
     CHECK(same_content(with_renamed_tag(d, "garden", "garden"), d));
@@ -963,7 +1023,7 @@ TEST_CASE("layers in a file become tags and hidden objects") {
     CHECK(flatten(two, 0)[0].visible);
     CHECK_FALSE(flatten(two, 0)[1].visible);
     CHECK(flatten(with_visibility(two, 4, true), 0)[1].visible);
-    CHECK(same_content(two, read_vox(write_vox(two))));
+    CHECK(survives_files(two));
 
     const Document one = read_vox(on_layers(d, {{2, 1}, {4, 1}}, layers));
     CHECK(all_tags(one).empty());

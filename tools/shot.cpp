@@ -7,6 +7,7 @@
 
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
+#include "core/vxlr_io.hpp"
 #include "render/image_io.hpp"
 #include "render/renderer.hpp"
 
@@ -19,7 +20,7 @@ int main(int argc, char** argv) {
     const std::string mode = argv[3];
     const int samples = number(4, 64), width = number(5, 960), height = number(6, 640);
     try {
-        vxl::Document doc = vxl::read_vox(vxl::read_file(argv[1]));
+        vxl::Document doc = vxl::read_scene(vxl::read_file(argv[1]));
         std::string sky;
         for (int i = 7; i < argc; ++i) {
             const std::string word = argv[i];
