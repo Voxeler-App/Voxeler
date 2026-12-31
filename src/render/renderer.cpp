@@ -24,7 +24,7 @@ struct EditUniforms {
     Vec4i bricks;
     Vec4 box, background;
     Vec4i other_bricks;
-    Vec4 other_shift;
+    Vec4 other_shift, corner;
 };
 struct DenoiseUniforms {
     Vec4i step;
@@ -221,7 +221,7 @@ void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camer
                    {model_.bricks.x, model_.bricks.y, model_.bricks.z, 0},
                    vec4(box, options.show_walls ? 1.0f : 0.0f), vec4(options.background, options.show_edges ? 1.0f : 0.0f),
                    {surroundings_.bricks.x, surroundings_.bricks.y, surroundings_.bricks.z, 0},
-                   vec4(low - to_float(surroundings_.origin), options.fade_surroundings)};
+                   vec4(low - to_float(surroundings_.origin), options.fade_surroundings), vec4(low, options.show_ground ? 1.0f : 0.0f)};
     for (size_t i = 0; i < 3; ++i) {
         const Vec3f row = to_float(back.rows[i]);
         u.to_model[i] = vec4(row, std::max(-dot(row, box), 0.0f));

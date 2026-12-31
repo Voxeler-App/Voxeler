@@ -1,0 +1,13 @@
+# The ground and the axes of the scene are switched from the View menu.
+shot ground.png
+press View
+press Ground
+frames 3
+shot no_ground.png
+different ground.png no_ground.png
+press View
+press Ground
+frames 3
+shot ground_again.png
+same ground.png ground_again.png
+expect error no

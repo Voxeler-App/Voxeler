@@ -545,6 +545,50 @@ TEST_CASE("an edited object looks the same however its model is turned") {
     }
 }
 
+TEST_CASE("the ground shows where the scene has its origin, whatever object is edited") {
+    constexpr int kWidth = 320, kHeight = 240;
+    const auto slab = std::make_shared<VoxelModel>(with_box(VoxelModel({16, 16, 4}), {0, 0, 0}, {15, 15, 3}, 40));
+    for (const Projection projection : {Projection::Perspective, Projection::Orthographic}) {
+        Camera camera;
+        camera.distance = 90.0f;
+        camera.projection = projection;
+        const auto image = [&](Vec3i low, bool ground) {
+            Renderer& r = renderer();
+            r.set_palette(starter_palette());
+            r.set_model(slab, nullptr);
+            r.set_surroundings({{}, {1, 1, 1}, {1}, {}});
+            const auto target = device().create_texture({{kWidth, kHeight, 1}, gpu::Format::RGBA8, false, true});
+            EditViewOptions options;
+            options.show_ground = ground;
+            r.draw_edit_view(target, camera, {{low, low + slab->size()}, {}}, options);
+            return device().read_back(target);
+        };
+        const auto color_at = [&](const std::vector<std::byte>& pixels, Vec3f point) {
+            const ScreenPoint p = project(camera_frame(camera, static_cast<float>(kWidth) / static_cast<float>(kHeight)), point);
+            REQUIRE(p.in_front);
+            const int x = static_cast<int>((p.x + 1.0f) * 0.5f * kWidth), y = static_cast<int>((1.0f - p.y) * 0.5f * kHeight);
+            REQUIRE((x >= 0 && y >= 0 && x < kWidth && y < kHeight));
+            const size_t at = static_cast<size_t>(y * kWidth + x) * 4;
+            return Vec3i{std::to_integer<int>(pixels[at]), std::to_integer<int>(pixels[at + 1]), std::to_integer<int>(pixels[at + 2])};
+        };
+        const Vec3f origin{}, x{14.0f, 0.0f, 0.0f}, y{0.0f, 14.0f, 0.0f};
+        // Beside the origin, beside and above it, and beside and below it.
+        for (const Vec3i low : {Vec3i{-60, 40, 0}, Vec3i{-60, 40, 24}, Vec3i{-60, 40, -24}}) {
+            const auto pixels = image(low, true);
+            const Vec3i dot = color_at(pixels, origin), red = color_at(pixels, x), green = color_at(pixels, y);
+            CHECK(std::min({dot.x, dot.y, dot.z}) > 200);
+            CHECK(red.x > 2 * red.y);
+            CHECK(green.y > green.x + 60);
+            CHECK(color_at(pixels, -x).x < red.x - 60);
+            CHECK(color_at(pixels, -y).y < green.y - 60);
+        }
+        // An object standing on the origin hides it. One below the ground does not.
+        const Vec3i on{-8, -8, 0}, below{-8, -8, -4};
+        CHECK(color_at(image(on, true), origin) == color_at(image(on, false), origin));
+        CHECK(color_at(image(below, true), origin) != color_at(image(below, false), origin));
+    }
+}
+
 TEST_CASE("a picture traced in bands is the one traced at once") {
     Scene s = white_cube({MaterialKind::Metal, 0.3f, 1.0f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
     s.settings.sun_intensity = 1.0f;

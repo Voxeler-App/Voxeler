@@ -15,6 +15,7 @@ enum class Transparency { Keep, Checkerboard };
 
 struct EditViewOptions {
     bool show_walls = true;
+    bool show_ground = true;  // with the axes of the scene
     bool show_edges = true;
     Vec3f background{0.11f, 0.12f, 0.14f};
     float fade_surroundings = 0.0f;  // 0..1
