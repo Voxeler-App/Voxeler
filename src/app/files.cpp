@@ -407,14 +407,14 @@ void App::start_export(ImageExport job) {
     job.denoise = denoise_;
     exporting_ = std::move(job);
     // So that what is wrong with the scene stops the export.
-    if (!scene_ready_) shown_scene_.reset();
+    scene_.try_again();
 }
 
 void App::stop_export() {
     if (!exporting_) return;
     offline_.reset();
     exporting_.reset();
-    scene_revision_ = -1;
+    scene_.leave_picture();
 }
 
 std::vector<std::byte> App::pixels_of(Picture& picture, const RenderSettings& settings, bool denoise) {

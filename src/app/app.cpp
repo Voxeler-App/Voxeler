@@ -313,31 +313,14 @@ void App::keep_layout() {
     host_.save_setting("layout", saved_layout());
 }
 
-std::vector<App::Placed> App::placed(const Document& doc, std::span<const Instance> instances) {
-    std::vector<Placed> out;
-    for (const Instance& i : instances)
-        if (i.visible) out.push_back({i, doc.models[static_cast<size_t>(i.model)]});
-    return out;
-}
-
-void App::show_palette(const Palette& palette) {
-    if (shown_palette_ == palette) return;
-    shown_palette_ = palette;
-    renderer_.set_palette(palette);
-}
-
 // A failure of the graphics device leaves nothing to rely on there.
 void App::send_all_again() {
     failures_ = device_.failures();
     ui_.forget_all();
     games_.forget_picture();
-    objects_revision_ = scene_revision_ = -1;
-    shown_others_.reset();
-    shown_scene_.reset();
-    shown_palette_.reset();
+    scene_.forget_all();
     shown_.reset();
     undrawn_.reset();
-    scene_ready_ = false;
     live_.forget_shown();
     renderer_.forget_all();
     if (!sky_path_.empty()) renderer_.set_sky_image(read_hdr(sky_path_));
@@ -353,11 +336,7 @@ void App::draw_view() {
     if (undrawn_ == now) return;
     undrawn_ = now;
     if (editor_.mode == Mode::Render) {
-        if (scene_revision_ != editor_.revision()) {
-            scene_revision_ = editor_.revision();
-            sync_scene(editor_.document(), editor_.frame());
-        }
-        if (!scene_ready_) return;
+        if (!scene_.show_picture(editor_)) return;
         draw_render();
     } else {
         draw_sculpt();
@@ -366,24 +345,8 @@ void App::draw_view() {
     drawn_on_ = view_texture_.get();
 }
 
-// The edited object has bricks of its own, so a stroke never rebuilds the rest of the scene.
-void App::sync_objects() {
-    if (objects_revision_ == editor_.revision()) return;
-    // Recorded first, so a scene that cannot be shown reports its error once.
-    objects_revision_ = editor_.revision();
-    const Document& doc = editor_.document();
-    show_palette(doc.palette);
-    const auto& active = editor_.active();
-    placement_ = active ? Placement{instance_bounds(doc, *active), active->transform.rotation} : Placement{};
-    renderer_.set_model(active && active->visible ? doc.models[static_cast<size_t>(active->model)] : nullptr, editor_.selection());
-    std::vector<Placed> others = placed(doc, editor_.others());
-    if (others == shown_others_) return;
-    shown_others_ = std::move(others);
-    renderer_.set_surroundings(brickmap_of_instances(doc, editor_.others()));
-}
-
 void App::draw_sculpt() {
-    sync_objects();
+    scene_.show_objects(editor_);
     EditViewOptions options = view_options_;
     options.show_walls = editor_.walls && editor_.active_node() >= 0;
     options.show_ground = editor_.ground;
@@ -394,20 +357,7 @@ void App::draw_sculpt() {
     if (shown_ == shot) return;
     shown_ = shot;
     live_.forget_shown();
-    renderer_.draw_edit_view(view_texture_, camera_, placement_, options);
-}
-
-void App::sync_scene(const Document& doc, int frame) {
-    show_palette(doc.palette);
-    const std::vector<Instance> instances = flatten(doc, frame);
-    TracedScene now{placed(doc, instances), doc.materials};
-    if (now == shown_scene_) return;
-    const bool same_voxels = scene_ready_ && shown_scene_ && shown_scene_->objects == now.objects;
-    shown_scene_ = std::move(now);
-    if (same_voxels && renderer_.set_materials(*doc.materials)) return;
-    scene_ready_ = false;
-    renderer_.set_scene(brickmap_of_instances(doc, instances), *doc.materials);
-    scene_ready_ = true;
+    renderer_.draw_edit_view(view_texture_, camera_, scene_.placement(), options);
 }
 
 void App::draw_render() {
@@ -424,7 +374,7 @@ void App::draw_render() {
 void App::continue_export() {
     try {
         shown_.reset();
-        sync_scene(exporting_->doc, exporting_->shots[exporting_->done].frame);
+        scene_.show_picture(exporting_->doc, exporting_->shots[exporting_->done].frame);
         if (exporting_->engine ? render_shot() : trace_shot()) finish_shot();
         // The news of another program bring the next frame.
         refining_ = !offline_;

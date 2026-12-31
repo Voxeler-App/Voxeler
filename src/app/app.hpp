@@ -22,6 +22,7 @@
 #include "program_run.hpp"
 #include "renderer_store.hpp"
 #include "shortcuts.hpp"
+#include "shown_scene.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
@@ -204,8 +205,6 @@ private:
     void draw_view();
     void draw_sculpt();
     void draw_render();
-    void sync_objects();
-    void sync_scene(const Document& doc, int frame);
     void continue_export();
     // These return true when the picture is finished.
     bool trace_shot();
@@ -342,27 +341,9 @@ private:
     Vec3i dragged_by_{};
     Combine combine_ = Combine::Replace;
 
-    // What the GPU holds, to skip work when nothing visible changed.
-    struct Placed {
-        Instance instance;
-        ModelPtr model;
-        friend bool operator==(const Placed&, const Placed&) = default;
-    };
-    struct TracedScene {
-        std::vector<Placed> objects;
-        std::shared_ptr<const Materials> materials;
-        friend bool operator==(const TracedScene& a, const TracedScene& b) { return a.objects == b.objects && (a.materials == b.materials || *a.materials == *b.materials); }
-    };
-    static std::vector<Placed> placed(const Document& doc, std::span<const Instance> instances);
     void send_all_again();
     int failures_ = 0;  // of the device, dealt with
-    void show_palette(const Palette& palette);
-    int objects_revision_ = -1, scene_revision_ = -1;
-    std::optional<std::vector<Placed>> shown_others_;
-    std::optional<TracedScene> shown_scene_;
-    bool scene_ready_ = false;  // not when it was too large, for example
-    std::optional<Palette> shown_palette_;
-    Placement placement_;
+    ShownScene scene_{renderer_};
     // What the view texture shows.
     struct SculptShot {
         const gpu::Texture* target;
