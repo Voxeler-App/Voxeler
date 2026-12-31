@@ -55,12 +55,12 @@ Bytes identity() { return numbers({0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000000
 Bytes description(const Mp4Video& v) {
     Bytes head(6);
     add(head, 1, 2);
-    head.resize(head.size() + 16);
+    add(head, Bytes(16));
     add(head, static_cast<uint64_t>(v.width), 2);
     add(head, static_cast<uint64_t>(v.height), 2);
     add(head, numbers({72 << 16, 72 << 16, 0}));
     add(head, 1, 2);
-    head.resize(head.size() + 32);
+    add(head, Bytes(32));
     add(head, 24, 2);
     add(head, 0xffff, 2);
 
