@@ -8,6 +8,7 @@
 #include <random>
 
 #include "core/edit_ops.hpp"
+#include "core/errors.hpp"
 #include "core/export.hpp"
 #include "core/import.hpp"
 #include "core/mesh.hpp"

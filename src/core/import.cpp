@@ -4,6 +4,7 @@
 #include <map>
 
 #include "edit_ops.hpp"
+#include "format/byte_reader.hpp"
 #include "readers.hpp"
 #include "scene.hpp"
 

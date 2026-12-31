@@ -6,13 +6,14 @@
 
 #include "app.hpp"
 #include "core/edit_ops.hpp"
+#include "core/errors.hpp"
 #include "core/export.hpp"
 #include "core/material.hpp"
 #include "core/paths.hpp"
 #include "core/sky_file.hpp"
 #include "core/vox_io.hpp"
 #include "core/voxelize.hpp"
-#include "core/vxlr_io.hpp"
+#include "format/vxlr_io.hpp"
 #include "render/image_io.hpp"
 #include "save_target.hpp"
 

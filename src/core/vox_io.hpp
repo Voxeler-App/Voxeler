@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include "document.hpp"
+#include "format/document.hpp"
 
 namespace vxl {
 
@@ -14,8 +14,8 @@ namespace vxl {
 Document read_vox(std::span<const std::byte> bytes);
 std::vector<std::byte> write_vox(const Document& doc);
 
-uint8_t encode_rotation(const Rotation& r);
-Rotation decode_rotation(uint8_t bits);
+// Reads a .vxlr or a .vox file, whichever it is.
+Document read_scene(std::span<const std::byte> bytes);
 
 std::vector<std::byte> read_file(const std::filesystem::path& path);
 // Writes to a sibling temp file, then renames, so a failed save never truncates the original. Links and access rights stay.

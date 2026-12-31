@@ -7,7 +7,8 @@
 #include <optional>
 
 #include "edit_ops.hpp"
-#include "parallel.hpp"
+#include "errors.hpp"
+#include "format/parallel.hpp"
 #include "random.hpp"
 
 namespace vxl {

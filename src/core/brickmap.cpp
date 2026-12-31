@@ -4,7 +4,7 @@
 #include <cstring>
 #include <optional>
 
-#include "parallel.hpp"
+#include "format/parallel.hpp"
 
 namespace vxl {
 namespace {

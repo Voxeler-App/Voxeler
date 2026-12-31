@@ -5,7 +5,7 @@
 
 #include <imgui.h>
 
-#include "core/document.hpp"
+#include "format/document.hpp"
 #include "icons.hpp"
 
 // Small controls shared by the panels.

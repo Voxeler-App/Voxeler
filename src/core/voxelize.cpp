@@ -4,8 +4,8 @@
 #include <atomic>
 #include <cmath>
 
+#include "format/parallel.hpp"
 #include "mesh.hpp"
-#include "parallel.hpp"
 #include "paths.hpp"
 #include "readers.hpp"
 

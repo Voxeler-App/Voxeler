@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "edit_ops.hpp"
+#include "errors.hpp"
 
 namespace vxl {
 namespace {

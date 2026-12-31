@@ -5,7 +5,7 @@
 #include <cmath>
 #include <numbers>
 
-#include "core/parallel.hpp"
+#include "format/parallel.hpp"
 
 namespace vxl {
 namespace {

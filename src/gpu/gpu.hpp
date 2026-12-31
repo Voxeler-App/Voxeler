@@ -11,7 +11,8 @@
 #include <string_view>
 #include <vector>
 
-#include "core/vec.hpp"
+#include "core/errors.hpp"
+#include "format/vec.hpp"
 
 // Fullscreen passes, one UI pass, uploads and readback. Work is recorded in order and sent by submit().
 namespace vxl::gpu {

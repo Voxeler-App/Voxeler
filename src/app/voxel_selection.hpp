@@ -4,8 +4,8 @@
 #include <optional>
 #include <vector>
 
-#include "core/document.hpp"
 #include "core/edit_ops.hpp"
+#include "format/document.hpp"
 
 namespace vxl {
 

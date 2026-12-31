@@ -2,7 +2,7 @@
 
 #include <optional>
 
-#include "voxel_model.hpp"
+#include "format/voxel_model.hpp"
 
 namespace vxl {
 

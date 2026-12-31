@@ -4,7 +4,7 @@
 #include <cmath>
 #include <limits>
 
-#include "parallel.hpp"
+#include "format/parallel.hpp"
 #include "random.hpp"
 
 namespace vxl {

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "parallel.hpp"
+#include "format/parallel.hpp"
 
 namespace vxl {
 namespace {

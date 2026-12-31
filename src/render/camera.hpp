@@ -3,8 +3,8 @@
 #include <numbers>
 #include <optional>
 
-#include "core/document.hpp"
 #include "core/raycast.hpp"
+#include "format/document.hpp"
 
 namespace vxl {
 

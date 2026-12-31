@@ -1,8 +1,11 @@
 #include "vox_io.hpp"
 
+#include "errors.hpp"
+#include "format/limits.hpp"
+#include "format/scene_io.hpp"
+#include "format/vxlr_io.hpp"
 #include "paths.hpp"
 #include "scene.hpp"
-#include "scene_io.hpp"
 #include "tags.hpp"
 #include "tiles.hpp"
 
@@ -223,23 +226,6 @@ void build_default_scene(Document& doc) {
 
 }  // namespace
 
-uint8_t encode_rotation(const Rotation& r) {
-    const auto column = [](Vec3i row) { return row.x != 0 ? 0 : (row.y != 0 ? 1 : 2); };
-    const auto negative = [](Vec3i row) { return row.x + row.y + row.z < 0 ? 1 : 0; };
-    return static_cast<uint8_t>(column(r.rows[0]) | column(r.rows[1]) << 2 | negative(r.rows[0]) << 4 |
-                                negative(r.rows[1]) << 5 | negative(r.rows[2]) << 6);
-}
-
-Rotation decode_rotation(uint8_t bits) {
-    const int c0 = bits & 3;
-    const int c1 = (bits >> 2) & 3;
-    if (c0 == 3 || c1 == 3 || c0 == c1) throw VoxFormatError("invalid rotation byte " + std::to_string(bits));
-    const std::array<int, 3> columns{c0, c1, 3 - c0 - c1};
-    Rotation r;
-    for (size_t i = 0; i < 3; ++i) r.rows[i] = unit_axis(columns[i]) * ((bits >> (4 + i)) & 1 ? -1 : 1);
-    return r;
-}
-
 Document read_vox(std::span<const std::byte> bytes) {
     SceneReader file(bytes);
     if (bytes.size() < 8 || file.text(4, "magic") != "VOX ") throw VoxFormatError("not a voxel scene");
@@ -398,6 +384,8 @@ std::vector<std::byte> write_vox(const Document& whole) {
     });
     return std::move(w).take();
 }
+
+Document read_scene(std::span<const std::byte> bytes) { return is_vxlr(bytes) ? read_vxlr(bytes) : read_vox(bytes); }
 
 std::vector<std::byte> read_file(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);

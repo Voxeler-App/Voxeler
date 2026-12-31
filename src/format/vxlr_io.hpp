@@ -12,7 +12,6 @@ namespace vxl {
 Document read_vxlr(std::span<const std::byte> bytes);
 std::vector<std::byte> write_vxlr(const Document& doc);
 
-// Reads a .vxlr or a .vox file, whichever it is.
-Document read_scene(std::span<const std::byte> bytes);
+bool is_vxlr(std::span<const std::byte> bytes);
 
 }  // namespace vxl

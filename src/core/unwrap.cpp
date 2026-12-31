@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <utility>
 
-#include "parallel.hpp"
+#include "format/parallel.hpp"
 
 namespace vxl {
 namespace {

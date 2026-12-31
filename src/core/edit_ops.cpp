@@ -6,7 +6,7 @@
 #include <memory>
 #include <utility>
 
-#include "parallel.hpp"
+#include "format/parallel.hpp"
 
 namespace vxl {
 namespace {

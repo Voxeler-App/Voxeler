@@ -9,10 +9,9 @@
 #include <utility>
 
 #include "checksum.hpp"
+#include "limits.hpp"
 #include "parallel.hpp"
-#include "scene.hpp"
 #include "scene_io.hpp"
-#include "vox_io.hpp"
 #include "voxel_coder.hpp"
 
 namespace vxl {
@@ -373,7 +372,8 @@ std::vector<std::byte> write_vxlr(const Document& scene) {
 
 Document read_vxlr(std::span<const std::byte> bytes) {
     SceneReader file(bytes);
-    if (bytes.size() < 8 || file.text(4, "magic") != kMagic) throw VoxFormatError("not a voxel scene");
+    if (bytes.size() < 8 || !is_vxlr(bytes)) throw VoxFormatError("not a voxel scene");
+    file.take(static_cast<int64_t>(kMagic.size()), "magic");
     if (file.i32("version") != kVersion) throw VoxFormatError("the file was made by a newer version of Voxeler");
     Document doc;
     std::vector<PackedModel> models;
@@ -418,10 +418,9 @@ Document read_vxlr(std::span<const std::byte> bytes) {
     return doc;
 }
 
-Document read_scene(std::span<const std::byte> bytes) {
+bool is_vxlr(std::span<const std::byte> bytes) {
     const std::span<const std::byte> magic = bytes_of(kMagic);
-    const bool own = bytes.size() >= magic.size() && std::equal(magic.begin(), magic.end(), bytes.begin());
-    return own ? read_vxlr(bytes) : read_vox(bytes);
+    return bytes.size() >= magic.size() && std::equal(magic.begin(), magic.end(), bytes.begin());
 }
 
 }  // namespace vxl

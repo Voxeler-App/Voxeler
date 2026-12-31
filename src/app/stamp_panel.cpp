@@ -7,7 +7,6 @@
 #include "core/colors.hpp"
 #include "core/edit_ops.hpp"
 #include "core/vox_io.hpp"
-#include "core/vxlr_io.hpp"
 #include "save_target.hpp"
 #include "widgets.hpp"
 

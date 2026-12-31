@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "document.hpp"
+#include "format/document.hpp"
 
 // Names that objects and groups carry, any number each. A tag exists as long as something carries it.
 namespace vxl {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "document.hpp"
+#include "format/document.hpp"
 
 namespace vxl {
 

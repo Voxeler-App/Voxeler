@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-#include "voxel_model.hpp"
+#include "format/voxel_model.hpp"
 
 namespace vxl {
 

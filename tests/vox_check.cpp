@@ -7,7 +7,7 @@
 #include "core/render_settings.hpp"
 #include "core/material.hpp"
 #include "core/vox_io.hpp"
-#include "core/vxlr_io.hpp"
+#include "format/vxlr_io.hpp"
 
 int main(int argc, char** argv) {
     int failures = 0;

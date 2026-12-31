@@ -34,11 +34,16 @@ else()
   endif()
 endif()
 
+# Documents and .vxlr files, for other programs too.
+file(GLOB format_sources CONFIGURE_DEPENDS src/format/*.cpp)
+add_library(voxeler_format STATIC ${format_sources})
+target_include_directories(voxeler_format PUBLIC src)
+find_package(Threads REQUIRED)
+target_link_libraries(voxeler_format PUBLIC Threads::Threads PRIVATE voxeler_options)
+
 file(GLOB core_sources CONFIGURE_DEPENDS src/core/*.cpp)
 add_library(voxeler_core STATIC ${core_sources})
-target_include_directories(voxeler_core PUBLIC src)
-find_package(Threads REQUIRED)
-target_link_libraries(voxeler_core PUBLIC Threads::Threads PRIVATE voxeler_options)
+target_link_libraries(voxeler_core PUBLIC voxeler_format PRIVATE voxeler_options)
 
 add_library(voxeler_gpu STATIC src/gpu/gpu.cpp)
 target_link_libraries(voxeler_gpu PUBLIC voxeler_core PRIVATE voxeler_options)
@@ -154,6 +159,11 @@ add_executable(core_tests tests/core_tests.cpp)
 target_include_directories(core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 target_link_libraries(core_tests PRIVATE voxeler_core voxeler_options)
 add_test(NAME core COMMAND core_tests)
+
+add_executable(format_tests tests/format_tests.cpp)
+target_include_directories(format_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+target_link_libraries(format_tests PRIVATE voxeler_format voxeler_options)
+add_test(NAME format COMMAND format_tests)
 
 add_executable(game_tests tests/game_tests.cpp)
 target_link_libraries(game_tests PRIVATE voxeler_core voxeler_options)

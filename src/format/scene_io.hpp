@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "document.hpp"
-#include "readers.hpp"
+#include "byte_reader.hpp"
 
 namespace vxl {
 
@@ -53,6 +53,10 @@ public:
 private:
     std::vector<std::byte> out_;
 };
+
+// The byte that stands for a rotation in files.
+uint8_t encode_rotation(const Rotation& r);
+Rotation decode_rotation(uint8_t bits);
 
 void insert_node(Document& doc, int id, SceneNode node);
 template <typename Key>

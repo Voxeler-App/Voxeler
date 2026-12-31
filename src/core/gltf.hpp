@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "vec.hpp"
+#include "format/vec.hpp"
 
 namespace vxl {
 

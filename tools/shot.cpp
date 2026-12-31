@@ -7,7 +7,6 @@
 
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
-#include "core/vxlr_io.hpp"
 #include "render/image_io.hpp"
 #include "render/renderer.hpp"
 

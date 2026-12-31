@@ -3,9 +3,10 @@
 #include <chrono>
 #include <utility>
 
+#include "core/errors.hpp"
 #include "core/sky_file.hpp"
 #include "core/vox_io.hpp"
-#include "core/vxlr_io.hpp"
+#include "format/vxlr_io.hpp"
 
 namespace vxl {
 namespace {

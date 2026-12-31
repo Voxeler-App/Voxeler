@@ -5,7 +5,7 @@
 #include <set>
 #include <utility>
 
-#include "scene.hpp"
+#include "limits.hpp"
 
 namespace vxl {
 namespace {
@@ -75,6 +75,23 @@ int32_t SceneWriter::size_of(size_t n) {
     return static_cast<int32_t>(n);
 }
 
+uint8_t encode_rotation(const Rotation& r) {
+    const auto column = [](Vec3i row) { return row.x != 0 ? 0 : (row.y != 0 ? 1 : 2); };
+    const auto negative = [](Vec3i row) { return row.x + row.y + row.z < 0 ? 1 : 0; };
+    return static_cast<uint8_t>(column(r.rows[0]) | column(r.rows[1]) << 2 | negative(r.rows[0]) << 4 |
+                                negative(r.rows[1]) << 5 | negative(r.rows[2]) << 6);
+}
+
+Rotation decode_rotation(uint8_t bits) {
+    const int c0 = bits & 3;
+    const int c1 = (bits >> 2) & 3;
+    if (c0 == 3 || c1 == 3 || c0 == c1) throw VoxFormatError("invalid rotation byte " + std::to_string(bits));
+    const std::array<int, 3> columns{c0, c1, 3 - c0 - c1};
+    Rotation r;
+    for (size_t i = 0; i < 3; ++i) r.rows[i] = unit_axis(columns[i]) * ((bits >> (4 + i)) & 1 ? -1 : 1);
+    return r;
+}
+
 void insert_node(Document& doc, int id, SceneNode node) {
     if (id < 0 || id > kMaxNodeId) throw VoxFormatError("node id out of range: " + std::to_string(id));
     if (!doc.nodes.emplace(id, std::move(node)).second) throw VoxFormatError("duplicate node id " + std::to_string(id));
@@ -98,7 +115,7 @@ void give_root_a_group(Document& doc) {
 }
 
 Document with_low_ids(Document doc) {
-    if (next_node_id(doc) - 1 <= kMaxNodeId) return doc;
+    if (doc.nodes.empty() || doc.nodes.rbegin()->first <= kMaxNodeId) return doc;
     std::map<int, int> numbers;
     for (const auto& [id, node] : doc.nodes) numbers.emplace(id, static_cast<int>(numbers.size()));
     std::map<int, SceneNode> nodes;

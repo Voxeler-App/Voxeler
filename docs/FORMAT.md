@@ -1,6 +1,7 @@
 # The .vxlr file format
 
-Version 1. Written and read by `src/core/vxlr_io.cpp`; voxels are packed in `src/core/voxel_coder.cpp`.
+Version 1. Written and read by `src/format/vxlr_io.cpp`; voxels are packed in `src/format/voxel_coder.cpp`. Other programs can use the library
+`voxeler_format`, which needs only the standard library.
 
 All numbers are little endian. `i32` and `u32` have 4 bytes, `u64` has 8. Z points up.
 

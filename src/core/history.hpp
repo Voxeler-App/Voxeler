@@ -2,7 +2,7 @@
 
 #include <deque>
 
-#include "document.hpp"
+#include "format/document.hpp"
 
 namespace vxl {
 

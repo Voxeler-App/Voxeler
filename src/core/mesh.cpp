@@ -5,7 +5,7 @@
 #include <span>
 #include <unordered_map>
 
-#include "parallel.hpp"
+#include "format/parallel.hpp"
 #include "scene.hpp"
 
 namespace vxl {

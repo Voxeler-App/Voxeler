@@ -3,16 +3,12 @@
 #include <stdexcept>
 #include <string>
 
+#include "format/errors.hpp"
+
 namespace vxl {
 
-struct VoxFormatError : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
 struct ImportError : std::runtime_error {
     using std::runtime_error::runtime_error;
-};
-struct InvalidArgument : std::invalid_argument {
-    using std::invalid_argument::invalid_argument;
 };
 struct SceneError : std::runtime_error {
     using std::runtime_error::runtime_error;

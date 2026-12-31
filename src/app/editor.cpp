@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/edges.hpp"
+#include "core/errors.hpp"
 #include "core/tags.hpp"
 
 namespace vxl {

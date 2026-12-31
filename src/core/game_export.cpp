@@ -5,9 +5,9 @@
 #include <map>
 #include <optional>
 
+#include "format/parallel.hpp"
 #include "gltf.hpp"
 #include "material.hpp"
-#include "parallel.hpp"
 
 namespace vxl {
 namespace {

@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "document.hpp"
+#include "format/document.hpp"
 
 namespace vxl {
 

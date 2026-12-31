@@ -7,11 +7,11 @@
 #include <string_view>
 
 #include "core/brickmap.hpp"
-#include "core/checksum.hpp"
 #include "core/errors.hpp"
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
-#include "core/vxlr_io.hpp"
+#include "format/checksum.hpp"
+#include "format/vxlr_io.hpp"
 
 namespace {
 
