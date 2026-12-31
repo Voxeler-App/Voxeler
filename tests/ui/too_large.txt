@@ -1,0 +1,68 @@
+# Objects so far apart that they cannot be shown together. This says so once, not in every frame.
+key V
+click 49% 75%
+key Q
+chord Command+D
+hold Command
+click 1075 389
+release Command
+frames 2
+chord Command+A
+type 16000
+key Tab
+frames 2
+chord Command+A
+type 16000
+key Enter
+expect error no
+expect bounds 15984 15984 0 16016 16016 32
+chord Command+D
+hold Command
+click 1075 389
+release Command
+key Tab
+key Tab
+frames 2
+chord Command+A
+type 4000
+key Enter
+expect bounds 16016 15984 3984 16048 16016 4016
+expect error no
+shot a.png
+
+press Render
+expect error yes
+key Escape
+frames 5
+expect error no
+move 40% 40%
+drag 0 40% 40% 60% 40%
+expect error no
+expect resting yes
+
+# No picture of the scene before.
+set ##width = 64
+set ##height = 64
+dialog never.png
+press Save image...
+frames 2
+expect error yes
+expect exporting no
+missing never.png
+key Escape
+frames 3
+expect error no
+shot b.png
+
+# It is shown as soon as it fits.
+chord Command+Z
+frames 5
+expect error no
+expect resting no
+dialog fits.png
+press Sampling
+set Samples = 2
+press Save image...
+finish_export
+expect error no
+exists fits.png

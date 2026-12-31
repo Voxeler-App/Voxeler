@@ -381,6 +381,8 @@ void App::start_export(ImageExport job) {
     job.frame_before = editor_.frame();
     editor_.set_frame(job.shots.front().frame);
     exporting_ = std::move(job);
+    // So that what is wrong with the scene stops the export.
+    if (!scene_ready_) scene_revision_ = -1, shown_scene_.reset();
 }
 
 void App::stop_export() {
@@ -392,37 +394,32 @@ void App::stop_export() {
 
 void App::finish_shot(const RenderSettings& settings) {
     ImageExport& job = *exporting_;
-    try {
-        if (job.path.empty()) {
-            Picture picture = std::move(job.picture);
-            stop_export();
-            made_ = std::move(picture);
-            return;
-        }
-        const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
-        renderer_.draw_picture(target, job.picture, settings, denoise_, Transparency::Keep);
-        const std::vector<std::byte> pixels = device_.read_back(target);
-        if (job.video) {
-            job.video->add(pixels);
-        } else if (job.columns > 0) {
-            const size_t row_bytes = static_cast<size_t>(job.width) * sizeof(Rgba), place = job.done;
-            const size_t left = place % static_cast<size_t>(job.columns) * static_cast<size_t>(job.width), top = place / static_cast<size_t>(job.columns) * static_cast<size_t>(job.height);
-            const std::span<std::byte> sheet = std::as_writable_bytes(std::span(job.sheet.pixels));
-            for (size_t y = 0; y < static_cast<size_t>(job.height); ++y)
-                std::copy_n(pixels.begin() + static_cast<std::ptrdiff_t>(y * row_bytes), row_bytes, sheet.begin() + static_cast<std::ptrdiff_t>(((top + y) * static_cast<size_t>(job.sheet.width) + left) * sizeof(Rgba)));
-        } else {
-            write_file(job.shots.size() == 1 ? job.path : job.path / numbered(job.done), png_bytes(job.width, job.height, pixels));
-        }
-        if (++job.done < job.shots.size()) {
-            editor_.set_frame(job.shots[job.done].frame);
-            return;
-        }
-        if (job.video) job.video->finish();
-        if (job.columns > 0) write_image(job.path, job.sheet);
-    } catch (const std::exception&) {
+    if (job.path.empty()) {
+        Picture picture = std::move(job.picture);
         stop_export();
-        throw;
+        made_ = std::move(picture);
+        return;
     }
+    const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
+    renderer_.draw_picture(target, job.picture, settings, denoise_, Transparency::Keep);
+    const std::vector<std::byte> pixels = device_.read_back(target);
+    if (job.video) {
+        job.video->add(pixels);
+    } else if (job.columns > 0) {
+        const size_t row_bytes = static_cast<size_t>(job.width) * sizeof(Rgba), place = job.done;
+        const size_t left = place % static_cast<size_t>(job.columns) * static_cast<size_t>(job.width), top = place / static_cast<size_t>(job.columns) * static_cast<size_t>(job.height);
+        const std::span<std::byte> sheet = std::as_writable_bytes(std::span(job.sheet.pixels));
+        for (size_t y = 0; y < static_cast<size_t>(job.height); ++y)
+            std::copy_n(pixels.begin() + static_cast<std::ptrdiff_t>(y * row_bytes), row_bytes, sheet.begin() + static_cast<std::ptrdiff_t>(((top + y) * static_cast<size_t>(job.sheet.width) + left) * sizeof(Rgba)));
+    } else {
+        write_file(job.shots.size() == 1 ? job.path : job.path / numbered(job.done), png_bytes(job.width, job.height, pixels));
+    }
+    if (++job.done < job.shots.size()) {
+        editor_.set_frame(job.shots[job.done].frame);
+        return;
+    }
+    if (job.video) job.video->finish();
+    if (job.columns > 0) write_image(job.path, job.sheet);
     stop_export();
 }
 

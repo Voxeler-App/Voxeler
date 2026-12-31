@@ -248,9 +248,10 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     import_dialog();
     keys_dialog();
     guarded_ui([&] { export_game(games_.draw(ui_)); });
+    const std::string told = error_;
     update_title();
     guarded([&] { draw_view(); });
-    ui_.end_frame(backbuffer);
+    guarded([&] { ui_.end_frame(backbuffer); });
     guarded([&] { keep_layout(); });
     guarded([&] { keep_backup(info.seconds); });
     if (const int cursor = ImGui::GetMouseCursor(); cursor != cursor_) {
@@ -260,7 +261,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
 
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
-    return playing_ || turning_ || (flying_ && drag_ == Drag::Orbit) || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
+    const bool message_due = !error_.empty() && error_ != told;
+    return playing_ || turning_ || (flying_ && drag_ == Drag::Orbit) || refining_ || games_.busy() || tooltip_due || message_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
 }
 
 void App::load_interface_size() {
@@ -322,6 +324,8 @@ void App::send_all_again() {
     shown_scene_.reset();
     shown_palette_.reset();
     shown_.reset();
+    undrawn_.reset();
+    scene_ready_ = false;
     live_.forget_shown();
     renderer_.forget_all();
     if (!sky_path_.empty()) renderer_.set_sky_image(read_hdr(sky_path_));
@@ -331,8 +335,20 @@ void App::draw_view() {
     refining_ = false;
     if (failures_ != device_.failures()) send_all_again();
     if (!view_texture_) return;
-    if (editor_.mode == Mode::Render) draw_render();
-    else draw_sculpt();
+    if (exporting_) return continue_export();
+    // What failed waits for a change, or its message would come back in every frame.
+    const ViewState now{view_texture_.get(), editor_.mode, editor_.revision(), camera_};
+    if (undrawn_ == now) return;
+    undrawn_ = now;
+    if (editor_.mode == Mode::Render) {
+        sync_scene();
+        if (!scene_ready_) return;
+        draw_render();
+    } else {
+        draw_sculpt();
+    }
+    undrawn_.reset();
+    drawn_on_ = view_texture_.get();
 }
 
 // The edited object has bricks of its own, so a stroke never rebuilds the rest of the scene.
@@ -374,17 +390,17 @@ void App::sync_scene() {
     const std::vector<Instance> instances = flatten(doc, editor_.frame());
     TracedScene now{placed(instances), doc.materials};
     if (now == shown_scene_) return;
-    const bool same_voxels = shown_scene_ && shown_scene_->objects == now.objects;
+    const bool same_voxels = scene_ready_ && shown_scene_ && shown_scene_->objects == now.objects;
     shown_scene_ = std::move(now);
     if (same_voxels && renderer_.set_materials(*doc.materials)) return;
+    scene_ready_ = false;
     renderer_.set_scene(brickmap_of_instances(doc, instances), *doc.materials);
+    scene_ready_ = true;
 }
 
 void App::draw_render() {
     shown_.reset();
-    sync_scene();
     const RenderSettings settings = render_settings_from(editor_.document().render_objects);
-    if (exporting_) return continue_export(settings);
     Camera camera = picture_camera();
     camera.yaw += kTurn * static_cast<float>(turned_);
     if (made_ && renderer_.still_shows(*made_, camera, settings)) return live_.show_finished(view_texture_, *made_, settings, denoise_);
@@ -393,41 +409,46 @@ void App::draw_render() {
     refining_ = live_.show(view_texture_, size, camera, settings, max_samples_, denoise_);
 }
 
-void App::continue_export(RenderSettings settings) {
-    ImageExport& job = *exporting_;
-    if (job.transparent) settings.backdrop = Backdrop::Transparent;
-    if (job.engine) return continue_offline(settings);
-    if (job.picture.size() != Vec3i{job.width, job.height, 1}) job.picture = renderer_.create_picture(job.width, job.height);
-    Camera view = job.shots[job.done].camera;
-    view.field_of_view = settings.field_of_view;
-    live_.advance(view_texture_, job.picture, view, settings, job.samples, denoise_);
-    refining_ = true;
-    if (job.picture.samples() >= job.samples) finish_shot(settings);
-}
-
-void App::continue_offline(const RenderSettings& settings) {
-    ImageExport& job = *exporting_;
-    Camera view = job.shots[job.done].camera;
-    view.field_of_view = settings.field_of_view;
+void App::continue_export() {
     try {
-        if (!offline_) {
-            const auto renderers = renderers_with(*job.engine);
-            if (!renderers) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
-            const std::optional<SkyImage> sky = settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
-            const OfflineScene scene = offline_scene(editor_.document(), editor_.frame(), {view, job.width, job.height, job.samples, denoise_}, settings, sky);
-            offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *renderers); });
-        }
-        // The program's news bring the next frame.
-        if (!offline_->update()) return;
-        const LightImage light = read_light(offline_->folder(), job.width, job.height);
-        offline_.reset();
-        job.picture = renderer_.picture_of(before_backdrop(light, settings), view, settings);
+        shown_.reset();
+        sync_scene();
+        RenderSettings settings = render_settings_from(editor_.document().render_objects);
+        if (exporting_->transparent) settings.backdrop = Backdrop::Transparent;
+        if (exporting_->engine ? render_shot(settings) : trace_shot(settings)) finish_shot(settings);
+        // The news of another program bring the next frame.
+        refining_ = !offline_;
     } catch (const std::exception&) {
         stop_export();
         throw;
     }
-    finish_shot(settings);
-    refining_ = true;
+}
+
+bool App::trace_shot(const RenderSettings& settings) {
+    ImageExport& job = *exporting_;
+    if (job.picture.size() != Vec3i{job.width, job.height, 1}) job.picture = renderer_.create_picture(job.width, job.height);
+    Camera view = job.shots[job.done].camera;
+    view.field_of_view = settings.field_of_view;
+    live_.advance(view_texture_, job.picture, view, settings, job.samples, denoise_);
+    return job.picture.samples() >= job.samples;
+}
+
+bool App::render_shot(const RenderSettings& settings) {
+    ImageExport& job = *exporting_;
+    Camera view = job.shots[job.done].camera;
+    view.field_of_view = settings.field_of_view;
+    if (!offline_) {
+        const auto renderers = renderers_with(*job.engine);
+        if (!renderers) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
+        const std::optional<SkyImage> sky = settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
+        const OfflineScene scene = offline_scene(editor_.document(), editor_.frame(), {view, job.width, job.height, job.samples, denoise_}, settings, sky);
+        offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *renderers); });
+    }
+    if (!offline_->update()) return false;
+    const LightImage light = read_light(offline_->folder(), job.width, job.height);
+    offline_.reset();
+    job.picture = renderer_.picture_of(before_backdrop(light, settings), view, settings);
+    return true;
 }
 
 ImVec2 App::to_view(ImVec2 p) const { return {(p.x - view_origin_.x) / view_size_.x * 2.0f - 1.0f, 1.0f - (p.y - view_origin_.y) / view_size_.y * 2.0f}; }
@@ -448,7 +469,8 @@ void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
     ImGui::SetNextWindowSize(view_size_);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0.0f, 0.0f});
     if (ImGui::Begin("view", nullptr, kView)) {
-        ImGui::GetWindowDrawList()->AddImage(ui_.show(view_texture_), view_origin_, {origin.x + size.x, origin.y + size.y});
+        // A new texture holds anything until it is drawn on.
+        if (!undrawn_ || drawn_on_ == view_texture_.get()) ImGui::GetWindowDrawList()->AddImage(ui_.show(view_texture_), view_origin_, {origin.x + size.x, origin.y + size.y});
         ImGui::InvisibleButton("surface", view_size_, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         const bool hovered = ImGui::IsItemHovered();
         view_input(!use_cube(hovered) && hovered);

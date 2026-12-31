@@ -192,8 +192,10 @@ private:
     void draw_render();
     void sync_objects();
     void sync_scene();
-    void continue_export(RenderSettings settings);
-    void continue_offline(const RenderSettings& settings);
+    void continue_export();
+    // These return true when the picture is finished.
+    bool trace_shot(const RenderSettings& settings);
+    bool render_shot(const RenderSettings& settings);
     void cancel_drag();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
     ImVec2 to_view(ImVec2 screen) const;
@@ -334,6 +336,7 @@ private:
     int objects_revision_ = -1, scene_revision_ = -1;
     std::optional<std::vector<Placed>> shown_others_;
     std::optional<TracedScene> shown_scene_;
+    bool scene_ready_ = false;  // not when it was too large, for example
     std::optional<Palette> shown_palette_;
     Placement placement_;
     // What the view texture shows.
@@ -345,6 +348,15 @@ private:
         friend bool operator==(const SculptShot&, const SculptShot&) = default;
     };
     std::optional<SculptShot> shown_;  // what the view texture holds, unless a render does
+    struct ViewState {
+        const gpu::Texture* target;
+        Mode mode;
+        int revision;
+        Camera camera;
+        friend bool operator==(const ViewState&, const ViewState&) = default;
+    };
+    std::optional<ViewState> undrawn_;  // what failed
+    const gpu::Texture* drawn_on_ = nullptr;
     std::optional<Box> selection_box_, selected_bounds_;
     int selection_box_for_ = -1, selected_bounds_for_ = -1;
 

@@ -108,6 +108,7 @@ void UiBackend::begin_frame(const platform::FrameInfo& info) {
     io.DeltaTime = std::max(static_cast<float>(info.seconds), 1e-4f);
     scale_ = info.scale;
     ImGui::GetCurrentContext()->ConfigNavEnableTabbing = io.WantTextInput;
+    shown_.clear();
     ImGui::NewFrame();
 }
 
@@ -173,7 +174,6 @@ void UiBackend::end_frame(const gpu::TexturePtr& target) {
         vertex_base += static_cast<size_t>(list->VtxBuffer.Size);
     }
     device_.draw_ui(target, *pipeline_, draw);
-    shown_.clear();
 }
 
 }  // namespace vxl
