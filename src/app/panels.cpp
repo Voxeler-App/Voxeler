@@ -309,7 +309,9 @@ void App::animation_panel() {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(80.0f);
-    ImGui::SliderFloat("##rate", &frames_per_second_, 1.0f, 60.0f, "%.0f fps", ImGuiSliderFlags_AlwaysClamp);
+    int rate = frame_rate(editor_.document());
+    if (ImGui::SliderInt("##rate", &rate, 1, kHighestRate, "%d fps", ImGuiSliderFlags_AlwaysClamp)) editor_.set_draft(with_frame_rate(editor_.document(), rate));
+    if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
     ImGui::SameLine();
     int frame = editor_.frame();
     const int last = std::max(last_frame(editor_.document()), frame) + 8;

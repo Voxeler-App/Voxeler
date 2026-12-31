@@ -48,6 +48,20 @@ std::vector<Rotation> all_rotations() {
 
 }  // namespace
 
+TEST_CASE("the speed of the animation stays with the scene") {
+    const Document doc = new_document({4, 4, 4});
+    CHECK(frame_rate(doc) == kUsualRate);
+    const Document fast = with_frame_rate(doc, 24);
+    CHECK(frame_rate(read_vxlr(write_vxlr(fast))) == 24);
+    CHECK(frame_rate(read_vox(write_vox(fast))) == 24);
+    for (const int bad : {0, -1, kHighestRate + 1}) CHECK_THROWS_AS(with_frame_rate(doc, bad), InvalidArgument);
+    for (const char* bad : {"", "x", "8x", "0", "61", "99999999999", " 8"}) {
+        Document broken = doc;
+        std::get<TransformNode>(broken.nodes.at(kRootNode)).attributes["_vxl_rate"] = bad;
+        CHECK_THROWS_AS(frame_rate(broken), SceneError);
+    }
+}
+
 TEST_CASE("work on all cores passes an exception on") {
     std::atomic<int> done{0};
     parallel_for(1000, [&](int) { ++done; });

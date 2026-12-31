@@ -1,6 +1,7 @@
 #include "scene.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <array>
 #include <set>
 
@@ -24,6 +25,8 @@ void set_flag(Dict& d, const std::string& key, bool on) {
     if (on) d[key] = "1";
     else d.erase(key);
 }
+
+constexpr const char* kRateKey = "_vxl_rate";
 
 // Which key counts at a frame. Keys are sorted.
 template <typename Key>
@@ -169,6 +172,23 @@ int last_frame(const Document& doc) {
             for (const ModelKey& k : s->keys) last = std::max(last, k.frame);
     }
     return last;
+}
+
+int frame_rate(const Document& doc) {
+    const Dict& attributes = transform_node(doc, kRootNode).attributes;
+    const auto it = attributes.find(kRateKey);
+    if (it == attributes.end()) return kUsualRate;
+    const char *first = it->second.data(), *last = first + it->second.size();
+    int rate = 0;
+    const auto [end, problem] = std::from_chars(first, last, rate);
+    if (problem != std::errc{} || end != last || rate < 1 || rate > kHighestRate) throw SceneError("unreadable speed of the animation");
+    return rate;
+}
+
+Document with_frame_rate(Document doc, int rate) {
+    if (rate < 1 || rate > kHighestRate) throw InvalidArgument("the speed of an animation must be 1 to " + std::to_string(kHighestRate) + " frames per second");
+    std::get<TransformNode>(doc.nodes.at(kRootNode)).attributes[kRateKey] = std::to_string(rate);
+    return doc;
 }
 
 std::optional<int> parent_group(const Document& doc, int transform) {

@@ -8,6 +8,7 @@ struct PreviewView {
     float turn = 0.6f, tilt = 0.45f;  // radians
     float zoom = 1.0f;
     size_t level = 0;
+    int frame = 0;
     bool wires = false;  // show the triangles
     friend bool operator==(const PreviewView&, const PreviewView&) = default;
 };

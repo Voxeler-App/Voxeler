@@ -33,22 +33,25 @@ Rgba mixed(Rgba under, Rgba over, float share) {
 Image preview_of(const GameModel& model, const Image& texture, const PreviewView& view, int width, int height) {
     const Vec3f right{std::cos(view.turn), std::sin(view.turn), 0.0f}, forward{-std::sin(view.turn) * std::cos(view.tilt), std::cos(view.turn) * std::cos(view.tilt), -std::sin(view.tilt)}, up = cross(right, forward);
     Vec3f low{1e30f, 1e30f, 1e30f}, high = -low;
-    const auto each = [&](const auto& f) {
-        for (const GameObject& object : model.objects)
+    // Of the whole animation, so that the picture stays still while it plays.
+    for (const GameObject& object : model.objects)
+        for (const TexturedMesh* mesh : {&object.levels[view.level].solid, &object.levels[view.level].clear}) {
+            Vec3f mesh_low{1e30f, 1e30f, 1e30f}, mesh_high = -mesh_low;
+            for (const Vec3f p : mesh->points) {
+                mesh_low = min(mesh_low, p);
+                mesh_high = max(mesh_high, p);
+            }
             for (const GameObject::Place& place : object.places)
-                for (const bool clear : {false, true}) f(clear ? object.levels[view.level].clear : object.levels[view.level].solid, place.at, clear);
-    };
-    each([&](const TexturedMesh& mesh, Vec3f at, bool) {
-        for (const Vec3f p : mesh.points) {
-            low = min(low, p + at);
-            high = max(high, p + at);
+                for (const GameObject::Stand& stand : place.stands) {
+                    low = min(low, mesh_low + stand.at);
+                    high = max(high, mesh_high + stand.at);
+                }
         }
-    });
     const Vec3f middle = (low + high) * 0.5f, extent = high - low;
     const float scale = view.zoom * static_cast<float>(std::min(width, height)) / std::max(length(extent), 1e-6f);
 
     std::vector<Drawn> drawn;
-    each([&](const TexturedMesh& mesh, Vec3f at, bool clear) {
+    const auto draw = [&](const TexturedMesh& mesh, Vec3f at, bool clear) {
         for (size_t i = 0; i < mesh.indices.size(); i += 3) {
             const Vec3f n = mesh.normals[mesh.indices[i]];
             if (dot(n, forward) >= 0.0f) continue;
@@ -65,7 +68,14 @@ Image preview_of(const GameModel& model, const Image& texture, const PreviewView
             d.clear = clear;
             drawn.push_back(d);
         }
-    });
+    };
+    for (const GameObject& object : model.objects)
+        for (const GameObject::Place& place : object.places) {
+            const GameObject::Stand& stand = place.stand(view.frame);
+            if (!stand.shown) continue;
+            draw(object.levels[view.level].solid, stand.at, false);
+            draw(object.levels[view.level].clear, stand.at, true);
+        }
 
     Image out{width, height, std::vector<Rgba>(static_cast<size_t>(width) * static_cast<size_t>(height))};
     std::vector<float> depths(out.pixels.size(), 1e30f);

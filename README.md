@@ -136,6 +136,8 @@ File > Export > For games. Shows the result before saving.
 - Up to 5 levels of detail, UVs, and one texture for all: color, roughness and metal, glow.
 - `.glb` has everything in one file. OBJ comes with `.mtl` and `.png` files, without roughness and metal.
 - One mesh or separate objects, where copies share a mesh. Pivot at the feet, center or scene origin. Meters, Y up.
+- One frame or the whole animation, as an animation in the `.glb`. Objects move in steps, and voxels that change are meshes shown in turn, hidden by a scale of 0.
+  Godot reports such a scale as an error while it imports the file, but shows it correctly.
 
 Levels are nodes named `_LOD0`, `_LOD1` and so on. How they are grouped depends on the engine's importer.
 

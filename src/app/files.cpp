@@ -39,6 +39,7 @@ Document checked_scene(const std::filesystem::path& path) {
     render_settings_from(doc.render_objects);
     for (const Dict& d : *doc.materials) material_from(d);
     for (const CameraSlot& c : doc.cameras) camera_from(c.attributes);
+    frame_rate(doc);
     return doc;
 }
 

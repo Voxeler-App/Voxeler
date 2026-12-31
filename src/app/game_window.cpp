@@ -49,6 +49,7 @@ void GameWindow::take_in() {
     problem_ = problem;
     drawn_.reset();
     view_.level = std::min(view_.level, static_cast<size_t>(asked_->levels) - 1);
+    view_.frame = made_ ? std::min(view_.frame, made_->model.frames - 1) : 0;
 }
 
 void GameWindow::keep_up() {
@@ -102,6 +103,10 @@ void GameWindow::settings() {
     choices("Texture pixels per voxel", std::array{std::pair{"1##texels", 1}, std::pair{"2##texels", 2}, std::pair{"4##texels", 4}, std::pair{"8##texels", 8}}, options_.texels);
     choices("Objects", std::array{std::pair{"One mesh", false}, std::pair{"Separate", true}}, options_.separate);
     ImGui::SetItemTooltip("Copies of an object share one mesh");
+    if (last_frame(doc_) > 0) {
+        choices("Animation", std::array{std::pair{"This frame", false}, std::pair{"All frames", true}}, options_.animated);
+        ImGui::SetItemTooltip("Objects move in steps, as in the scene, and voxels that change get a mesh for each of their looks. Only for GLB");
+    }
     choices("Pivot", std::array{std::pair{"Feet", Pivot::Feet}, std::pair{"Center##pivot", Pivot::Center}, std::pair{"Scene", Pivot::Scene}}, pivot_);
     ImGui::TextUnformatted("Size of a voxel");
     ImGui::SetNextItemWidth(-1.0f);
@@ -118,8 +123,9 @@ void GameWindow::results() {
         if (level > 0) ImGui::SameLine();
         if (choice(("LOD " + std::to_string(level)).c_str(), view_.level == level, {width, 0.0f})) view_.level = level;
     }
-    ImGui::Text("%s triangles", grouped(triangles_of(m, view_.level)).c_str());
-    ImGui::Text("%s without merging", grouped(m.plain_triangles).c_str());
+    ImGui::Text("%s triangles", grouped(triangles_of(m, view_.level, view_.frame)).c_str());
+    ImGui::Text("%s without merging", grouped(plain_triangles_of(m, view_.frame)).c_str());
+    if (m.frames > 1) ImGui::Text("%d frames, %d per second", m.frames, m.rate);
     ImGui::Text("%d x %d texture%s", m.width, m.height, making_.valid() ? ", updating..." : "");
 }
 
@@ -128,6 +134,11 @@ GameWindow::Save GameWindow::draw(UiBackend& ui) {
     ImGui::BeginGroup();
     picture(ui, kPicture);
     ImGui::Checkbox("Show triangles", &view_.wires);
+    if (made_ && made_->model.frames > 1) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(kPicture - (ImGui::GetCursorPosX() - ImGui::GetWindowContentRegionMin().x));
+        ImGui::SliderInt("##game frame", &view_.frame, 0, made_->model.frames - 1, "Frame %d", ImGuiSliderFlags_AlwaysClamp);
+    }
     ImGui::EndGroup();
     ImGui::SameLine();
     ImGui::BeginChild("settings", {kSettings, kPicture + ImGui::GetFrameHeightWithSpacing()});
@@ -140,7 +151,9 @@ GameWindow::Save GameWindow::draw(UiBackend& ui) {
     if (ImGui::Button("Save GLB...", {width, 0.0f})) save = Save::Glb;
     ImGui::SetItemTooltip("One file with everything. For Unreal, Godot, Blender and the web, and for Unity with its glTFast package");
     ImGui::SameLine();
+    ImGui::BeginDisabled(made_ && made_->model.frames > 1);
     if (ImGui::Button("Save OBJ...", {width, 0.0f})) save = Save::Obj;
+    ImGui::EndDisabled();
     ImGui::SetItemTooltip("For any other program. Pictures lie next to it, without metal and roughness");
     ImGui::EndDisabled();
     if (ImGui::Button("Close", {-1.0f, 0.0f}) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {

@@ -217,7 +217,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     playing_ = playing_ && editor_.mode == Mode::Sculpt && last_frame(editor_.document()) > 0;
     // A change belongs to the frame it was started in.
     if (playing_ && !editor_.editing()) {
-        play_time_ += info.seconds * static_cast<double>(frames_per_second_);
+        play_time_ += info.seconds * static_cast<double>(frame_rate(editor_.document()));
         editor_.set_frame(static_cast<int>(play_time_) % (last_frame(editor_.document()) + 1));
     }
     page_.begin_frame(info.seconds, info.gpu_time);

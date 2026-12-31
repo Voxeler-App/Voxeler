@@ -29,6 +29,10 @@ Document within_limits(Document doc);
 
 std::vector<Instance> flatten(const Document& doc, int frame);
 int last_frame(const Document& doc);
+// How many frames of the animation pass in a second.
+inline constexpr int kUsualRate = 8, kHighestRate = 60;
+int frame_rate(const Document& doc);
+Document with_frame_rate(Document doc, int rate);
 const TransformKey& key_at(const TransformNode& node, int frame);
 // Holds every top level node.
 const GroupNode& root_group(const Document& doc);

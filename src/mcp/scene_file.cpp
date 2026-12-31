@@ -4,6 +4,7 @@
 #include "core/material.hpp"
 #include "core/paths.hpp"
 #include "core/render_settings.hpp"
+#include "core/scene.hpp"
 #include "core/sky_file.hpp"
 #include "core/vox_io.hpp"
 #include "format/vxlr_io.hpp"
@@ -24,6 +25,7 @@ Document read_scene(const std::filesystem::path& path) {
     // Unreadable values fail here, not in the middle of an edit later.
     render_settings_from(doc.render_objects);
     for (const Dict& d : *doc.materials) material_from(d);
+    frame_rate(doc);
     return doc;
 }
 

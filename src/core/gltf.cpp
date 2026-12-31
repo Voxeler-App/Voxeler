@@ -11,6 +11,10 @@
 namespace vxl {
 namespace {
 
+// What a part of the data is for, and kinds of numbers, as glTF names them.
+constexpr const char *kVertices = ",\"target\":34962", *kIndices = ",\"target\":34963";
+constexpr int kFloat = 5126;
+
 void append(std::vector<std::byte>& out, uint32_t value) {
     const auto bytes = std::as_bytes(std::span(&value, 1));
     out.insert(out.end(), bytes.begin(), bytes.end());
@@ -75,8 +79,8 @@ int GlbWriter::add_view(std::span<const std::byte> bytes, const std::string& tar
     return view_count_++;
 }
 
-int GlbWriter::add_accessor(std::span<const std::byte> bytes, Kind kind, int type, size_t count, const std::string& shape, const std::string& extra) {
-    const int view = add_view(bytes, ",\"target\":" + std::to_string(static_cast<int>(kind)));
+int GlbWriter::add_accessor(std::span<const std::byte> bytes, const std::string& target, int type, size_t count, const std::string& shape, const std::string& extra) {
+    const int view = add_view(bytes, target);
     add_item(accessors_, "{\"bufferView\":" + std::to_string(view) + ",\"componentType\":" + std::to_string(type) + ",\"count\":" + std::to_string(count) + ",\"type\":\"" + shape + "\"" + extra + "}");
     return accessor_count_++;
 }
@@ -91,17 +95,23 @@ int GlbWriter::add_vectors(std::span<const Vec3f> values, bool bounds) {
         }
         extra = ",\"min\":" + json_list(std::array{low.x, low.y, low.z}) + ",\"max\":" + json_list(std::array{high.x, high.y, high.z});
     }
-    return add_accessor(std::as_bytes(values), Kind::Vertices, 5126, values.size(), "VEC3", extra);
+    return add_accessor(std::as_bytes(values), kVertices, kFloat, values.size(), "VEC3", extra);
 }
 
-int GlbWriter::add_pairs(std::span<const std::array<float, 2>> values) { return add_accessor(std::as_bytes(values), Kind::Vertices, 5126, values.size(), "VEC2", ""); }
-int GlbWriter::add_indices(std::span<const uint32_t> values) { return add_accessor(std::as_bytes(values), Kind::Indices, 5125, values.size(), "SCALAR", ""); }
+int GlbWriter::add_pairs(std::span<const std::array<float, 2>> values) { return add_accessor(std::as_bytes(values), kVertices, kFloat, values.size(), "VEC2", ""); }
+int GlbWriter::add_indices(std::span<const uint32_t> values) { return add_accessor(std::as_bytes(values), kIndices, 5125, values.size(), "SCALAR", ""); }
 
 std::string GlbWriter::add_primitive(std::span<const Vec3f> points, std::span<const Vec3f> normals, std::span<const std::array<float, 2>> places, std::span<const uint32_t> indices, int material) {
     std::string attributes = "\"POSITION\":" + std::to_string(add_vectors(points, true));
     add_item(attributes, "\"NORMAL\":" + std::to_string(add_vectors(normals, false)));
     if (!places.empty()) add_item(attributes, "\"TEXCOORD_0\":" + std::to_string(add_pairs(places)));
     return "{\"attributes\":{" + attributes + "},\"indices\":" + std::to_string(add_indices(indices)) + ",\"material\":" + std::to_string(material) + "}";
+}
+
+std::string GlbWriter::add_steps(std::span<const float> times, std::span<const Vec3f> values) {
+    const int input = add_accessor(std::as_bytes(times), "", kFloat, times.size(), "SCALAR", ",\"min\":" + json_list(times.first(1)) + ",\"max\":" + json_list(times.last(1)));
+    const int output = add_accessor(std::as_bytes(values), "", kFloat, values.size(), "VEC3", "");
+    return "{\"input\":" + std::to_string(input) + ",\"output\":" + std::to_string(output) + ",\"interpolation\":\"STEP\"}";
 }
 
 int GlbWriter::add_picture(std::span<const std::byte> png) {

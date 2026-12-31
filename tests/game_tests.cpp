@@ -249,10 +249,10 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
     REQUIRE(apart.objects.size() == 1);
     REQUIRE(apart.objects[0].places.size() == 2);
     CHECK(apart.objects[0].places[0].name == "Object 1");
-    CHECK(apart.objects[0].places[1].at - apart.objects[0].places[0].at == Vec3f{30.0f, 0.0f, 0.0f});
+    CHECK(apart.objects[0].places[1].stands[0].at - apart.objects[0].places[0].stands[0].at == Vec3f{30.0f, 0.0f, 0.0f});
     CHECK(triangles_of(apart, 0) == triangles_of(whole, 0));
     CHECK(triangles_of(apart, 2) < triangles_of(apart, 0));
-    CHECK(apart.plain_triangles == whole.plain_triangles);
+    CHECK(plain_triangles_of(apart) == plain_triangles_of(whole));
     float low = 1e9f;
     for (const Vec3f p : apart.objects[0].levels[0].solid.points) low = std::min(low, p.z);
     CHECK(low == 0.0f);
@@ -261,12 +261,12 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
     const auto lowest = [](const GameModel& model) {
         Vec3f low{1e9f, 1e9f, 1e9f};
         for (const GameObject::Place& place : model.objects[0].places)
-            for (const Vec3f p : model.objects[0].levels[0].solid.points) low = min(low, p + place.at);
+            for (const Vec3f p : model.objects[0].levels[0].solid.points) low = min(low, p + place.stands[0].at);
         return low;
     };
     const GameModel centered = with_pivot(apart, Pivot::Center), as_in_scene = with_pivot(apart, Pivot::Scene);
-    CHECK(centered.objects[0].places[0].at - apart.objects[0].places[0].at == Vec3f{0.0f, 0.0f, 3.0f});
-    CHECK(as_in_scene.objects[0].places[0].at == to_float(flatten(doc, 0)[0].transform.translation));
+    CHECK(centered.objects[0].places[0].stands[0].at - apart.objects[0].places[0].stands[0].at == Vec3f{0.0f, 0.0f, 3.0f});
+    CHECK(as_in_scene.objects[0].places[0].stands[0].at == to_float(flatten(doc, 0)[0].transform.translation));
     CHECK(lowest(centered) == lowest(apart));
     CHECK(lowest(as_in_scene) == lowest(apart));
     CHECK(lowest(with_pivot(whole, Pivot::Scene)) == lowest(apart));
@@ -296,6 +296,98 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
 
     CHECK_THROWS_AS(game_model(new_document({4, 4, 4}), 0, {}, kNever), InvalidArgument);
     CHECK_THROWS_AS(game_model(doc, 0, {.levels = 0}, kNever), InvalidArgument);
+}
+
+// A walker that changes its shape at frames 2 and 5 and goes back at 6, jumps and turns, a copy of it that stands still, and a block.
+Document walking_scene() {
+    Document doc = showing(with_box(VoxelModel{{8, 8, 8}}, {1, 0, 0}, {4, 5, 6}, 1));
+    const int walker = flatten(doc, 0)[0].node;
+    doc = duplicate_linked(doc, walker, 0, {0, 40, 0}).doc;
+    doc = add_instance(doc, with_box(VoxelModel{{3, 3, 3}}, {0, 0, 0}, {2, 2, 2}, 2), {-20, 0, 0}).doc;
+    const auto shape = [&](int frame, Vec3i high) {
+        doc = with_model_key(doc, walker, frame);
+        doc = with_model(doc, flatten(doc, frame)[0].model, with_box(VoxelModel{{8, 8, 8}}, {0, 0, 0}, high, 3));
+    };
+    shape(2, {7, 1, 2});
+    shape(5, {2, 7, 7});
+    doc = with_model_key(doc, walker, 6);
+    auto& keys = std::get<ShapeNode>(doc.nodes.at(transform_node(doc, walker).child)).keys;
+    keys.back().model = keys.front().model;
+    Transform there = flatten(doc, 0)[0].transform;
+    doc = with_transform_key(doc, walker, 0);
+    there.translation = there.translation + Vec3i{5, 0, 9};
+    doc = with_transform(with_transform_key(doc, walker, 3), walker, 3, there);
+    there.rotation.rows = {Vec3i{0, -1, 0}, Vec3i{1, 0, 0}, Vec3i{0, 0, 1}};
+    return with_frame_rate(with_transform(with_transform_key(doc, walker, 6), walker, 6, there), 4);
+}
+
+std::vector<std::array<float, 3>> shown_points(const GameModel& model, int frame) {
+    std::vector<std::array<float, 3>> out;
+    for (const GameObject& object : model.objects)
+        for (const GameObject::Place& place : object.places)
+            if (const GameObject::Stand& stand = place.stand(frame); stand.shown)
+                for (const TexturedMesh* mesh : {&object.levels[0].solid, &object.levels[0].clear})
+                    for (const Vec3f p : mesh->points) out.push_back({p.x + stand.at.x, p.y + stand.at.y, p.z + stand.at.z});
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+TEST_CASE("an animation shows at every frame what the scene shows") {
+    const Document doc = walking_scene();
+    REQUIRE(last_frame(doc) == 6);
+    for (const bool separate : {false, true})
+        for (const Pivot pivot : {Pivot::Feet, Pivot::Center, Pivot::Scene}) {
+            const GameModel all = with_pivot(game_model(doc, 3, {.separate = separate, .animated = true}, kNever), pivot);
+            CHECK(all.frames == 7);
+            CHECK(all.rate == 4);
+            // One mesh for the scene has its own origin, which must be the same for all frames.
+            const GameModel first = with_pivot(game_model(doc, 0, {.separate = separate}, kNever), pivot);
+            const Vec3f moved = separate ? Vec3f{} : first.objects[0].scene_pivot;
+            for (int frame = 0; frame < all.frames; ++frame) {
+                const GameModel still = with_pivot(game_model(doc, frame, {.separate = separate}, kNever), Pivot::Scene);
+                std::vector<std::array<float, 3>> wanted = shown_points(still, 0);
+                for (auto& p : wanted) p = {p[0] + moved.x, p[1] + moved.y, p[2] + moved.z};
+                CHECK(shown_points(all, frame) == wanted);
+                CHECK(triangles_of(all, 0, frame) == triangles_of(still, 0));
+                CHECK(plain_triangles_of(all, frame) == plain_triangles_of(still));
+            }
+        }
+}
+
+TEST_CASE("an animation has one mesh for each look, and only what changes is animated") {
+    const Document doc = walking_scene();
+    const GameModel all = game_model(doc, 0, {.separate = true, .animated = true}, kNever);
+    // The walker as at first, which its copy shares, its two other shapes, the first one turned, and the block.
+    CHECK(all.objects.size() == 5);
+    size_t still = 0;
+    for (const GameObject& object : all.objects)
+        for (const GameObject::Place& place : object.places) still += place.stands.size() == 1 ? 1 : 0;
+    CHECK(still == 2);
+
+    const std::vector<std::byte> png(5, std::byte{7}), glb = game_glb(all, {png, png, {}}, 1.0f, 0.1f);
+    const std::string text(reinterpret_cast<const char*>(glb.data()), glb.size());
+    for (const char* wanted : {"\"Object 1\"", "\"Object 1_frame0\"", "\"Object 1_frame2\"", "\"Object 1_frame5\"", "\"Object 1_frame6\"", "\"interpolation\":\"STEP\"", "\"path\":\"translation\"", "\"max\":[1.75]"}) CHECK(text.find(wanted) != std::string::npos);
+    CHECK(text.find("Object 2_frame") == std::string::npos);
+    CHECK_THROWS_AS(game_obj(all, "a.mtl", "a.png", "", 0.1f), InvalidArgument);
+
+    // A scene without keys is the same with and without.
+    const Document plain = showing(with_box(VoxelModel{{8, 8, 8}}, {0, 0, 0}, {3, 3, 3}, 1));
+    CHECK(game_glb(game_model(plain, 0, {.animated = true}, kNever), {png, png, {}}, 1.0f, 0.1f) == game_glb(game_model(plain, 0, {}, kNever), {png, png, {}}, 1.0f, 0.1f));
+}
+
+TEST_CASE("an animation does without what is empty at first") {
+    Document doc = showing(VoxelModel{{8, 8, 8}});
+    const int node = flatten(doc, 0)[0].node;
+    doc = with_model_key(doc, node, 3);
+    doc = with_model(doc, flatten(doc, 3)[0].model, with_box(VoxelModel{{8, 8, 8}}, {2, 2, 2}, {5, 5, 5}, 3));
+    for (const bool separate : {false, true}) {
+        const GameModel all = game_model(doc, 0, {.separate = separate, .animated = true}, kNever);
+        REQUIRE(all.objects.size() == 1);
+        CHECK(triangles_of(all, 0, 2) == 0);
+        CHECK(triangles_of(all, 0, 3) == 12);
+        if (!separate) CHECK(all.objects[0].places[0].stand(3).at == Vec3f{});
+    }
 }
 
 TEST_CASE("numbers in files are exact") {
