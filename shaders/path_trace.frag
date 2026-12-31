@@ -21,7 +21,7 @@ layout(set = 1, binding = 0, std140) uniform Frame {
     vec4 forward;
     vec4 resolution;   // xy pixels, z: lens radius, w: focus distance
     ivec4 bricks;      // w: bounces
-    ivec4 counters;    // x: sample index, y: emitter count, z: 1 for a sky image, w: 1 for ground
+    ivec4 counters;    // x: sample index, y: emitter count, z: 1 for a sky image, w: bits: 1 for ground, 2 for random samples
     vec4 sun;          // xyz direction, w: cosine of the angular radius
     vec4 sun_light;    // rgb irradiance
     vec4 sky_light;    // rgb, w: image rotation in turns
@@ -44,19 +44,41 @@ const int WAX_TURNS = 256;
 const float BRIGHTEST = 24.0;  // of light by many bounces. More comes as lone bright dots
 const float SMOOTH = 0.03;     // below this roughness, surfaces are mirrors
 
-uvec4 random_state;
+// Scrambled Sobol points (Burley 2020, "Practical Hash-based Owen Scrambling"): the samples of a pixel spread evenly over what they
+// choose from, where random ones clump. Every choice has a scramble of its own.
+uint pixel_seed, sample_index, choices;
+
+uint mixed(uint x) {
+    x ^= x >> 16u;
+    x *= 0x21f0aaadu;
+    x ^= x >> 15u;
+    x *= 0x735a2d97u;
+    return x ^ (x >> 15u);
+}
+// Scrambles from the lowest bit up.
+uint scrambled(uint x, uint seed) {
+    x += seed;
+    x ^= x * 0x6c50b47cu;
+    x ^= x * 0xb82f1e52u;
+    x ^= x * 0xc7afe638u;
+    return x ^ (x * 0x8d22f6e6u);
+}
+vec2 spread(uint seed) {
+    uint a = bitfieldReverse(scrambled(bitfieldReverse(sample_index), seed)), b = a;
+    b ^= (b >> 1u) & 0x55555555u;
+    b ^= (b >> 2u) & 0x33333333u;
+    b ^= (b >> 4u) & 0x0f0f0f0fu;
+    b ^= (b >> 8u) & 0x00ff00ffu;
+    b ^= b >> 16u;
+    return vec2(bitfieldReverse(uvec2(scrambled(a, mixed(seed + 1u)), scrambled(b, mixed(seed + 2u)))) >> 8u) / 16777216.0;
+}
 vec4 random() {
-    random_state = random_state * 1664525u + 1013904223u;
-    random_state.x += random_state.y * random_state.w;
-    random_state.y += random_state.z * random_state.x;
-    random_state.z += random_state.x * random_state.y;
-    random_state.w += random_state.y * random_state.z;
-    random_state ^= random_state >> 16u;
-    random_state.x += random_state.y * random_state.w;
-    random_state.y += random_state.z * random_state.x;
-    random_state.z += random_state.x * random_state.y;
-    random_state.w += random_state.y * random_state.z;
-    return vec4(random_state >> 8u) / 16777216.0;
+    uint seed = mixed(pixel_seed + 0x9e3779b9u * ++choices);
+    if ((counters.w & 2) != 0) {
+        seed = mixed(seed + sample_index);
+        return vec4(uvec4(seed, mixed(seed + 1u), mixed(seed + 2u), mixed(seed + 3u)) >> 8u) / 16777216.0;
+    }
+    return vec4(spread(seed), spread(mixed(seed + 3u)));
 }
 
 vec3 linear_color(uint index) { return pow(texelFetch(palette, ivec2(int(index), 0), 0).rgb, vec3(2.2)); }
@@ -198,7 +220,7 @@ bool find_surface(vec3 origin, vec3 direction, ivec3 cell, bool has_cell, out Su
     bool found = has_cell ? march(brick_index, brick_atlas, origin, direction, cell, vec3(0.0), 0.0, bricks.xyz, hit) : trace(brick_index, brick_atlas, origin, direction, bricks.xyz, hit);
     if (found) s = Surface(origin + direction * hit.t, hit.normal, hit.cell + ivec3(hit.normal), hit.cell, hit.color, hit.t, true);
     // Rays that leave the underside of glass or wax on the ground start a rounding error above or below it.
-    if (counters.w == 1 && direction.z < 0.0 && origin.z > -1e-2) {
+    if ((counters.w & 1) != 0 && direction.z < 0.0 && origin.z > -1e-2) {
         float t = max(-origin.z / direction.z, 0.0);
         if (!found || t < s.distance) {
             s = Surface(vec3((origin + direction * t).xy, 0.0), vec3(0.0, 0.0, 1.0), ivec3(0), ivec3(0), GROUND, t, false);
@@ -310,7 +332,7 @@ vec3 direct_light(vec3 point, ivec3 cell, bool has_cell, mat3 frame, vec3 view, 
     pdf /= float(kinds);
     vec4 reflected = evaluate(lobe, view, direction * frame);
     if (reflected.a <= 0.0 || pdf <= 0.0) return vec3(0.0);
-    if (pick != 1 && counters.w == 1 && direction.z < 0.0) return vec3(0.0);
+    if (pick != 1 && (counters.w & 1) != 0 && direction.z < 0.0) return vec3(0.0);
     Surface blocker;
     bool blocked = find_surface(point, direction, cell, has_cell, blocker);
     if (pick == 1 ? (!blocked || !blocker.in_grid || blocker.inside != target) : blocked) return vec3(0.0);
@@ -539,8 +561,9 @@ vec2 lens_point(vec2 u) {
 
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    random_state = uvec4(uint(pixel.x), uint(pixel.y), uint(counters.x), 0x9e3779b9u);
-    random();
+    pixel_seed = mixed(uint(pixel.x) + mixed(uint(pixel.y)));
+    sample_index = uint(counters.x);
+    choices = 0u;
     vec4 u = random();
     vec2 screen = ((gl_FragCoord.xy + u.xy - 0.5) / resolution.xy * 2.0 - 1.0) * vec2(1.0, -1.0);
     vec3 offset = right.xyz * screen.x + up.xyz * screen.y;

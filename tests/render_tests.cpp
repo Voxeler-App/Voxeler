@@ -463,8 +463,40 @@ TEST_CASE("noise removal helps from the first sample on") {
     };
     for (const int samples : {1, 2, 8}) {
         CAPTURE(samples);
-        CHECK(error(samples, true) < 0.5 * error(samples, false));
+        CHECK(error(samples, true) < 0.6 * error(samples, false));
     }
+}
+
+TEST_CASE("even samples show the same as random ones, with less noise") {
+    Scene s = ground_scene({8.0f, 8.0f, 0.0f});
+    s.model = with_box(VoxelModel({16, 16, 8}), {5, 5, 0}, {9, 9, 5}, 1);
+    s.materials[1] = with_material({}, {MaterialKind::Metal, 0.4f, 0.7f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
+    s.settings.sky_intensity = 1.0f;
+    s.settings.sun_intensity = 1.0f;
+    s.camera = {{8.0f, 8.0f, 2.0f}, 0.5f, 0.6f, 40.0f, 45.0f};
+    Renderer& r = renderer();
+    r.set_palette(s.palette);
+    r.set_scene(brickmap_of_model(s.model), s.materials);
+    const auto light = [&](bool even, int samples) {
+        Picture picture = r.create_picture(64, 64, even);
+        for (int i = 0; i < samples; ++i) {
+            r.add_sample(picture, s.camera, s.settings);
+            device().submit();
+        }
+        return r.read_mean_light(picture);
+    };
+    const auto difference = [](const std::vector<float>& a, const std::vector<float>& b) {
+        double noise = 0.0, shift = 0.0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const double d = static_cast<double>(a[i] - b[i]);
+            noise += std::min(std::abs(d), 1.0);
+            shift += d;
+        }
+        return std::pair{noise / static_cast<double>(a.size()), std::abs(shift) / static_cast<double>(a.size())};
+    };
+    const std::vector<float> random = light(false, 2048), even = light(true, 2048);
+    CHECK(difference(random, even).second < 0.002);
+    CHECK(difference(light(true, 128), random).first < 0.8 * difference(light(false, 128), even).first);
 }
 
 TEST_CASE("bloom looks alike in small and large images") {

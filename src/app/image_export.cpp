@@ -50,9 +50,9 @@ bool ImageExport::advance(const gpu::TexturePtr& target) {
 }
 
 bool ImageExport::trace_shot(const gpu::TexturePtr& target) {
-    if (picture_.size() != Vec3i{order_.width, order_.height, 1}) picture_ = tools_.renderer.create_picture(order_.width, order_.height);
-    tools_.live.advance(target, picture_, order_.shots[done_].camera, order_.settings, order_.samples, order_.denoise);
-    return picture_.samples() >= order_.samples;
+    if (picture_.size() != Vec3i{order_.width, order_.height, 1}) picture_ = tools_.renderer.create_picture(order_.width, order_.height, order_.sampling.even);
+    tools_.live.advance(target, picture_, order_.shots[done_].camera, order_.settings, order_.sampling);
+    return picture_.samples() >= order_.sampling.most;
 }
 
 bool ImageExport::render_shot() {
@@ -63,7 +63,7 @@ bool ImageExport::render_shot() {
         if (!files) throw ProgramError(std::string(order_.engine->name) + " is not on this computer yet. Download it under Renderer first.");
         const auto sky_image = sky_file(order_.settings);
         const std::optional<SkyImage> sky = order_.settings.sky == SkyKind::Image && sky_image ? std::optional(read_hdr(*sky_image)) : std::nullopt;
-        const OfflineScene scene = offline_scene(order_.doc, frame, {camera, order_.width, order_.height, order_.samples, order_.denoise}, order_.settings, sky);
+        const OfflineScene scene = offline_scene(order_.doc, frame, {camera, order_.width, order_.height, order_.sampling.most, order_.sampling.denoise}, order_.settings, sky);
         behind_ = backdrop_light(scene);
         program_.emplace(tools_.host, order_.engine->name, [&](const std::filesystem::path& folder) { return write_job(*order_.engine, scene, folder, *files); });
     }
@@ -75,7 +75,7 @@ bool ImageExport::render_shot() {
 }
 
 void ImageExport::write_shot() {
-    const std::vector<std::byte> pixels = pixels_of(tools_.device, tools_.renderer, picture_, order_.settings, order_.denoise);
+    const std::vector<std::byte> pixels = pixels_of(tools_.device, tools_.renderer, picture_, order_.settings, order_.sampling.denoise);
     if (order_.video) {
         order_.video->add(pixels);
     } else if (order_.columns > 0) {
@@ -95,7 +95,7 @@ void ImageExport::finish() {
 }
 
 float ImageExport::progress() const {
-    const float part = program_ ? program_->progress().done : static_cast<float>(picture_.samples()) / static_cast<float>(order_.samples);
+    const float part = program_ ? program_->progress().done : static_cast<float>(picture_.samples()) / static_cast<float>(order_.sampling.most);
     return (static_cast<float>(done_) + part) / static_cast<float>(order_.shots.size());
 }
 

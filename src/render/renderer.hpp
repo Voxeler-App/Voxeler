@@ -52,6 +52,14 @@ struct LightImage {
     std::vector<float> noise;  // variance of each brightness. Empty for a clean image
 };
 
+// How a picture gets its light.
+struct Sampling {
+    int most = 64;  // samples for each pixel
+    bool denoise = true;
+    bool even = true;  // spread evenly instead of at random
+    friend bool operator==(const Sampling&, const Sampling&) = default;
+};
+
 // A path traced image in progress. Light adds up over samples until the view, scene or lighting change.
 class Picture {
 public:
@@ -61,6 +69,7 @@ public:
 
     Vec3i size() const { return size_; }
     int samples() const { return samples_; }
+    bool even() const { return even_; }
     // Differs between pictures and changes when the light starts over.
     int take() const { return take_; }
 
@@ -77,6 +86,7 @@ private:
     int scene_version_ = -1;
     bool in_air_ = false;  // lit by the computed atmosphere
     bool clean_ = false;   // never denoised
+    bool even_ = true;     // see Sampling
     std::array<Sums, 2> sums_;
     std::array<gpu::TexturePtr, 2> filtered_;  // the last pass writes the first, which leaves the second for the picture in linear light
     std::vector<gpu::TexturePtr> bloom_levels_, bloom_sums_;
@@ -102,7 +112,7 @@ public:
     void set_sky_image(const SkyImage& image);
     void drop_sky_image();
     bool has_sky_image() const { return has_sky_image_; }
-    Picture create_picture(int width, int height);
+    Picture create_picture(int width, int height, bool even = true);
     // Sets what the picture shows. True when that is new, so the light starts over.
     bool aim(Picture& picture, const Camera& camera, const RenderSettings& settings);
     // Traces the next rows, at most to the end of a sample. Returns how many.

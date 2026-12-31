@@ -281,10 +281,11 @@ void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camer
     device_.draw_fullscreen(std::array{target}, *edit_view_, std::array{model_.index, model_.atlas, palette_, surroundings_.index, surroundings_.atlas}, gpu::bytes_of(u));
 }
 
-Picture Renderer::create_picture(int width, int height) {
+Picture Renderer::create_picture(int width, int height, bool even) {
     if (width < 1 || height < 1 || width > 16384 || height > 16384) throw InvalidArgument("render size out of range: " + std::to_string(width) + "x" + std::to_string(height));
     Picture p;
     p.size_ = {width, height, 1};
+    p.even_ = even;
     return p;
 }
 
@@ -317,7 +318,7 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
     return {vec4(eye, panorama ? 2.0f : (f.orthographic ? 1.0f : 0.0f)), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
             {width, height, s.aperture, f.distance},
             {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
-            {0, emitter_count_, image || air ? 1 : 0, s.ground ? 1 : 0},
+            {0, emitter_count_, image || air ? 1 : 0, (s.ground ? 1 : 0) | (picture.even_ ? 0 : 2)},
             vec4(toward, std::cos(sun_radius(s))),
             vec4(sun, shines ? 1.0f : 0.0f),
             vec4(sky_scale(sky), sky_turn(sky)), vec4(s.ground_color, 0.0f),

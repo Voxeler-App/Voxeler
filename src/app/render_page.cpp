@@ -108,12 +108,12 @@ bool RenderPage::draw(const gpu::TexturePtr& target) {
     Camera camera = picture_camera();
     camera.yaw += kTurn * static_cast<float>(turned_);
     if (made_ && renderer_.still_shows(*made_, camera, settings)) {
-        live_.show_finished(target, *made_, settings, denoise_);
+        live_.show_finished(target, *made_, settings, sampling_.denoise);
         return false;
     }
     made_.reset();
     const Vec3i size{std::max(1, static_cast<int>(view_.size().x)), std::max(1, static_cast<int>(view_.size().y)), 1};
-    return live_.show(target, size, camera, settings, max_samples_, denoise_);
+    return live_.show(target, size, camera, settings, sampling_);
 }
 
 bool RenderPage::continue_export(const gpu::TexturePtr& target) {
@@ -133,13 +133,13 @@ bool RenderPage::continue_export(const gpu::TexturePtr& target) {
 
 std::string RenderPage::status() const {
     if (made_ && !exporting_) return "Finished picture. It goes away when the view or the scene change";
-    if (!exporting_) return std::to_string(samples()) + " / " + std::to_string(max_samples_);
+    if (!exporting_) return std::to_string(samples()) + " / " + std::to_string(sampling_.most);
     const ImageOrder& order = exporting_->order();
     if (exporting_->program()) {
         const OfflineProgress& p = exporting_->program()->progress();
         return std::string(order.engine->name) + "  " + (p.status.empty() ? std::to_string(static_cast<int>(p.done * 100.0f)) + "%" : p.status);
     }
-    return std::to_string(samples()) + " / " + std::to_string(order.samples) + "  saving image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(order.shots.size());
+    return std::to_string(samples()) + " / " + std::to_string(order.sampling.most) + "  saving image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(order.shots.size());
 }
 
 Camera RenderPage::picture_camera() const {
@@ -202,7 +202,7 @@ void RenderPage::result_controls(Vec3i view_pixels) {
     renderer_choice();
     const float quality = row_width(3);
     for (const QualityEntry& q : kQualities) {
-        if (choice(q.name, max_samples_ == q.samples, {quality, 0.0f})) max_samples_ = q.samples;
+        if (choice(q.name, sampling_.most == q.samples, {quality, 0.0f})) sampling_.most = q.samples;
         ImGui::SetItemTooltip("%d samples per pixel", q.samples);
         if (&q != std::end(kQualities) - 1) ImGui::SameLine();
     }
@@ -312,7 +312,7 @@ void RenderPage::result_estimate() {
     const int count = output_ == Output::Turntable ? turntable_shots() : (output_ == Output::Animation ? frames : (output_ == Output::Sprites ? frames * sprite_directions_ : 1));
     std::string text = count == 1 ? "1 image" : std::to_string(count) + " images";
     // Nobody knows how long another renderer takes before it has made one.
-    if (!engine_) text += ", about " + duration_text(live_.seconds_for(size, max_samples_) * count);
+    if (!engine_) text += ", about " + duration_text(live_.seconds_for(size, sampling_.most) * count);
     ImGui::TextDisabled("%s", text.c_str());
 }
 
@@ -460,8 +460,10 @@ void RenderPage::look_controls() {
     if (part("Sampling", false)) {
         count("Bounces", s.bounces, 1, 16);
         ImGui::SetNextItemWidth(-kLabels);
-        ImGui::SliderInt("Samples", &max_samples_, 1, 8192, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-        ImGui::Checkbox("Denoise", &denoise_);
+        ImGui::SliderInt("Samples", &sampling_.most, 1, 8192, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+        ImGui::Checkbox("Denoise", &sampling_.denoise);
+        ImGui::Checkbox("Even samples", &sampling_.even);
+        ImGui::SetItemTooltip("Spreads the samples of a pixel evenly instead of at random, which leaves less noise");
     }
     end_groups();
 }
@@ -532,7 +534,6 @@ void RenderPage::start_export(ImageOrder order) {
     order.engine = engine_;
     order.doc = editor_.document();
     order.settings = editor_.render_settings();
-    order.denoise = denoise_;
     exporting_.emplace(ImageExport::Tools{device_, host_, renderer_, live_, scene_, renderers_}, std::move(order));
     made_.reset();
 }
@@ -543,7 +544,7 @@ void RenderPage::stop_export() {
     scene_.leave_picture();
 }
 
-void RenderPage::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}}); }
+void RenderPage::render_offline() { start_export({{}, image_width_, image_height_, sampling_, {{picture_camera(), editor_.frame()}}}); }
 
 void RenderPage::export_image() {
     const auto path = choose_target(host_, path_, {"PNG image", "png"}, "render");
@@ -551,9 +552,9 @@ void RenderPage::export_image() {
     if (made_) {
         // What is on screen, with the film as it is now.
         const Vec3i size = made_->size();
-        return write_file(*path, png_bytes(size.x, size.y, pixels_of(device_, renderer_, *made_, editor_.render_settings(), denoise_)));
+        return write_file(*path, png_bytes(size.x, size.y, pixels_of(device_, renderer_, *made_, editor_.render_settings(), sampling_.denoise)));
     }
-    start_export({*path, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}});
+    start_export({*path, image_width_, image_height_, sampling_, {{picture_camera(), editor_.frame()}}});
 }
 
 void RenderPage::export_turntable() {
@@ -569,7 +570,7 @@ void RenderPage::export_turntable() {
         shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
         if (turntable_plays()) shots[i].frame = frame_at(editor_.document(), static_cast<int>(i), platform::kVideoRate);
     }
-    ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
+    ImageOrder job{*path, image_width_, image_height_, sampling_, std::move(shots)};
     if (turntable_file_ != TurntableFile::Images) job.video = host_.start_video(*path, {image_width_, image_height_, platform::kVideoRate, transparent});
     start_export(std::move(job));
 }
@@ -579,7 +580,7 @@ void RenderPage::export_animation() {
     if (!path) return;
     std::vector<Shot> shots;
     for (int f = 0; f <= last_frame(editor_.document()); ++f) shots.push_back({picture_camera(), f});
-    start_export({*path, image_width_, image_height_, max_samples_, std::move(shots)});
+    start_export({*path, image_width_, image_height_, sampling_, std::move(shots)});
 }
 
 // One row per direction, one column per animation frame.
@@ -599,7 +600,7 @@ void RenderPage::export_sprites() {
             shots.push_back({view, f});
             shots.back().camera.yaw += kTurn * static_cast<float>(d) / static_cast<float>(sprite_directions_);
         }
-    start_export({*path, sprite_size_, sprite_size_, max_samples_, std::move(shots), frames, true});
+    start_export({*path, sprite_size_, sprite_size_, sampling_, std::move(shots), frames, true});
 }
 
 }  // namespace vxl

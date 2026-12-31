@@ -26,9 +26,10 @@ void LiveRender::begin_frame(double seconds, double gpu_time) {
     finishing_.update();
 }
 
-bool LiveRender::show(const gpu::TexturePtr& target, Vec3i size, const Camera& camera, const RenderSettings& settings, int samples, bool denoise) {
-    if (still_.size() != size) {
-        still_ = renderer_.create_picture(size.x, size.y);
+bool LiveRender::show(const gpu::TexturePtr& target, Vec3i size, const Camera& camera, const RenderSettings& settings, const Sampling& sampling) {
+    const int samples = sampling.most;
+    if (still_.size() != size || still_.even() != sampling.even) {
+        still_ = renderer_.create_picture(size.x, size.y, sampling.even);
         preview_ = {};
     }
     const double pixels = pixel_count(size);
@@ -36,30 +37,30 @@ bool LiveRender::show(const gpu::TexturePtr& target, Vec3i size, const Camera& c
         renderer_.aim(still_, camera, settings);
         const double fits = gpu_time_ == 0.0 ? 1.0 : std::floor((gpu_time_ - finishing_.of(pixels)) / tracing_.of(pixels));
         trace(still_, pixels * std::max(1.0, fits), samples);
-        draw(target, still_, settings, samples, denoise);
+        draw(target, still_, settings, sampling);
         return still_.samples() < samples;
     }
     if (preview_.samples() == 0 || renderer_.aim(preview_, camera, settings)) {
         moved_at_ = clock_;
-        if (const Vec3i fitting = preview_size(size); preview_.size() != fitting) preview_ = renderer_.create_picture(fitting.x, fitting.y);
+        if (const Vec3i fitting = preview_size(size); preview_.size() != fitting) preview_ = renderer_.create_picture(fitting.x, fitting.y, sampling.even);
         renderer_.aim(preview_, camera, settings);
     }
     if (clock_ - moved_at_ < kRest) {
         trace(preview_, pixel_count(preview_.size()), preview_.samples() + 1);
-        draw(target, preview_, settings, samples, denoise);
+        draw(target, preview_, settings, sampling);
         return true;
     }
     renderer_.aim(still_, camera, settings);
-    const double spent = still_.samples() > 0 ? draw(target, still_, settings, samples, denoise) : 0.0;
+    const double spent = still_.samples() > 0 ? draw(target, still_, settings, sampling) : 0.0;
     trace(still_, tracing_.pixels_in(gpu_time_ - spent), samples);
     // The last sample is drawn in the next frame.
     return still_.samples() < samples || !shown_ || shown_->samples != still_.samples();
 }
 
-void LiveRender::advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, int samples, bool denoise) {
+void LiveRender::advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, const Sampling& sampling) {
     renderer_.aim(picture, camera, settings);
-    trace(picture, gpu_time_ == 0.0 ? kUntimedPixels : tracing_.pixels_in(kSavingTime), samples);
-    if (picture.samples() > 0) draw(target, picture, settings, samples, denoise, kSavingGain);
+    trace(picture, gpu_time_ == 0.0 ? kUntimedPixels : tracing_.pixels_in(kSavingTime), sampling.most);
+    if (picture.samples() > 0) draw(target, picture, settings, sampling, kSavingGain);
 }
 
 double LiveRender::seconds_for(Vec3i size, int samples) const { return tracing_.of(pixel_count(size)) * samples; }
@@ -102,11 +103,11 @@ bool LiveRender::is_outdated(const Shown& next, int wanted, double gain) const {
     return gained > 0 && (gained > static_cast<int>(shown_->samples * gain) || next.samples >= wanted);
 }
 
-double LiveRender::draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, int wanted, bool denoise, double gain) {
-    const Shown next{target.get(), picture.take(), picture.samples(), settings, denoise};
-    if (!is_outdated(next, wanted, gain)) return 0.0;
+double LiveRender::draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, const Sampling& sampling, double gain) {
+    const Shown next{target.get(), picture.take(), picture.samples(), settings, sampling.denoise};
+    if (!is_outdated(next, sampling.most, gain)) return 0.0;
     shown_ = next;
-    renderer_.draw_picture(target, picture, settings, denoise, Transparency::Checkerboard);
+    renderer_.draw_picture(target, picture, settings, sampling.denoise, Transparency::Checkerboard);
     const double pixels = pixel_count(picture.size());
     finishing_.add(pixels, device_.submit());
     return finishing_.of(pixels);

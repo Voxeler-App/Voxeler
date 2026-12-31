@@ -15,16 +15,16 @@ public:
     // GPU time is in seconds per frame. With 0 every frame traces one whole sample, however long it takes.
     void begin_frame(double seconds, double gpu_time);
     // Returns true while there is more to trace.
-    bool show(const gpu::TexturePtr& target, Vec3i size, const Camera& camera, const RenderSettings& settings, int samples, bool denoise);
+    bool show(const gpu::TexturePtr& target, Vec3i size, const Camera& camera, const RenderSettings& settings, const Sampling& sampling);
     int samples() const { return still_.samples(); }
     // What a picture will take, going by the work so far.
     double seconds_for(Vec3i size, int samples) const;
 
     // Shows a finished picture.
-    void show_finished(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, bool denoise) { draw(target, picture, settings, picture.samples(), denoise); }
+    void show_finished(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, bool denoise) { draw(target, picture, settings, {picture.samples(), denoise}); }
 
     // Works on a picture to be saved, in longer steps, and shows how far it is.
-    void advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, int samples, bool denoise);
+    void advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, const Sampling& sampling);
     // Something else was drawn to the target.
     void forget_shown() { shown_.reset(); }
 
@@ -43,7 +43,7 @@ private:
     void trace(Picture& picture, double pixels, int samples);
     bool is_outdated(const Shown& next, int wanted, double gain) const;
     // Skips pictures with hardly more samples than the one shown, by a gain of so many times as many. Returns the GPU time it takes.
-    double draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, int wanted, bool denoise, double gain = kVisibleGain);
+    double draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, const Sampling& sampling, double gain = kVisibleGain);
 
     gpu::Device& device_;
     Renderer& renderer_;

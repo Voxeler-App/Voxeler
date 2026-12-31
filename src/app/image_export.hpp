@@ -21,14 +21,14 @@ struct Shot {
 // The pictures to make, with the scene and settings as they were at the start, so that work can go on meanwhile.
 struct ImageOrder {
     std::filesystem::path path;  // a folder when several files are written, empty to only show the picture
-    int width = 0, height = 0, samples = 0;
+    int width = 0, height = 0;
+    Sampling sampling{};
     std::vector<Shot> shots;
     int columns = 0;  // shots per row when they share one image
     bool transparent = false;
     std::unique_ptr<platform::Video> video{};
     Document doc{};
     RenderSettings settings{};
-    bool denoise = true;
     const OfflineEngine* engine = nullptr;  // none for Voxeler's own
 };
 
