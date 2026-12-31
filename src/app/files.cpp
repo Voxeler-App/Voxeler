@@ -165,8 +165,8 @@ void App::add_document(const Document& doc, const std::filesystem::path& path) {
 void App::import_voxels(std::span<const ColoredVoxel> voxels, const std::filesystem::path& path) { add_document(document_from_voxels(voxels), path); }
 
 void App::import_points(const std::filesystem::path& path) {
-    if (extension_of(path) == ".ply") import_voxels(read_ply(read_file(path), cloud_size_), path);
-    else import_voxels(read_xyz(read_text(path), cloud_size_), path);
+    if (extension_of(path) == ".ply") import_voxels(read_ply(read_file(path), cloud_size_, cloud_y_up_), path);
+    else import_voxels(read_xyz(read_text(path), cloud_size_, cloud_y_up_), path);
 }
 
 void App::import_mesh(const std::filesystem::path& path) {

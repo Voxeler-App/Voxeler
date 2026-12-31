@@ -22,27 +22,32 @@ struct CloudPoint {
     Rgba color{200, 200, 200, 255};
 };
 
-std::vector<ColoredVoxel> voxels_from_points(const std::vector<CloudPoint>& points, int longest_side) {
-    if (points.empty()) throw ImportError("the file has no points");
-    std::array<double, 3> low = points.front().position, high = low;
-    for (const CloudPoint& p : points)
+// `each_point` calls what it is given for every point of the file. It does so twice, since keeping them would take more memory than the voxels.
+template <typename F>
+std::vector<ColoredVoxel> voxels_from_points(const F& each_point, int longest_side, bool y_is_up) {
+    const auto place_of = [&](const CloudPoint& p) { return y_is_up ? std::array{p.position[0], -p.position[2], p.position[1]} : p.position; };
+    std::array<double, 3> low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+    size_t count = 0;
+    each_point([&](const CloudPoint& p) {
+        if (++count > kMaxVoxels) throw ImportError("too many points");
+        const std::array<double, 3> place = place_of(p);
         for (size_t a = 0; a < 3; ++a) {
-            if (!std::isfinite(p.position[a])) throw ImportError("a point has an invalid position");
-            low[a] = std::min(low[a], p.position[a]);
-            high[a] = std::max(high[a], p.position[a]);
+            if (!(std::abs(place[a]) <= 1e300)) throw ImportError("a point has an invalid position");
+            low[a] = std::min(low[a], place[a]);
+            high[a] = std::max(high[a], place[a]);
         }
+    });
+    if (count == 0) throw ImportError("the file has no points");
     const double extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
     const double scale = longest_side > 0 && extent > 0.0 ? (static_cast<double>(longest_side) - 0.001) / extent : 1.0;
     if (extent * scale > kMaxExtent) throw ImportError("the points span " + std::to_string(static_cast<int64_t>(std::min(extent, 1e15))) + " voxels. Import them at a smaller size.");
     std::vector<ColoredVoxel> out;
-    for (const CloudPoint& p : points) {
-        Vec3i cell;
-        for (int a = 0; a < 3; ++a) {
-            const auto i = static_cast<size_t>(a);
-            cell[a] = static_cast<int>(longest_side > 0 ? std::floor((p.position[i] - low[i]) * scale) : std::floor(p.position[i]) - std::floor(low[i]));
-        }
-        add_voxel(out, {cell, p.color});
-    }
+    out.reserve(count);
+    each_point([&](const CloudPoint& p) {
+        const std::array<double, 3> place = place_of(p);
+        const auto cell = [&](size_t a) { return static_cast<int>(longest_side > 0 ? std::floor((place[a] - low[a]) * scale) : std::floor(place[a]) - std::floor(low[a])); };
+        out.push_back({{cell(0), cell(1), cell(2)}, p.color});
+    });
     return out;
 }
 
@@ -125,29 +130,29 @@ std::vector<ColoredVoxel> read_qubicle(std::span<const std::byte> bytes) {
     return out;
 }
 
-std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side) {
-    std::vector<CloudPoint> points;
-    Lines in(text);
-    while (in.next()) {
-        if (in.at_end() || in.take('#')) continue;
-        std::array<double, 6> v{};
-        size_t found = 0;
-        for (; found < v.size(); ++found) {
-            while (!in.at_end() && (in.take(',') || in.take(';'))) {}
-            const auto n = in.number();
-            if (!n) break;
-            v[found] = *n;
+std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side, bool y_is_up) {
+    const auto each_point = [&](const auto& found_one) {
+        Lines in(text);
+        while (in.next()) {
+            if (in.at_end() || in.take('#')) continue;
+            std::array<double, 6> v{};
+            size_t found = 0;
+            for (; found < v.size(); ++found) {
+                while (!in.at_end() && (in.take(',') || in.take(';'))) {}
+                const auto n = in.number();
+                if (!n) break;
+                v[found] = *n;
+            }
+            if (found < 3) in.fail("not a point");
+            CloudPoint p{{v[0], v[1], v[2]}};
+            if (found == 6) p.color = {channel_of(v[3]), channel_of(v[4]), channel_of(v[5]), 255};
+            found_one(p);
         }
-        if (found < 3) in.fail("not a point");
-        CloudPoint p{{v[0], v[1], v[2]}};
-        if (found == 6) p.color = {channel_of(v[3]), channel_of(v[4]), channel_of(v[5]), 255};
-        if (points.size() >= kMaxVoxels) throw ImportError("too many points");
-        points.push_back(p);
-    }
-    return voxels_from_points(points, longest_side);
+    };
+    return voxels_from_points(each_point, longest_side, y_is_up);
 }
 
-std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest_side) {
+std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest_side, bool y_is_up) {
     ByteReader<ImportError> in(bytes);
     const auto next_line = [&] {
         std::string line;
@@ -192,29 +197,31 @@ std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest
     if (count > kMaxVoxels) throw ImportError("too many points");
     for (int axis = 0; axis < 3; ++axis)
         if (std::none_of(properties.begin(), properties.end(), [&](const Property& p) { return p.role == axis; })) throw ImportError("the PLY vertices have no position");
-    std::vector<CloudPoint> points;
     std::string text;
     if (!binary) text = in.text(static_cast<int64_t>(in.remaining()), "points");
-    const char* at = text.c_str();
-    for (uint64_t i = 0; i < count; ++i) {
-        CloudPoint p;
-        for (const Property& property : properties) {
-            const std::optional<double> number = binary ? read_number(in, property.type) : next_number(at);
-            if (!number) throw ImportError("truncated points");
-            const double v = *number;
-            const bool unit_range = property.type == PlyType::Float || property.type == PlyType::Double;
-            const auto shade = [&] { return channel_of(unit_range ? v * 255.0 : v); };
-            switch (property.role) {
-                case 0: case 1: case 2: p.position[static_cast<size_t>(property.role)] = v; break;
-                case 3: case 6: p.color.r = shade(); break;
-                case 4: case 7: p.color.g = shade(); break;
-                case 5: case 8: p.color.b = shade(); break;
-                default: break;
+    const auto each_point = [&](const auto& found_one) {
+        ByteReader<ImportError> numbers = in;
+        const char* at = text.c_str();
+        for (uint64_t i = 0; i < count; ++i) {
+            CloudPoint p;
+            for (const Property& property : properties) {
+                const std::optional<double> number = binary ? read_number(numbers, property.type) : next_number(at);
+                if (!number) throw ImportError("truncated points");
+                const double v = *number;
+                const bool unit_range = property.type == PlyType::Float || property.type == PlyType::Double;
+                const auto shade = [&] { return channel_of(unit_range ? v * 255.0 : v); };
+                switch (property.role) {
+                    case 0: case 1: case 2: p.position[static_cast<size_t>(property.role)] = v; break;
+                    case 3: case 6: p.color.r = shade(); break;
+                    case 4: case 7: p.color.g = shade(); break;
+                    case 5: case 8: p.color.b = shade(); break;
+                    default: break;
+                }
             }
+            found_one(p);
         }
-        points.push_back(p);
-    }
-    return voxels_from_points(points, longest_side);
+    };
+    return voxels_from_points(each_point, longest_side, y_is_up);
 }
 
 std::vector<ColoredVoxel> voxels_from_heights(const Image& heights, int max_height) {

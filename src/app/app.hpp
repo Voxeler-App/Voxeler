@@ -251,7 +251,7 @@ private:
     std::optional<std::filesystem::path> importing_;
     std::deque<std::filesystem::path> dropped_;
     int cloud_size_ = 0, relief_height_ = 32, mesh_size_ = 128;
-    bool mesh_solid_ = true, mesh_y_up_ = true;
+    bool mesh_solid_ = true, mesh_y_up_ = true, cloud_y_up_ = false;
     uint8_t swatch_ = 1;  // color under the palette menu
 
     bool playing_ = false;

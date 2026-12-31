@@ -434,6 +434,13 @@ void App::import_dialog() {
     };
     ImGui::TextUnformatted(to_utf8(importing_->filename()).c_str());
     const ImVec2 wide{260.0f, 0.0f};
+    const auto up_axis = [&](bool& y_is_up, const char* hint) {
+        const float half = (wide.x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (choice("Y is up", y_is_up, {half, 0.0f})) y_is_up = true;
+        ImGui::SetItemTooltip("%s", hint);
+        ImGui::SameLine();
+        if (choice("Z is up", !y_is_up, {half, 0.0f})) y_is_up = false;
+    };
     ImGui::PushItemWidth(wide.x);
     if (extension_of(*importing_) == ".png") {
         ImGui::SliderInt("##relief", &relief_height_, 1, 256, "Up to %d high", ImGuiSliderFlags_AlwaysClamp);
@@ -445,15 +452,12 @@ void App::import_dialog() {
         ImGui::SliderInt("##mesh", &mesh_size_, 1, kMaxMeshSide, "Longest side %d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("Fill the inside", &mesh_solid_);
         ImGui::SetItemTooltip("Otherwise only its surface becomes voxels. A mesh with holes is not filled");
-        const float half = (wide.x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-        if (choice("Y is up", mesh_y_up_, {half, 0.0f})) mesh_y_up_ = true;
-        ImGui::SetItemTooltip("Usual for this kind of file. Choose the other one if the mesh lies on its side");
-        ImGui::SameLine();
-        if (choice("Z is up", !mesh_y_up_, {half, 0.0f})) mesh_y_up_ = false;
+        up_axis(mesh_y_up_, "Usual for this kind of file. Choose the other one if the mesh lies on its side");
         if (ImGui::Button("Add mesh", wide)) finish([&](const auto& path) { import_mesh(path); });
         else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});
     } else {
         ImGui::SliderInt("##cloud", &cloud_size_, 0, 1024, cloud_size_ == 0 ? "Keep coordinates" : "Longest side %d", ImGuiSliderFlags_AlwaysClamp);
+        up_axis(cloud_y_up_, "As in the files Voxeler writes. Scans mostly have the other one");
         if (ImGui::Button("Add points", wide)) finish([&](const auto& path) { import_points(path); });
         else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});
     }

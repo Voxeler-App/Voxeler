@@ -19,8 +19,8 @@ struct ColoredVoxel {
 std::vector<ColoredVoxel> read_qubicle(std::span<const std::byte> bytes);
 // Point clouds: "x y z [r g b]" lines, or PLY (ascii and binary little-endian).
 // `longest_side` scales the cloud to that many voxels. 0 keeps its coordinates.
-std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side);
-std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest_side);
+std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side, bool y_is_up);
+std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest_side, bool y_is_up);
 // Bright pixels become high columns.
 std::vector<ColoredVoxel> voxels_from_heights(const Image& heights, int max_height);
 // One voxel per opaque pixel, standing upright.

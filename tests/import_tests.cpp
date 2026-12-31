@@ -211,19 +211,21 @@ TEST_CASE("Qubicle files, plain and compressed, are turned z-up") {
 }
 
 TEST_CASE("point clouds") {
-    const auto xyz = read_xyz("# scan\n1 2 3 255 0 0\n-4.5,2,3,0,255,0\n\n", 0);
+    const auto xyz = read_xyz("# scan\n1 2 3 255 0 0\n-4.5,2,3,0,255,0\n\n", 0, false);
     REQUIRE(xyz.size() == 2);
     CHECK(xyz[0].cell == Vec3i{6, 0, 0});
     CHECK(xyz[1].cell == Vec3i{0, 0, 0});
     CHECK(xyz[1].color == Rgba{0, 255, 0, 255});
-    const auto scaled_cloud = read_xyz("0 0 0\n0.001 0.0005 0\n", 100);
+    const auto scaled_cloud = read_xyz("0 0 0\n0.001 0.0005 0\n", 100, false);
     CHECK(scaled_cloud[1].cell == Vec3i{99, 49, 0});
-    CHECK_THROWS_AS(read_xyz("1 2", 0), ImportError);
-    CHECK_THROWS_AS(read_xyz("0 0 0\n1e9 0 0", 0), ImportError);
-    CHECK_THROWS_AS(read_xyz("nan nan nan", 0), ImportError);
+    CHECK_THROWS_AS(read_xyz("1 2", 0, false), ImportError);
+    CHECK_THROWS_AS(read_xyz("0 0 0\n1e9 0 0", 0, false), ImportError);
+    CHECK_THROWS_AS(read_xyz("nan nan nan", 0, false), ImportError);
+    CHECK_THROWS_AS(read_xyz("1e308 0 0\n-1e308 0 0\n", 128, false), ImportError);
+    CHECK_THROWS_AS(read_xyz("0 0 0\n5e-324 0 0\n", 128, false), ImportError);
 
     const std::string head = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face 0\nproperty list uchar int vertex_indices\nend_header\n";
-    const auto ascii = read_ply(bytes_of("ply\nformat ascii 1.0\ncomment hi\n" + head + "0 0 0 1 2 3\n5 1 2 9 8 7\n"), 0);
+    const auto ascii = read_ply(bytes_of("ply\nformat ascii 1.0\ncomment hi\n" + head + "0 0 0 1 2 3\n5 1 2 9 8 7\n"), 0, false);
     std::vector<std::byte> binary;
     const std::string binary_head = "ply\nformat binary_little_endian 1.0\n" + head;
     for (const char c : binary_head) put(binary, c);
@@ -231,7 +233,7 @@ TEST_CASE("point clouds") {
     for (const uint8_t v : std::array<uint8_t, 3>{1, 2, 3}) put(binary, v);
     for (const float v : {5.0f, 1.0f, 2.0f}) put(binary, v);
     for (const uint8_t v : std::array<uint8_t, 3>{9, 8, 7}) put(binary, v);
-    const auto packed = read_ply(binary, 0);
+    const auto packed = read_ply(binary, 0, false);
     REQUIRE(ascii.size() == 2);
     REQUIRE(packed.size() == 2);
     for (size_t i = 0; i < 2; ++i) {
@@ -242,10 +244,13 @@ TEST_CASE("point clouds") {
 }
 
 TEST_CASE("our own PLY export can be imported") {
-    VoxelModel m({4, 4, 4});
-    for_each_cell({4, 4, 4}, [&](Vec3i p) { m.set(p, 3); });
-    const Document doc = with_model(new_document({4, 4, 4}), 0, m);
-    CHECK(read_ply(bytes_of(ply_text(scene_mesh(doc, 0), doc.palette)), 0).size() == 24);
+    VoxelModel m({4, 5, 6});
+    for_each_cell(m.size(), [&](Vec3i p) { m.set(p, 3); });
+    const Document doc = with_model(new_document(m.size()), 0, m);
+    const auto corners = read_ply(bytes_of(ply_text(scene_mesh(doc, 0), doc.palette)), 0, true);
+    CHECK(corners.size() == 24);
+    // The far corners lie at the end of the last voxel.
+    CHECK(document_from_voxels(corners).models[0]->size() == m.size() + Vec3i{1, 1, 1});
 }
 
 TEST_CASE("height map columns leave no visible gaps") {
@@ -612,8 +617,8 @@ TEST_CASE("damaged imports fail cleanly") {
         const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         try {
             if (kind < 2) document_from_voxels(read_qubicle(bytes));
-            else if (kind < 4) read_ply(bytes, 0);
-            else if (kind == 4) read_xyz(text, 0);
+            else if (kind < 4) read_ply(bytes, 0, false);
+            else if (kind == 4) read_xyz(text, 0, false);
             else if (kind == 5) palette_from_text(starter_palette(), text);
             else if (kind == 6) voxels_from_mesh(with_library(read_obj(text, true), text), {}, 40);
             else run(text, small);
