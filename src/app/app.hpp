@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -235,6 +236,8 @@ private:
     void write_document(const std::filesystem::path& path);
     void load_file(const std::filesystem::path& path);
     void load_dialog(const platform::FileType& type);
+    // One after the other. Each waits until the questions about the one before it are answered.
+    void take_dropped();
     void import_voxels(std::span<const ColoredVoxel> voxels, const std::filesystem::path& path);
     void import_points(const std::filesystem::path& path);
     void import_mesh(const std::filesystem::path& path);
@@ -409,6 +412,7 @@ private:
     std::array<int, 3> repeat_{2, 1, 1};
     int reach_ = 1;  // of the edge tools
     std::optional<std::filesystem::path> importing_;
+    std::deque<std::filesystem::path> dropped_;
     int cloud_size_ = 0, relief_height_ = 32, mesh_size_ = 128;
     bool mesh_solid_ = true, mesh_y_up_ = true;
     uint8_t swatch_ = 1;  // color under the palette menu

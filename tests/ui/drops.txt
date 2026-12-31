@@ -1,0 +1,33 @@
+# Several files dropped at once are taken one after the other.
+dialog first.png
+press File
+press Palette
+press Save PNG...
+dialog second.png
+press File
+press Palette
+press Save PNG...
+key V
+click 49.0% 75.0%
+dialog scene.vox
+chord Command+S
+
+drop first.png nothing.xyz123 second.png
+shot question.png
+press Upright picture
+expect instances 2
+expect error yes
+key Escape
+press Upright picture
+expect instances 3
+expect error no
+
+# The question about unsaved work comes first.
+drop scene.vox first.png
+press Don't save
+expect title scene.vox - Voxeler
+expect instances 1
+press Cancel
+expect instances 1
+frames 3
+expect error no

@@ -136,7 +136,7 @@ public:
         });
         glfwSetWindowFocusCallback(window, [](GLFWwindow* w, int focused) { of(w).push(platform::FocusChange{focused == GLFW_TRUE}); });
         glfwSetDropCallback(window, [](GLFWwindow* w, int count, const char** paths) {
-            if (count > 0) of(w).push(platform::FileDrop{from_utf8(paths[0])});
+            for (int i = 0; i < count; ++i) of(w).push(platform::FileDrop{from_utf8(paths[i])});
         });
         glfwSetWindowCloseCallback(window, [](GLFWwindow* w) {
             glfwSetWindowShouldClose(w, GLFW_FALSE);

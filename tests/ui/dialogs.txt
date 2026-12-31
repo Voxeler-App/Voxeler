@@ -1,11 +1,16 @@
 # One dialog at a time. Those that have to wait come back.
 key B
 drag 0 45.4% 65.2% 62.4% 65.2%
+# With a file in the place of the folder for it, the backup fails while the mesh is being made.
+dialog own
+press File
+press Palette
+press Save PNG...
 press File
 press Export
 press For games...
-# A message while the mesh is being made.
-drop nothing.xyz123
+wait 70
+frames 60
 expect error yes
 key Escape
 expect error no
@@ -35,9 +40,9 @@ expect resting yes
 
 press Edit
 press Shortcuts...
-drop nothing.xyz123
-expect error yes
-key Escape
-expect error no
+quit
+press Cancel
 press Reset all
 press Close
+frames 20
+expect resting yes

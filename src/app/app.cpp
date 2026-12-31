@@ -146,10 +146,7 @@ void App::handle(const platform::Event& event) {
     if (const auto* wheel = std::get_if<platform::Wheel>(&event)) scrolled_by_ = wheel->source;
     // The keyboard layout may have changed meanwhile.
     if (const auto* focus = std::get_if<platform::FocusChange>(&event); focus && focus->focused) read_keyboard();
-    if (const auto* drop = std::get_if<platform::FileDrop>(&event)) {
-        const std::filesystem::path path = drop->path;
-        guarded([&] { load_file(path); });
-    }
+    if (const auto* drop = std::get_if<platform::FileDrop>(&event)) dropped_.push_back(drop->path);
     if (std::holds_alternative<platform::QuitRequest>(event)) confirm_discard([this] { quit(); });
 }
 
@@ -228,6 +225,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     }
     turn_view(info.seconds);
     if (exporting_) exporting_->spent += info.seconds;
+    take_dropped();
     live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
     guarded([&] { update_download(); });

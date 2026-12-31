@@ -1,5 +1,5 @@
 // Runs the real app offscreen from a script of input events. One command per line:
-//   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
+//   size W H [PIXELS PER UNIT] | open PATH | drop PATH... | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
 //   press LABEL | row LABEL (its name in a list) | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export | make_folder PATH | remove PATH
 //   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | fingers Y X (on a trackpad) | pinch SCALE | remember_view (for "expect moved": no, turned, aside, closer, away) | sign KEY TEXT (on the user's keyboard) | break_gpu (the next command fails, and all textures are damaged) | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
@@ -139,7 +139,7 @@ public:
         } else if (command == "open") {
             app_->open(read<std::string>(in));
         } else if (command == "drop") {
-            app_->handle(platform::FileDrop{read<std::string>(in)});
+            for (std::string path; in >> path;) app_->handle(platform::FileDrop{path});
         } else if (command == "dialog") {
             host_.next_path = read<std::string>(in);
         } else if (command == "renderers") {

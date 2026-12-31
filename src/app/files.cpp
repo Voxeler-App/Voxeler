@@ -165,6 +165,14 @@ void App::load_dialog(const platform::FileType& type) {
     if (const auto path = host_.choose_open(type)) load_file(*path);
 }
 
+void App::take_dropped() {
+    while (!dropped_.empty() && !due_dialog()) {
+        const std::filesystem::path path = std::move(dropped_.front());
+        dropped_.pop_front();
+        guarded([&] { load_file(path); });
+    }
+}
+
 void App::load_file(const std::filesystem::path& path) {
     const std::string e = extension_of(path);
     if (e == ".vox") confirm_discard([this, path] { open(path); });
