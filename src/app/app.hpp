@@ -15,6 +15,7 @@
 #include "core/import.hpp"
 #include "editor.hpp"
 #include "game_window.hpp"
+#include "navigation.hpp"
 #include "render/renderer.hpp"
 #include "live_render.hpp"
 #include "program_run.hpp"
@@ -43,6 +44,7 @@ public:
     // Draws one frame. True when another is needed without waiting for input.
     bool frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& window);
     bool finished() const { return finished_; }
+    const Camera& camera() const { return camera_; }
     void open(const std::filesystem::path& path);
     const Editor& editor() const { return editor_; }
     int render_samples() const { return exporting_ ? exporting_->picture.samples() : live_.samples(); }
@@ -54,7 +56,7 @@ public:
     ImVec2 view_size() const { return view_size_; }
 
 private:
-    enum class Drag { None, Tool, Marquee, Orbit, Pan, NodesOnGround, NodesOnAxis, Sun };
+    enum class Drag { None, Tool, Marquee, Orbit, Pan, NodesOnGround, NodesOnAxis, Sun, Zoom };
     struct Shot {
         Camera camera;
         int frame = 0;
@@ -147,6 +149,24 @@ private:
     void view_panel(ImVec2 origin, ImVec2 size, float scale);
     void view_input(bool hovered);
     void press_left(const Ray& ray);
+    void load_navigation();
+    void navigation_menu();
+    void read_keyboard();
+    // What a click in this frame starts.
+    Drag camera_drag() const;
+    // What two fingers do that start moving now.
+    Drag finger_drag() const;
+    void grip(const Ray& ray);
+    void orbit(float dx, float dy);
+    void pan(float dx, float dy);
+    void zoom(const Ray& ray, float factor);
+    void scroll(const Ray& ray);
+    void drag_zoom(float dx, float dy);
+    void fly();
+    ImVec2 cube_middle() const;
+    // True while the pointer is on it.
+    bool use_cube(bool hovered);
+    void draw_cube();
     void press_object(const Ray& ray);
     void view_overlay();
     void object_overlay();
@@ -261,6 +281,16 @@ private:
     bool choosing_keys_ = false;
     std::optional<Command> keys_for_;  // waits for its new keys
     std::string keys_note_;
+    Navigation navigation_ = kUsualNavigation;
+    Vec3f pivot_{};  // what the view turns around
+    Drag scrolling_ = Drag::Orbit;
+    double scrolled_at_ = -1.0;
+    platform::Wheel::Source scrolled_by_{};
+    float pinch_ = 1.0f;
+    bool flying_ = false;
+    std::array<ImGuiKey, 6> fly_keys_{};  // right, left, ahead, back, up, down
+    bool show_cube_ = false;
+    std::optional<size_t> cube_face_;  // under the pointer
     bool color_first_ = true;  // before the animation, at the start and when shown again
     int cursor_ = 0;
     bool finished_ = false;

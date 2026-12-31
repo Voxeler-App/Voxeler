@@ -10,6 +10,8 @@
 
 namespace vxl {
 
+ImGuiKey imgui_key(platform::Key key);
+
 // Runs Dear ImGui on neutral events and the gpu interface.
 class UiBackend {
 public:

@@ -89,6 +89,8 @@ App::App(gpu::Device& device, platform::Host& host)
     apply_theme();
     guarded([&] { backup_.look_for_left_over(); });
     guarded([&] { load_interface_size(); });
+    guarded([&] { load_navigation(); });
+    read_keyboard();
     guarded([&] { keys_.restore(host_.load_setting("shortcuts")); });
     guarded([&] {
         std::istringstream hidden(host_.load_setting("hidden_panels"));
@@ -131,6 +133,10 @@ void App::guarded_ui(const std::function<void()>& action) {
 void App::handle(const platform::Event& event) {
     if (const auto* move = std::get_if<platform::PointerMove>(&event)) ui_.feed(platform::PointerMove{move->x / interface_size_, move->y / interface_size_});
     else ui_.feed(event);
+    if (const auto* pinch = std::get_if<platform::Pinch>(&event)) pinch_ *= pinch->scale;
+    if (const auto* wheel = std::get_if<platform::Wheel>(&event)) scrolled_by_ = wheel->source;
+    // The keyboard layout may have changed meanwhile.
+    if (const auto* focus = std::get_if<platform::FocusChange>(&event); focus && focus->focused) read_keyboard();
     if (const auto* drop = std::get_if<platform::FileDrop>(&event)) {
         const std::filesystem::path path = drop->path;
         guarded([&] { load_file(path); });
@@ -249,7 +255,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
 
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
-    return playing_ || turning_ || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
+    return playing_ || turning_ || (flying_ && drag_ == Drag::Orbit) || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
 }
 
 void App::load_interface_size() {
@@ -424,7 +430,8 @@ void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
     if (ImGui::Begin("view", nullptr, kView)) {
         ImGui::GetWindowDrawList()->AddImage(ui_.show(view_texture_), view_origin_, {origin.x + size.x, origin.y + size.y});
         ImGui::InvisibleButton("surface", view_size_, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-        view_input(ImGui::IsItemHovered());
+        const bool hovered = ImGui::IsItemHovered();
+        view_input(!use_cube(hovered) && hovered);
         view_overlay();
     }
     ImGui::End();
@@ -503,7 +510,7 @@ void App::press_left(const Ray& ray) {
     const ImGuiIO& io = ImGui::GetIO();
     const Tool tool = editor_.brush.tool;
     const bool selects = tool == Tool::SelectArea || tool == Tool::SelectRegion || tool == Tool::SelectColor;
-    combine_ = io.KeyShift ? Combine::Add : (io.KeyAlt ? Combine::Subtract : Combine::Replace);
+    combine_ = io.KeyShift ? Combine::Add : (io.KeyAlt || io.KeyCtrl ? Combine::Subtract : Combine::Replace);
     if (editor_.mode == Mode::Render) {
         drag_ = moving_sun_ && !exporting_ ? Drag::Sun : Drag::Orbit;
     } else if (tool == Tool::Object) {
@@ -541,7 +548,7 @@ void App::press_object(const Ray& ray) {
         drag_ = Drag::Marquee;
         return;
     }
-    const int leaf = hit->instance.node, node = io.KeyAlt ? leaf : top_level_node(editor_.document(), leaf);
+    const int leaf = hit->instance.node, node = io.KeyAlt || io.KeyCtrl ? leaf : top_level_node(editor_.document(), leaf);
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         editor_.select_node(leaf, false);
         choose_tool(last_brush_);
@@ -559,19 +566,14 @@ void App::view_input(bool hovered) {
     if (!ImGui::IsMousePosValid()) return;
     const ImVec2 at = to_view(io.MousePos);
     const Ray ray = camera_ray(view_, at.x, at.y);
-    Camera& cam = camera_;
 
-    if (hovered && io.MouseWheel != 0.0f) cam.distance = std::clamp(cam.distance * std::pow(0.9f, io.MouseWheel), 1.0f, 8000.0f);
+    if (hovered) scroll(ray);
+    if (const float pinch = std::exchange(pinch_, 1.0f); hovered && pinch != 1.0f) zoom(ray, 1.0f / pinch);
 
     if (hovered && drag_ == Drag::None) {
-        const bool pan_key = ImGui::IsKeyDown(ImGuiKey_Space);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (pan_key && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) || (io.KeyShift && ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
-            drag_ = Drag::Pan;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-            drag_ = Drag::Orbit;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            press_left(ray);
-        }
+        drag_ = camera_drag();
+        if (drag_ == Drag::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) press_left(ray);
+        if (drag_ == Drag::Orbit || drag_ == Drag::Pan || drag_ == Drag::Zoom) grip(ray);
         drag_start_ = last_pointer_ = io.MousePos;
     }
 
@@ -580,14 +582,11 @@ void App::view_input(bool hovered) {
     switch (drag_) {
         case Drag::None: break;
         case Drag::Orbit:
-            cam.yaw -= dx * 0.008f;
-            cam.pitch = std::clamp(cam.pitch + dy * 0.008f, -1.55f, 1.55f);
+            fly();
+            orbit(dx, dy);
             break;
-        case Drag::Pan: {
-            const float reach = view_.orthographic ? 1.0f : cam.distance;
-            cam.target = cam.target - view_.right * (dx * 2.0f / view_size_.x * reach) + view_.up * (dy * 2.0f / view_size_.y * reach);
-            break;
-        }
+        case Drag::Pan: pan(dx, dy); break;
+        case Drag::Zoom: drag_zoom(dx, dy); break;
         case Drag::Tool: {
             if (dx == 0.0f && dy == 0.0f) break;
             // Fast drags skip pixels between frames, so walk the path.
@@ -668,6 +667,7 @@ void App::view_overlay() {
         note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done + 1) + " of " + std::to_string(exporting_->shots.size()) : ""));
         return;
     }
+    draw_cube();
     const auto& active = editor_.active();
     if (!active) return;
     const Vec3i size = editor_.size();
@@ -688,7 +688,7 @@ void App::view_overlay() {
         draw->AddRectFilled(low, high, IM_COL32(255, 176, 48, 44));
         draw->AddRect(low, high, kShadowLine, 0.0f, 5.0f);
         draw->AddRect(low, high, kSelectionLine, 0.0f, 2.5f);
-    } else if (!arranging() && drag_ == Drag::None && ImGui::IsItemHovered()) {
+    } else if (!arranging() && drag_ == Drag::None && !cube_face_ && ImGui::IsItemHovered()) {
         const ImVec2 at = to_view(mouse);
         brush_overlay(camera_ray(view_, at.x, at.y));
     }

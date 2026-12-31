@@ -83,7 +83,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 # Lets scripted runs find widgets by label. See src/app/ui_names.cpp.
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
-add_library(voxeler_app STATIC src/app/app.cpp src/app/backup.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
+add_library(voxeler_app STATIC src/app/app.cpp src/app/backup.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/navigation.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/panels.cpp src/app/brush_panel.cpp src/app/color_panel.cpp
   src/app/objects_panel.cpp src/app/render_panel.cpp src/app/shortcuts.cpp src/app/icons.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
@@ -110,8 +110,8 @@ if(VOXELER_DESKTOP)
   add_executable(voxeler WIN32 MACOSX_BUNDLE src/platform/glfw/main.cpp)
   target_link_libraries(voxeler PRIVATE voxeler_app voxeler_program voxeler_video glfw voxeler_options)
   if(APPLE)
-    target_sources(voxeler PRIVATE src/platform/glfw/surface_mac.mm src/platform/glfw/dialogs_mac.mm)
-    set_source_files_properties(src/platform/glfw/surface_mac.mm src/platform/glfw/dialogs_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_sources(voxeler PRIVATE src/platform/glfw/surface_mac.mm src/platform/glfw/dialogs_mac.mm src/platform/glfw/trackpad_mac.mm)
+    set_source_files_properties(src/platform/glfw/surface_mac.mm src/platform/glfw/dialogs_mac.mm src/platform/glfw/trackpad_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(voxeler PRIVATE "-framework Cocoa" "-framework QuartzCore" "-framework UniformTypeIdentifiers")
     set_target_properties(voxeler PROPERTIES OUTPUT_NAME Voxeler MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/Info.plist.in)
     # The app downloads the other renderers when they are wanted. The offline release has them inside.
@@ -129,7 +129,7 @@ if(VOXELER_DESKTOP)
     add_custom_target(release_offline COMMAND ${CMAKE_SOURCE_DIR}/tools/release_mac.sh $<TARGET_BUNDLE_DIR:voxeler> ${CMAKE_BINARY_DIR}/release/Voxeler-offline.dmg
       ${CMAKE_BINARY_DIR}/renderers DEPENDS voxeler ${part_files} VERBATIM)
   else()
-    target_sources(voxeler PRIVATE src/platform/glfw/surface_vulkan.cpp)
+    target_sources(voxeler PRIVATE src/platform/glfw/surface_vulkan.cpp src/platform/glfw/trackpad_missing.cpp)
     target_include_directories(voxeler SYSTEM PRIVATE ${vulkan_headers_SOURCE_DIR}/include)
     if(WIN32)
       target_sources(voxeler PRIVATE src/platform/glfw/dialogs_windows.cpp)

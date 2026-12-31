@@ -83,6 +83,14 @@ public:
         if (!shape) shape = glfwCreateStandardCursor(standard_cursor(cursor));
         glfwSetCursor(window_, shape);
     }
+    std::string sign_on(platform::Key key) override {
+        int position = GLFW_KEY_UNKNOWN;
+        if (key >= Key::kA && key <= Key::kZ) position = GLFW_KEY_A + static_cast<int>(key) - static_cast<int>(Key::kA);
+        for (const auto& [place, k] : key_map())
+            if (k == key) position = place;
+        const char* sign = position == GLFW_KEY_UNKNOWN ? nullptr : glfwGetKeyName(position, 0);
+        return sign ? sign : "";
+    }
     std::string load_setting(const std::string& name) override {
         const std::filesystem::path path = setting_path(name);
         if (!std::filesystem::exists(path)) return {};
@@ -114,7 +122,8 @@ public:
         glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int) {
             if (button <= GLFW_MOUSE_BUTTON_MIDDLE) of(w).push(platform::PointerButton{button, action == GLFW_PRESS});
         });
-        glfwSetScrollCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::Wheel{static_cast<float>(x), static_cast<float>(y)}); });
+        glfwSetScrollCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::Wheel{static_cast<float>(x), static_cast<float>(y), platform::scroll_source()}); });
+        platform::watch_trackpad([this](float scale) { push(platform::Pinch{scale}); });
         glfwSetKeyCallback(window, [](GLFWwindow* w, int key, int scancode, int action, int) {
             if (action == GLFW_REPEAT) return;
             if (const auto k = translated_key(key, scancode)) of(w).push(platform::KeyChange{*k, action == GLFW_PRESS});

@@ -970,6 +970,55 @@ TEST_CASE("objects are selected by an area, and selections inverted") {
     CHECK_FALSE(e.has_selection());
 }
 
+TEST_CASE("the view moves around the point it was gripped at") {
+    Camera camera;
+    camera.target = {4.0f, -7.0f, 11.0f};
+    camera.yaw = 0.4f;
+    camera.pitch = 0.3f;
+    camera.distance = 70.0f;
+    const Vec3f point{12.0f, 3.0f, 20.0f};
+    const auto place = [&](const Camera& c, Vec3f p) { return project(camera_frame(c, 1.5f), p); };
+    const auto stays = [&](const Camera& c) {
+        const ScreenPoint a = place(camera, point), b = place(c, point);
+        CHECK(b.in_front);
+        CHECK(b.x == doctest::Approx(a.x).epsilon(0.001));
+        CHECK(b.y == doctest::Approx(a.y).epsilon(0.001));
+    };
+    for (const Projection p : {Projection::Perspective, Projection::Orthographic, Projection::Isometric}) {
+        camera.projection = p;
+        stays(turned_to(camera, point, 1.9f, -0.7f));
+        stays(turned_to(camera, point, -2.0f, kSteepest));
+        stays(zoomed_at(camera, point, 0.5f));
+        stays(zoomed_at(camera, point, 3.0f));
+        CHECK(zoomed_at(camera, point, 0.5f).distance == doctest::Approx(35.0f));
+        CHECK(zoomed_at(camera, point, 1e-6f).distance == 1.0f);
+        // Another target for the same picture.
+        const Camera focused = focused_on(camera, point);
+        const Vec3f forward = camera_frame(camera, 1.0f).forward;
+        CHECK(dot(focused.target - point, forward) == doctest::Approx(0.0f).epsilon(0.001));
+        for (const Vec3f q : {point, Vec3f{-5.0f, 8.0f, 2.0f}, Vec3f{0.0f, 0.0f, 0.0f}}) {
+            CHECK(place(focused, q).x == doctest::Approx(place(camera, q).x).epsilon(0.001));
+            CHECK(place(focused, q).y == doctest::Approx(place(camera, q).y).epsilon(0.001));
+        }
+    }
+    CHECK(turned_to(camera, point, 0.0f, 9.0f).pitch == kSteepest);
+    camera.projection = Projection::Perspective;
+    // What is behind the eye cannot be focused on.
+    const CameraFrame f = camera_frame(camera, 1.0f);
+    CHECK(focused_on(camera, f.eye - f.forward * 3.0f) == camera);
+    // Turning the head, and flying where it looks.
+    CHECK(length(camera_frame(turned_to(camera, f.eye, 2.0f, 0.1f), 1.0f).eye - f.eye) < 0.001f);
+    CHECK(length(camera_frame(flown(camera, {0.0f, 5.0f, 0.0f}), 1.0f).eye - (f.eye + f.forward * 5.0f)) < 0.001f);
+    CHECK(length(flown(camera, {0.0f, 0.0f, 2.0f}).target - (camera.target + Vec3f{0.0f, 0.0f, 2.0f})) < 0.001f);
+    camera.projection = Projection::Orthographic;
+    CHECK(flown(camera, {0.0f, 5.0f, 0.0f}).target.z == doctest::Approx(camera.target.z));
+    // From straight above, X runs to the right and Y up.
+    camera.projection = Projection::Perspective;
+    const CameraFrame top = camera_frame(turned_to(camera, point, -kSteepest, kSteepest), 1.0f);
+    CHECK(length(normalize(top.right) - Vec3f{1.0f, 0.0f, 0.0f}) < 0.001f);
+    CHECK(length(normalize(top.up) - Vec3f{0.0f, 1.0f, 0.0f}) < 0.001f);
+}
+
 TEST_CASE("the cursor shows every mirror image") {
     Editor e = empty_editor();
     e.brush.size = 2;

@@ -1,0 +1,401 @@
+# Every way to move the view, in each navigation profile. Then flying, the view cube, and the signs of a French keyboard.
+size 1280 1000
+key B
+drag 0 50% 70% 50% 40%
+key V
+# Mouse
+press View
+press Navigation
+press Mouse##navigation
+frames 2
+move 50% 55%
+remember_view
+drag 1 50% 55% 56% 55%
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+drag 1 50% 55% 56% 55%
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Space
+drag 0 50% 55% 56% 55%
+release Space
+expect moved aside
+wait 1
+remember_view
+pinch 1.2
+expect moved closer
+wait 1
+remember_view
+pinch 0.8
+expect moved away
+wait 1
+remember_view
+drag 2 50% 55% 56% 55%
+expect moved aside
+wait 1
+remember_view
+wheel 2
+expect moved closer
+wait 1
+remember_view
+wheel -2
+expect moved away
+wait 1
+remember_view
+fingers 2 3
+expect moved closer
+wait 1
+# Trackpad
+press View
+press Navigation
+press Trackpad##navigation
+frames 2
+move 50% 55%
+remember_view
+drag 1 50% 55% 56% 55%
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+drag 1 50% 55% 56% 55%
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Space
+drag 0 50% 55% 56% 55%
+release Space
+expect moved aside
+wait 1
+remember_view
+pinch 1.2
+expect moved closer
+wait 1
+remember_view
+pinch 0.8
+expect moved away
+wait 1
+remember_view
+drag 2 50% 55% 56% 55%
+expect moved aside
+wait 1
+remember_view
+fingers 0 3
+expect moved turned
+wait 1
+remember_view
+wheel 3 0
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+fingers 3 3
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Command
+fingers 9
+release Command
+expect moved closer
+wait 1
+remember_view
+hold Command
+fingers -9
+release Command
+expect moved away
+wait 1
+# The glide after the fingers are gone goes on as it began.
+remember_view
+hold LeftShift
+fingers 3 3
+release LeftShift
+fingers 2 2
+expect moved aside
+wait 1
+# Blender
+press View
+press Navigation
+press Blender##navigation
+frames 2
+move 50% 55%
+remember_view
+drag 1 50% 55% 56% 55%
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+drag 1 50% 55% 56% 55%
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Space
+drag 0 50% 55% 56% 55%
+release Space
+expect moved aside
+wait 1
+remember_view
+pinch 1.2
+expect moved closer
+wait 1
+remember_view
+pinch 0.8
+expect moved away
+wait 1
+remember_view
+drag 2 50% 55% 56% 55%
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+drag 2 50% 55% 56% 55%
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Command
+drag 2 50% 55% 56% 55%
+release Command
+expect moved closer
+wait 1
+remember_view
+wheel 2
+expect moved closer
+wait 1
+remember_view
+fingers 0 3
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+fingers 3 3
+release LeftShift
+expect moved aside
+wait 1
+# Fusion 360
+press View
+press Navigation
+press Fusion 360##navigation
+frames 2
+move 50% 55%
+remember_view
+drag 1 50% 55% 56% 55%
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+drag 1 50% 55% 56% 55%
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Space
+drag 0 50% 55% 56% 55%
+release Space
+expect moved aside
+wait 1
+remember_view
+pinch 1.2
+expect moved closer
+wait 1
+remember_view
+pinch 0.8
+expect moved away
+wait 1
+remember_view
+drag 2 50% 55% 56% 55%
+expect moved aside
+wait 1
+remember_view
+hold LeftShift
+drag 2 50% 55% 56% 55%
+release LeftShift
+expect moved turned
+wait 1
+remember_view
+wheel -2
+expect moved away
+wait 1
+remember_view
+fingers 3 3
+expect moved aside
+wait 1
+remember_view
+hold LeftShift
+fingers 0 3
+release LeftShift
+expect moved turned
+wait 1
+# Autodesk Maya
+press View
+press Navigation
+press Autodesk Maya##navigation
+frames 2
+move 50% 55%
+remember_view
+drag 1 50% 55% 56% 55%
+expect moved turned
+wait 1
+remember_view
+hold LeftShift
+drag 1 50% 55% 56% 55%
+release LeftShift
+expect moved aside
+wait 1
+remember_view
+hold Space
+drag 0 50% 55% 56% 55%
+release Space
+expect moved aside
+wait 1
+remember_view
+pinch 1.2
+expect moved closer
+wait 1
+remember_view
+pinch 0.8
+expect moved away
+wait 1
+remember_view
+hold LeftAlt
+drag 0 50% 55% 56% 55%
+release LeftAlt
+expect moved turned
+wait 1
+remember_view
+hold LeftAlt
+drag 2 50% 55% 56% 55%
+release LeftAlt
+expect moved aside
+wait 1
+remember_view
+hold LeftAlt
+drag 1 50% 55% 56% 55%
+release LeftAlt
+expect moved closer
+wait 1
+remember_view
+wheel 2
+expect moved closer
+wait 1
+expect error no
+# It is kept. The waiting has made a backup.
+restart
+press Open it
+frames 2
+remember_view
+hold LeftAlt
+drag 0 50% 55% 56% 55%
+release LeftAlt
+expect moved turned
+shot orbited.png
+# Mouse
+press View
+press Navigation
+press Mouse##navigation
+frames 2
+move 50% 55%
+key Home
+# Flying, with the right button held. The keys do not choose tools meanwhile.
+remember_view
+move 50% 55%
+down 1
+hold W
+frames 5
+release W
+up 1
+expect moved closer
+wait 1
+remember_view
+move 50% 55%
+down 1
+hold S
+frames 5
+release S
+up 1
+expect moved away
+wait 1
+remember_view
+move 50% 55%
+down 1
+hold A
+frames 5
+release A
+up 1
+expect moved aside
+wait 1
+remember_view
+move 50% 55%
+down 1
+hold D
+frames 5
+release D
+up 1
+expect moved aside
+wait 1
+expect holding pen
+# On a French keyboard they are where W, A, S and D would be.
+sign W z
+sign A q
+sign Q a
+sign Period :
+remember_view
+move 50% 55%
+down 1
+hold Z
+frames 5
+release Z
+up 1
+expect moved closer
+wait 1
+remember_view
+move 50% 55%
+down 1
+hold Q
+frames 5
+release Q
+up 1
+expect moved aside
+wait 1
+remember_view
+move 50% 55%
+down 1
+hold W
+frames 5
+release W
+up 1
+expect moved no
+wait 1
+expect holding pen
+press Edit
+press Shortcuts...
+frames 2
+shot french.png
+key Escape
+frames 2
+# The cube only shows when asked for. Its top shows the scene from above.
+key Home
+remember_view
+click 93.8% 5.4%
+expect moved no
+press View
+press View cube
+frames 2
+key Home
+remember_view
+click 93.8% 5.4%
+expect moved turned
+shot cube_top.png
+expect error no
+press Render
+move 50% 50%
+remember_view
+fingers 2
+expect moved closer
+shot render.png
+expect error no

@@ -13,16 +13,6 @@ namespace {
 
 static_assert(sizeof(ImDrawVert) == sizeof(gpu::UiVertex) && sizeof(ImDrawIdx) == sizeof(uint16_t));
 
-ImGuiKey imgui_key(platform::Key key) {
-    switch (key) {
-#define X(name) \
-    case platform::Key::k##name: return ImGuiKey_##name;
-        VOXELER_KEYS(X)
-#undef X
-    }
-    return ImGuiKey_None;
-}
-
 ImTextureID id_of(const gpu::TexturePtr& t) { return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(t.get())); }
 
 template <typename... Handlers>
@@ -41,6 +31,16 @@ void add_modifiers(ImGuiIO& io, platform::Key key, bool down) {
 }
 
 }  // namespace
+
+ImGuiKey imgui_key(platform::Key key) {
+    switch (key) {
+#define X(name) \
+    case platform::Key::k##name: return ImGuiKey_##name;
+        VOXELER_KEYS(X)
+#undef X
+    }
+    return ImGuiKey_None;
+}
 
 UiBackend::UiBackend(gpu::Device& device, platform::Host& host) : device_(device), host_(host) {
     ImGui::CreateContext();
@@ -85,6 +85,7 @@ void UiBackend::feed(const platform::Event& event) {
                    },
                    [&](const platform::TextInput& e) { io.AddInputCharacter(e.codepoint); },
                    [&](const platform::FocusChange& e) { io.AddFocusEvent(e.focused); },
+                   [](const platform::Pinch&) {},
                    [](const platform::FileDrop&) {},
                    [](const platform::QuitRequest&) {},
                },

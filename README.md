@@ -23,17 +23,17 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 
 | Input | Action |
 |---|---|
-| Right drag, middle drag, wheel | Orbit, pan, zoom. Shift + right drag or Space + left drag also pan |
+| Move the view | See Navigation below |
 | Home, `.`, O | Frame all, frame the object, orthographic |
 | 0 to 9 | Go to a stored view. Store them in the Render page |
 | T, R, G, C | Add, erase, paint, script |
 | V, B, L, F, H, P | Voxel, box, line, face, region, stamp |
 | Click another object | Work on that one |
 | Tab | Show only the current object |
-| Q, or Move in the Objects panel | Drag objects around the scene, or drag around them to select several. Alt + click picks inside a group, double-click goes back to the brush |
+| Q, or Move in the Objects panel | Drag objects around the scene, or drag around them to select several. Alt or Cmd/Ctrl + click picks inside a group, double-click goes back to the brush |
 | Box: drag onto a wall or other voxels | Raises it to that height, up to the top of the wall. Pull a side with Face to go further |
 | S, W, E, M | Select area, linked, by color; move |
-| I, or Alt + click | Pick a color |
+| I, or Alt + click | Pick a color. With the Maya navigation only I, since Alt moves the view |
 | [ and ] | Brush size |
 | Arrows, Page Up, Page Down | Nudge voxels, or objects with Q, by 1. With Shift by 8 |
 | Cmd/Ctrl + Z, C, X, V, A, D, I | Undo, copy, cut, paste, select all, deselect, invert the selection. With Q: D duplicates, G groups |
@@ -43,6 +43,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Render page: left drag | Orbit, or turn and raise the sun while "Move sun" is on |
 | Drag a panel's tab | Dock it at an edge, stack it on another panel, or let it float. View > Reset panels undoes it |
 | View menu, Panels | Show or hide each panel |
+| View menu, View cube | Show a cube in the corner. Clicking a side of it, such as the top or the front, looks from there |
 | View menu, Interface size | Make everything smaller or larger |
 | Palette: right-click a color | Blend, swap, replace, select |
 | Escape | Cancel the current drag |
@@ -50,6 +51,23 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 
 Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette), `.obj` mesh,
 `.gpl`, `.pal` or `.hex` palette, `.hdr` sky, `.vxscript` brush script.
+
+## Navigation
+
+View > Navigation chooses how the view moves. On a Mac it starts as Trackpad, elsewhere as Mouse.
+
+| | Orbit | Pan | Zoom | Two fingers on a trackpad |
+|---|---|---|---|---|
+| Mouse | Right | Middle | Wheel | Zoom |
+| Trackpad | Right | Middle | Wheel | Orbit. Shift: pan. Cmd/Ctrl: zoom |
+| Blender | Middle | Shift + middle | Wheel, Cmd/Ctrl + middle | Orbit. Shift: pan. Cmd/Ctrl: zoom |
+| Fusion 360 | Shift + middle | Middle | Wheel | Pan. Shift: orbit. Cmd/Ctrl: zoom |
+| Autodesk Maya | Alt + left | Alt + middle | Wheel, Alt + right | Zoom |
+
+In all of them right drag orbits, Shift + right drag and Space + left drag pan, and pinching zooms. The view turns around and zooms toward
+what is under the pointer. Two fingers are only told from a wheel on a Mac; elsewhere all scrolling counts as a wheel, except with Trackpad.
+
+Fly: hold the right button and press W, A, S, D, with Q and E for down and up, and Shift for faster. On a French keyboard these are Z, Q, S, D, A and E.
 
 ## Stamps
 

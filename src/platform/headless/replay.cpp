@@ -2,7 +2,7 @@
 //   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
 //   press LABEL | row LABEL (its name in a list) | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
-//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
+//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | fingers Y X (on a trackpad) | pinch SCALE | remember_view (for "expect moved": no, turned, aside, closer, away) | sign KEY TEXT (on the user's keyboard) | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
 //     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
@@ -51,6 +51,10 @@ public:
     void set_clipboard(const std::string& text) override { clipboard_text = text; }
     std::string clipboard() override { return clipboard_text; }
     void set_cursor(platform::Cursor) override {}
+    std::string sign_on(platform::Key key) override {
+        const auto it = signs.find(key);
+        return it == signs.end() ? "" : it->second;
+    }
     std::string load_setting(const std::string& name) override { return settings[name]; }
     void save_setting(const std::string& name, const std::string& text) override { settings[name] = text; }
     std::filesystem::path own_folder() override { return "own"; }
@@ -67,6 +71,7 @@ public:
     std::filesystem::path own_renderers = "renderers", bundled_renderers = "bundled";
     std::string title, clipboard_text;
     std::map<std::string, std::string> settings;
+    std::map<platform::Key, std::string> signs;
 };
 
 class Replay {
@@ -167,10 +172,18 @@ public:
             const size_t split = text.rfind(" = ");
             if (split == std::string::npos) throw std::runtime_error("use: set LABEL = VALUE");
             set_value(center_of(text.substr(0, split)), text.substr(split + 3));
-        } else if (command == "wheel") {
+        } else if (command == "wheel" || command == "fingers") {
             const float y = read<float>(in);
             float x = 0.0f;
-            app_->handle(platform::Wheel{in >> x ? x : 0.0f, y});
+            app_->handle(platform::Wheel{in >> x ? x : 0.0f, y, command == "fingers" ? platform::Wheel::Source::Fingers : platform::Wheel::Source::Unknown});
+        } else if (command == "remember_view") {
+            before_ = camera_frame(app_->camera(), 1.0f);
+        } else if (command == "pinch") {
+            app_->handle(platform::Pinch{read<float>(in)});
+        } else if (command == "sign") {
+            const platform::Key key = key_named(read<std::string>(in));
+            host_.signs[key] = read<std::string>(in);
+            app_->handle(platform::FocusChange{true});
         } else if (command == "key" || command == "chord") {
             chord(read<std::string>(in));
             return;
@@ -358,6 +371,15 @@ private:
             constexpr std::array kNames{"pen", "box", "line", "face", "region", "stamp", "area", "linked", "same_color", "move", "pick", "object"};
             return kNames.at(static_cast<size_t>(e.brush.tool));
         }
+        if (what == "moved") {
+            const CameraFrame now = camera_frame(app_->camera(), 1.0f);
+            if (length(now.forward - before_.forward) > 1e-3f) return "turned";
+            const Vec3f by = now.eye - before_.eye;
+            const float ahead = dot(by, now.forward);
+            if (length(by) < 1e-3f) return "no";
+            if (std::abs(ahead) < 0.05f * length(by)) return "aside";
+            return ahead > 0.0f ? "closer" : "away";
+        }
         if (what == "mode") return e.mode == Mode::Sculpt ? "sculpt" : "render";
         if (what == "title") return host_.title;
         const auto text = [](Vec3i v) { return std::to_string(v.x) + " " + std::to_string(v.y) + " " + std::to_string(v.z); };
@@ -396,6 +418,7 @@ private:
     std::optional<App> app_;
     gpu::TexturePtr target_;
     platform::FrameInfo info_;
+    CameraFrame before_{};
     int frames_ = 0;
     bool wants_more_ = false;
 };

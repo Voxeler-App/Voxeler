@@ -1,5 +1,6 @@
 #pragma once
 
+#include <numbers>
 #include <optional>
 
 #include "core/document.hpp"
@@ -8,6 +9,8 @@
 namespace vxl {
 
 enum class Projection { Perspective, Orthographic, Isometric, Panorama };
+
+inline constexpr float kSteepest = std::numbers::pi_v<float> / 2.0f;  // straight down
 
 // Orbits a target. Z is up.
 struct Camera {
@@ -37,6 +40,14 @@ struct ScreenPoint {
 };
 ScreenPoint project(const CameraFrame& frame, Vec3f point);
 Camera framed(const Camera& camera, Vec3f low, Vec3f high);
+// Looks another way. The pivot stays where it is in the picture.
+Camera turned_to(const Camera& camera, Vec3f pivot, float yaw, float pitch);
+// Closer below 1, further above. The point stays where it is in the picture.
+Camera zoomed_at(const Camera& camera, Vec3f point, float factor);
+// The same picture, with the target as deep in it as the point.
+Camera focused_on(const Camera& camera, Vec3f point);
+// To the right, ahead and up.
+Camera flown(const Camera& camera, Vec3f step);
 
 std::optional<Camera> camera_from(const Dict& attributes);  // empty for an unused slot
 Dict with_camera(const Dict& attributes, const Camera& camera);

@@ -54,6 +54,43 @@ Camera framed(const Camera& c, Vec3f low, Vec3f high) {
     return out;
 }
 
+Camera turned_to(const Camera& c, Vec3f pivot, float yaw, float pitch) {
+    Camera out = c;
+    out.yaw = yaw;
+    out.pitch = std::clamp(pitch, -kSteepest, kSteepest);
+    const CameraFrame before = camera_frame(c, 1.0f), after = camera_frame(out, 1.0f);
+    const Vec3f offset = pivot - c.target;
+    const auto along = [&](Vec3f axis) { return dot(offset, axis) / dot(axis, axis); };
+    out.target = pivot - (after.right * along(before.right) + after.up * along(before.up) + after.forward * along(before.forward));
+    return out;
+}
+
+Camera zoomed_at(const Camera& c, Vec3f point, float factor) {
+    Camera out = c;
+    out.distance = std::clamp(c.distance * factor, 1.0f, 8000.0f);
+    out.target = point + (c.target - point) * (out.distance / c.distance);
+    return out;
+}
+
+Camera focused_on(const Camera& c, Vec3f point) {
+    const CameraFrame f = camera_frame(c, 1.0f);
+    const float deeper = dot(point - c.target, f.forward);
+    if (!f.orthographic && c.distance + deeper < 1.0f) return c;
+    Camera out = c;
+    out.target = c.target + f.forward * deeper;
+    if (!f.orthographic) out.distance = c.distance + deeper;
+    return out;
+}
+
+Camera flown(const Camera& c, Vec3f step) {
+    const CameraFrame f = camera_frame(c, 1.0f);
+    // Going deeper changes nothing in a parallel view, so there it goes over the ground.
+    const Vec3f ahead = f.orthographic ? normalize(Vec3f{f.forward.x, f.forward.y, 0.0f}) : f.forward;
+    Camera out = c;
+    out.target = c.target + normalize(f.right) * step.x + ahead * step.y + Vec3f{0.0f, 0.0f, step.z};
+    return out;
+}
+
 std::optional<Camera> camera_from(const Dict& d) {
     Camera c;
     c.distance = number_or(d, "_radius", 0.0f);
@@ -68,7 +105,7 @@ std::optional<Camera> camera_from(const Dict& d) {
     };
     c.target = triple("_focus");
     const Vec3f angle = triple("_angle") * (kPi / 180.0f);
-    c.pitch = std::clamp(angle.x, -1.55f, 1.55f);
+    c.pitch = std::clamp(angle.x, -kSteepest, kSteepest);
     c.yaw = angle.y;
     c.field_of_view = std::clamp(number_or(d, "_fov", c.field_of_view), 1.0f, 170.0f);
     if (const auto it = d.find("_mode"); it != d.end())

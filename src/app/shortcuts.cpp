@@ -134,7 +134,8 @@ std::string Shortcuts::text(Command c) const {
     std::string out;
     for (const Modifier& m : kModifiers)
         if (chord & m.flag) out += std::string(m.shown) + "+";
-    return out + sign_of(key_in(chord));
+    const auto sign = signs_.find(key_in(chord));
+    return out + (sign == signs_.end() ? sign_of(key_in(chord)) : sign->second);
 }
 
 std::string Shortcuts::help(const char* help, Command c) const {

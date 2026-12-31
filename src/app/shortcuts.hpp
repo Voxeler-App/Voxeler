@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -46,9 +48,12 @@ public:
     // Those that differ from the usual ones, one per line.
     std::string saved() const;
     void restore(const std::string& saved);
+    // What the user's keyboard has on keys other than letters.
+    void set_signs(std::map<ImGuiKey, std::string> signs) { signs_ = std::move(signs); }
 
 private:
     std::array<ImGuiKeyChord, static_cast<size_t>(Command::Count)> chords_{};
+    std::map<ImGuiKey, std::string> signs_;
 };
 
 // Keys with a fixed meaning cannot be chosen.

@@ -37,7 +37,13 @@ struct PointerButton {
 };
 struct PointerLeave {};
 struct Wheel {
+    enum class Source { Unknown, Wheel, Fingers };
     float x = 0.0f, y = 0.0f;
+    Source source = Source::Unknown;
+};
+// Two fingers moving apart, above 1, or together.
+struct Pinch {
+    float scale = 1.0f;
 };
 struct KeyChange {
     Key key{};
@@ -53,7 +59,7 @@ struct FileDrop {
     std::filesystem::path path;
 };
 struct QuitRequest {};
-using Event = std::variant<PointerMove, PointerButton, PointerLeave, Wheel, KeyChange, TextInput, FocusChange, FileDrop, QuitRequest>;
+using Event = std::variant<PointerMove, PointerButton, PointerLeave, Wheel, Pinch, KeyChange, TextInput, FocusChange, FileDrop, QuitRequest>;
 
 struct FileType {
     std::string label;      // "Voxel model"
@@ -107,6 +113,8 @@ public:
     virtual void set_clipboard(const std::string& text) = 0;
     virtual std::string clipboard() = 0;
     virtual void set_cursor(Cursor cursor) = 0;
+    // What the user's keyboard has where this key is on an American one. Empty when unknown.
+    virtual std::string sign_on(Key key) = 0;
     // Small texts kept between runs, such as where the user put the panels. Empty before the first save.
     virtual std::string load_setting(const std::string& name) = 0;
     virtual void save_setting(const std::string& name, const std::string& text) = 0;

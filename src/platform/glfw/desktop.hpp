@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include "gpu/gpu.hpp"
@@ -13,6 +14,11 @@ std::unique_ptr<gpu::Device> create_window_device(GLFWwindow* window);
 
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type);
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name);
+
+// Listens to what GLFW leaves out, for as long as the program runs. `pinched` gets how much two fingers moved apart.
+void watch_trackpad(std::function<void(float)> pinched);
+// Where the scrolling being handled comes from.
+Wheel::Source scroll_source();
 
 // The folder this user's programs keep their settings in.
 std::filesystem::path settings_folder();

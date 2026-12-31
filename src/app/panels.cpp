@@ -134,6 +134,8 @@ void App::menu_bar() {
         ImGui::SetItemTooltip("Height 0 of the scene. The red line is X, the green one is Y, and they cross at 0, 0");
         ImGui::MenuItem("Walls", nullptr, &editor_.walls);
         ImGui::MenuItem("Voxel edges", nullptr, &view_options_.show_edges);
+        ImGui::MenuItem("View cube", nullptr, &show_cube_);
+        ImGui::SetItemTooltip("Click a side of it to look from there");
         ImGui::SeparatorText("Panels");
         panel_choices();
         if (ImGui::MenuItem("Reset panels")) {
@@ -143,6 +145,10 @@ void App::menu_bar() {
         }
         ImGui::SetItemTooltip("Shows all panels in their usual places");
         ImGui::Separator();
+        if (ImGui::BeginMenu("Navigation")) {
+            navigation_menu();
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Interface size")) {
             for (const int percent : kInterfaceSizes)
                 if (ImGui::MenuItem((std::to_string(percent) + "%").c_str(), nullptr, percent == std::lround(interface_size_ * 100.0f))) set_interface_size(percent);
