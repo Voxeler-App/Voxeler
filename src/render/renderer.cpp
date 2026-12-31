@@ -51,31 +51,30 @@ std::vector<Vec4> material_rows(const Materials& materials) {
     return rows;
 }
 
-// Every emissive voxel with an open side, so light sampling and random hits agree on the light set.
-std::vector<Vec4> emitter_list(const BrickMap& map, const Materials& materials) {
-    std::array<bool, 256> emits{}, clear{};
-    clear[0] = true;
+LightColors light_colors_of(const Materials& materials) {
+    LightColors out;
+    out.clear.set(0);
     for (size_t i = 1; i < 256; ++i) {
         const Material m = material_from(materials[i]);
-        emits[i] = radiance_of(m) > 0.0f;
-        clear[i] = m.kind == MaterialKind::Glass;
+        out.emitting.set(i, radiance_of(m) > 0.0f);
+        out.clear.set(i, m.kind == MaterialKind::Glass);
     }
+    return out;
+}
+
+// Every emissive voxel with an open side, so light sampling and random hits agree on the light set.
+std::vector<Vec4> emitter_list(const BrickMap& map, const LightColors& colors) {
     std::vector<Vec4> out;
-    if (std::none_of(emits.begin(), emits.end(), [](bool e) { return e; })) return out;
-    const Vec3i size = map.bricks * kBrickSize;
-    const auto color_at = [&](Vec3i p) {
-        const bool outside = p.x < 0 || p.y < 0 || p.z < 0 || p.x >= size.x || p.y >= size.y || p.z >= size.z;
-        return outside ? size_t{0} : size_t{texel_at(map, p).color};
-    };
+    if (colors.emitting.none()) return out;
     size_t entry = 0;
     for_each_cell(map.bricks, [&](Vec3i b) {
         if (!(map.index[entry++] & kBrickOccupied)) return;
         for_each_cell({kBrickSize, kBrickSize, kBrickSize}, [&](Vec3i q) {
             const Vec3i p = b * kBrickSize + q;
-            const size_t color = color_at(p);
-            if (!emits[color]) return;
+            const uint8_t color = color_at(map, p);
+            if (!colors.emitting[color]) return;
             for (int a = 0; a < 3; ++a)
-                if (clear[color_at(p + unit_axis(a))] || clear[color_at(p - unit_axis(a))]) {
+                if (colors.clear[color_at(map, p + unit_axis(a))] || colors.clear[color_at(map, p - unit_axis(a))]) {
                     out.push_back(vec4(to_float(p), static_cast<float>(color)));
                     return;
                 }
@@ -181,15 +180,22 @@ void Renderer::set_palette(const Palette& palette) {
 }
 
 void Renderer::set_scene(const BrickMap& map, const Materials& materials) {
-    upload_voxels(scene_, map, map.atlas.size());
-    device_.upload_all(materials_, bytes(material_rows(materials)));
-    std::vector<Vec4> emitters = emitter_list(map, materials);
-    emitter_count_ = static_cast<int>(emitters.size());
-    const int rows = std::max(1, (emitter_count_ + kEmitterRow - 1) / kEmitterRow);
+    light_colors_ = light_colors_of(materials);
+    std::vector<Vec4> emitters = emitter_list(map, light_colors_);
+    const int count = static_cast<int>(emitters.size()), rows = std::max(1, (count + kEmitterRow - 1) / kEmitterRow);
     emitters.resize(static_cast<size_t>(rows) * kEmitterRow);
     ensure(emitters_, {{kEmitterRow, rows, 1}, gpu::Format::RGBA32F});
+    upload_voxels(scene_, map, map.atlas.size());
     device_.upload_all(emitters_, bytes(emitters));
+    emitter_count_ = count;
+    set_materials(materials);
+}
+
+bool Renderer::set_materials(const Materials& materials) {
+    if (light_colors_of(materials) != light_colors_) return false;
+    device_.upload_all(materials_, bytes(material_rows(materials)));
     ++scene_version_;
+    return true;
 }
 
 void Renderer::upload_sky(Sky& sky, const SkyImage& image) {
@@ -281,6 +287,11 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
     const float scene_size = length(extent);
     const float gap = std::max(dot(extent * 0.5f - eye, f.forward) - scene_size * 0.5f, 0.0f);
 
+    // Samples spent on a sun that lights nothing are lost to the other lights.
+    const Vec3f sun = sunlight_of(s), toward = sun_direction(s);
+    const bool under_ground = s.ground && toward.z <= -std::sin(sun_radius(s));
+    const bool shines = std::max({sun.x, sun.y, sun.z}) > 0.0f && !under_ground;
+
     const bool image = s.sky == SkyKind::Image && has_sky_image_, air = s.sky == SkyKind::Atmosphere;
     // Without its image, that sky is plain.
     RenderSettings sky = s;
@@ -290,8 +301,8 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
             {width, height, s.aperture, focus},
             {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
             {0, emitter_count_, image || air ? 1 : 0, s.ground ? 1 : 0},
-            vec4(sun_direction(s), std::cos(sun_radius(s))),
-            vec4(sunlight_of(s), s.sun_intensity > 0.0f ? 1.0f : 0.0f),
+            vec4(toward, std::cos(sun_radius(s))),
+            vec4(sun, shines ? 1.0f : 0.0f),
             vec4(sky_scale(sky), sky_turn(sky)), vec4(s.ground_color, 0.0f),
             vec4(s.fog_color, fog_density(s, scene_size)),
             {s.fog_height * scene_size, std::clamp(s.fog_forward, -0.95f, 0.95f), static_cast<float>(s.scatter_bounces), s.sun_disk ? 1.0f : 0.0f},

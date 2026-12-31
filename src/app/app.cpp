@@ -369,7 +369,9 @@ void App::sync_scene() {
     const std::vector<Instance> instances = flatten(doc, editor_.frame());
     TracedScene now{placed(instances), doc.materials};
     if (now == shown_scene_) return;
+    const bool same_voxels = shown_scene_ && shown_scene_->objects == now.objects;
     shown_scene_ = std::move(now);
+    if (same_voxels && renderer_.set_materials(*doc.materials)) return;
     renderer_.set_scene(brickmap_of_instances(doc, instances), *doc.materials);
 }
 

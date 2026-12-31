@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bitset>
 #include <optional>
 #include <string>
 
@@ -37,6 +38,12 @@ struct TraceUniforms {
     Vec4i bricks, counters;
     Vec4 sun, sun_light, sky_light, ground, fog, fog_shape, backdrop, grid, edge, lens;
     friend bool operator==(const TraceUniforms&, const TraceUniforms&) = default;
+};
+
+// Palette colors by what they do to light.
+struct LightColors {
+    std::bitset<256> emitting, clear;
+    friend bool operator==(const LightColors&, const LightColors&) = default;
 };
 
 struct LightImage {
@@ -91,6 +98,8 @@ public:
 
     // Path tracing, with the same palette
     void set_scene(const BrickMap& map, const Materials& materials);
+    // Of the same voxels. False when others than before give light or let it through. Then the scene has to be set again.
+    bool set_materials(const Materials& materials);
     void set_sky_image(const SkyImage& image);
     bool has_sky_image() const { return has_sky_image_; }
     Picture create_picture(int width, int height);
@@ -127,6 +136,7 @@ private:
     gpu::PipelinePtr edit_view_, path_trace_, denoise_, resolve_, bloom_down_, bloom_up_, film_;
     gpu::TexturePtr palette_, materials_, emitters_, no_bloom_;
     int emitter_count_ = 0;
+    LightColors light_colors_;  // of the scene
     ModelBricks model_bricks_;
     VoxelTextures model_, surroundings_, scene_;
     Sky picture_, air_;

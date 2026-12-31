@@ -255,6 +255,50 @@ TEST_CASE("a large lamp gives light in proportion to its power") {
     CHECK(light(4.0f) == doctest::Approx(dim).epsilon(0.03f));
 }
 
+TEST_CASE("a sun below the horizon takes no samples from the other lights") {
+    Scene s = ground_scene({4.0f, 4.0f, 0.0f});
+    s.settings.sky = SkyKind::Image;
+    s.settings.ground = true;
+    s.sky = {32, 16, std::vector<float>(32 * 16 * 3, 1.0f)};
+    const Vec3f without = center_light(s, 32, 12, 4);
+    s.settings.sun_intensity = 1.0f;
+    s.settings.sun_elevation = -40.0f;
+    CHECK(center_light(s, 32, 12, 4) == without);
+    s.settings.sun_elevation = 40.0f;
+    CHECK(center_light(s, 32, 12, 4).x > without.x + 0.5f);
+}
+
+TEST_CASE("new materials on the same voxels look as if the scene was set again") {
+    Scene s = white_cube({.kind = MaterialKind::Emissive});
+    s.model = with_box(s.model, {0, 0, 0}, {7, 7, 0}, 2);
+    s.settings.ground = true;
+    const auto with = [&](const Material& one, const Material& two) {
+        Materials m{};
+        m[1] = with_material({}, one), m[2] = with_material({}, two);
+        return m;
+    };
+    Renderer& r = renderer();
+    r.set_palette(s.palette);
+    const auto light = [&] {
+        Picture picture = r.create_picture(48, 48);
+        for (int i = 0; i < 4; ++i) r.add_sample(picture, s.camera, s.settings);
+        return r.read_mean_light(picture);
+    };
+    const BrickMap map = brickmap_of_model(s.model);
+    const Materials before = with({.kind = MaterialKind::Emissive}, {}), after = with({.kind = MaterialKind::Emissive, .power = 1.5f}, {.kind = MaterialKind::Metal, .roughness = 0.4f});
+    r.set_scene(map, after);
+    const std::vector<float> wanted = light();
+    r.set_scene(map, before);
+    CHECK(light() != wanted);
+    CHECK(r.set_materials(after));
+    CHECK(light() == wanted);
+    // Another set of lamps, and glass that uncovers them.
+    CHECK_FALSE(r.set_materials(with({}, {})));
+    CHECK_FALSE(r.set_materials(with({.kind = MaterialKind::Emissive, .emission = 0.0f}, {})));
+    CHECK_FALSE(r.set_materials(with({.kind = MaterialKind::Emissive}, {.kind = MaterialKind::Glass})));
+    CHECK(light() == wanted);
+}
+
 TEST_CASE("an uneven sky image gives the irradiance of its texels") {
     Scene s = ground_scene({4.0f, 4.0f, 0.0f});
     s.settings.sky = SkyKind::Image;
