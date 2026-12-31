@@ -236,7 +236,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     take_dropped();
     live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
-    guarded([&] { update_download(); });
+    guarded([&] { renderers_.update_download(); });
     guarded_ui([&] { menu_bar(); });
     const FreeSpace free = dock_space(editor_.mode);
     const auto panel = [&](const char* name, void (App::*content)()) {
@@ -445,12 +445,12 @@ bool App::render_shot() {
     ImageExport& job = *exporting_;
     const auto& [camera, frame] = job.shots[job.done];
     if (!offline_) {
-        renderer_files_.clear();
-        const auto& renderers = files_of(*job.engine).folder;
-        if (!renderers) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
+        renderers_.look_again();
+        const auto& folder_of_all = renderers_.files_of(*job.engine).folder;
+        if (!folder_of_all) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
         const std::optional<SkyImage> sky = job.settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
         const OfflineScene scene = offline_scene(job.doc, frame, {camera, job.width, job.height, job.samples, job.denoise}, job.settings, sky);
-        offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *renderers); });
+        offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *folder_of_all); });
     }
     if (!offline_->update()) return false;
     const LightImage light = read_light(offline_->folder(), job.width, job.height);

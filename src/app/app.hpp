@@ -20,7 +20,7 @@
 #include "render/renderer.hpp"
 #include "live_render.hpp"
 #include "program_run.hpp"
-#include "renderer_download.hpp"
+#include "renderer_store.hpp"
 #include "shortcuts.hpp"
 #include "ui_backend.hpp"
 
@@ -52,7 +52,7 @@ public:
     const std::string& error() const { return error_; }
     bool exporting() const { return exporting_.has_value(); }
     bool preparing_game() const { return games_.busy(); }
-    bool downloading() const { return download_.has_value(); }
+    bool downloading() const { return renderers_.download().has_value(); }
     ImVec2 view_origin() const { return view_origin_; }
     ImVec2 view_size() const { return view_size_; }
 
@@ -273,16 +273,6 @@ private:
     void export_animation();
     void export_sprites();
     void render_offline();
-    struct RendererFiles {
-        std::optional<std::filesystem::path> folder;  // the one that has everything the renderer needs
-        std::vector<RendererPart> missing;            // in the user's own folder
-    };
-    // Read from disk again only when the list opens, a picture starts, or a download or removal ends.
-    const RendererFiles& files_of(const OfflineEngine& engine);
-    void stop_download();
-    void start_download(const OfflineEngine& engine);
-    void update_download();
-    void remove_renderer(const OfflineEngine& engine);
     void start_export(ImageExport job);
     void finish_shot();
     std::vector<std::byte> pixels_of(Picture& picture, const RenderSettings& settings, bool denoise);
@@ -403,8 +393,7 @@ private:
     const OfflineEngine* engine_ = nullptr;  // none for Voxeler's own
     std::optional<ProgramRun> offline_;     // the shot being exported
     std::optional<Picture> made_;           // by another program, shown until the scene or view change
-    std::optional<RendererDownload> download_;
-    std::map<const OfflineEngine*, RendererFiles> renderer_files_;
+    RendererStore renderers_{host_};
     std::filesystem::path sky_path_;
     GameWindow games_{device_};
     Output output_ = Output::Image;

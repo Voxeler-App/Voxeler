@@ -149,14 +149,14 @@ void App::turntable_controls() {
 }
 
 void App::result_actions() {
-    if (download_) {
-        const OfflineProgress now = download_->progress();
-        ImGui::Text("Downloading %s", download_->name().c_str());
+    if (const auto& download = renderers_.download()) {
+        const OfflineProgress now = download->progress();
+        ImGui::Text("Downloading %s", download->name().c_str());
         ImGui::ProgressBar(now.done, {-1.0f, 0.0f}, now.status.empty() ? nullptr : now.status.c_str());
-        if (ImGui::Button("Cancel##download", {-1.0f, 0.0f})) stop_download();
+        if (ImGui::Button("Cancel##download", {-1.0f, 0.0f})) renderers_.stop_download();
     }
     if (exporting_) return export_progress();
-    if (engine_ && !files_of(*engine_).folder) return download_controls();
+    if (engine_ && !renderers_.files_of(*engine_).folder) return download_controls();
     const float half = column_width(2), full = ImGui::GetContentRegionAvail().x;
     switch (output_) {
         case Output::Image:
@@ -364,12 +364,12 @@ void App::camera_controls() {
 void App::renderer_choice() {
     ImGui::SetNextItemWidth(-kLabels);
     if (ImGui::BeginCombo("Renderer", engine_ ? engine_->name : "Voxeler")) {
-        if (ImGui::IsWindowAppearing()) renderer_files_.clear();
+        if (ImGui::IsWindowAppearing()) renderers_.look_again();
         if (ImGui::Selectable("Voxeler", !engine_)) engine_ = nullptr;
         for (const OfflineEngine& e : offline_engines()) {
             if (ImGui::Selectable(e.name, engine_ == &e)) engine_ = &e;
             ImGui::SetItemTooltip("%s %s", e.origin, e.limits);
-            if (files_of(e).folder) continue;
+            if (renderers_.files_of(e).folder) continue;
             ImGui::SameLine();
             ImGui::TextDisabled("not downloaded");
         }
@@ -377,22 +377,22 @@ void App::renderer_choice() {
     }
     if (!engine_) return;
     ImGui::SetItemTooltip("%s", engine_->limits);
-    if (files_of(*engine_).folder != host_.renderer_folders().front()) return;
+    if (!renderers_.can_remove(*engine_)) return;
     ImGui::SameLine();
-    ImGui::BeginDisabled(download_.has_value());
+    ImGui::BeginDisabled(downloading());
     if (icon_button(Icon::Trash, "Remove this renderer", ImGui::GetContentRegionAvail().x)) {
         const std::string text = std::string("Remove ") + engine_->name + " from this computer? It can be downloaded again.";
-        question_ = Question{"Remove renderer", text, "Remove", "Keep", [this, &engine = *engine_] { remove_renderer(engine); }};
+        question_ = Question{"Remove renderer", text, "Remove", "Keep", [this, &engine = *engine_] { renderers_.remove(engine); }};
     }
     ImGui::EndDisabled();
 }
 
 void App::download_controls() {
     if (!renderer_part(engine_->part)) return ImGui::TextWrapped("%s is not available for this system yet.", engine_->name);
-    if (download_) return;
+    if (downloading()) return;
     uint64_t bytes = 0;
-    for (const RendererPart& part : files_of(*engine_).missing) bytes += part.bytes;
-    if (ImGui::Button(("Download (" + std::to_string((bytes + 500000) / 1000000) + " MB)###download").c_str(), {-1.0f, 0.0f})) start_download(*engine_);
+    for (const RendererPart& part : renderers_.files_of(*engine_).missing) bytes += part.bytes;
+    if (ImGui::Button(("Download (" + std::to_string((bytes + 500000) / 1000000) + " MB)###download").c_str(), {-1.0f, 0.0f})) renderers_.start_download(*engine_);
     ImGui::SetItemTooltip("From github.com and pythonhosted.org. Only this download goes online, and nothing about you or your scene is sent");
     ImGui::TextWrapped("%s %s", engine_->origin, engine_->limits);
 }
