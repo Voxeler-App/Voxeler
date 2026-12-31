@@ -393,6 +393,27 @@ TEST_CASE("bloom spreads the light evenly and adds the share asked for") {
     }
 }
 
+TEST_CASE("noise removal helps from the first sample on") {
+    Scene s = ground_scene({8.0f, 8.0f, 0.0f});
+    s.model = with_box(VoxelModel({16, 16, 8}), {5, 5, 0}, {9, 9, 5}, 1);
+    s.settings.sky_intensity = 1.0f;
+    s.settings.filmic = false;
+    s.settings.gamma = 1.0f;
+    s.settings.exposure = 0.5f;
+    s.camera = {{8.0f, 8.0f, 2.0f}, 0.5f, 0.6f, 40.0f, 45.0f};
+    const std::vector<float> reference = finished(s, 64, 64, 1024, false);
+    const auto error = [&](int samples, bool denoise) {
+        const std::vector<float> image = finished(s, 64, 64, samples, denoise);
+        double sum = 0.0;
+        for (size_t i = 0; i < image.size(); ++i) sum += std::abs(static_cast<double>(image[i] - reference[i]));
+        return sum / static_cast<double>(image.size());
+    };
+    for (const int samples : {1, 2, 8}) {
+        CAPTURE(samples);
+        CHECK(error(samples, true) < 0.5 * error(samples, false));
+    }
+}
+
 TEST_CASE("bloom looks alike in small and large images") {
     Scene s = dim_lamp();
     s.settings.bloom_threshold = 0.0f;

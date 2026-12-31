@@ -7,6 +7,8 @@ layout(set = 0, binding = 2) uniform sampler2D guide;   // sums: normal, distanc
 layout(set = 1, binding = 0, std140) uniform Step { ivec4 step_info; };  // x: spacing, y: samples, z: 1 on the first pass
 layout(location = 0) out vec4 result;
 
+float luminance_of(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
+
 vec4 light_at(ivec2 p) {
     vec4 v = texelFetch(light, p, 0);
     if (step_info.z == 0) return v;
@@ -14,7 +16,7 @@ vec4 light_at(ivec2 p) {
     vec4 surface = texelFetch(albedo, p, 0);
     if (surface.a < 1e-3 * n) return vec4(0.0, 0.0, 0.0, -1.0);
     vec3 mean = v.rgb / max(surface.rgb, vec3(1e-4));
-    float luminance = dot(mean, vec3(0.2126, 0.7152, 0.0722));
+    float luminance = luminance_of(mean);
     return vec4(mean, max(v.a / surface.a - luminance * luminance, 0.0) / n);
 }
 
@@ -26,16 +28,24 @@ void main() {
         return;
     }
     vec4 middle_guide = texelFetch(guide, center, 0) / float(step_info.y);
-    float middle_luminance = dot(middle.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float middle_luminance = luminance_of(middle.rgb);
 
-    float local_variance = 0.0, local_weight = 0.0;
+    // One sample tells nothing about its noise. The pixels around it do.
+    bool alone = step_info.z == 1 && step_info.y == 1;
+    float local_variance = 0.0, local_weight = 0.0, sum = 0.0, squares = 0.0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             float w = float((2 - abs(x)) * (2 - abs(y)));
-            local_variance += w * max(light_at(clamp(center + ivec2(x, y), ivec2(0), size - 1)).a, 0.0);
+            vec4 other = light_at(clamp(center + ivec2(x, y), ivec2(0), size - 1));
+            if (other.a < 0.0) continue;
+            float luminance = luminance_of(other.rgb);
+            sum += w * luminance;
+            squares += w * luminance * luminance;
+            local_variance += w * other.a;
             local_weight += w;
         }
-    float tolerance = 3.0 * sqrt(local_variance / local_weight) + 1e-4;
+    float mean = sum / local_weight, variance = alone ? max(squares / local_weight - mean * mean, 0.0) : local_variance / local_weight;
+    float tolerance = 3.0 * sqrt(variance) + 1e-4;
 
     float depth_tolerance = 0.02 * middle_guide.w + 0.25 * float(step_info.x);
 
@@ -54,9 +64,9 @@ void main() {
             facing *= facing;
             facing *= facing;
             facing *= facing;
-            float depth = abs(middle_guide.w - other_guide.w) / depth_tolerance, bright = abs(middle_luminance - dot(other.rgb, vec3(0.2126, 0.7152, 0.0722))) / tolerance;
+            float depth = abs(middle_guide.w - other_guide.w) / depth_tolerance, bright = abs(middle_luminance - luminance_of(other.rgb)) / tolerance;
             float w = kernel[abs(x)] * kernel[abs(y)] * facing * facing * facing * exp(-depth - bright);
-            total += vec4(other.rgb * w, other.a * w * w);
+            total += vec4(other.rgb * w, (alone ? variance : other.a) * w * w);
             weights += w;
         }
     result = weights < 1e-6 ? middle : vec4(total.rgb / weights, total.a / (weights * weights));
