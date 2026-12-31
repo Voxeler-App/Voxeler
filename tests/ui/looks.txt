@@ -1,0 +1,37 @@
+# Ready light is one step to undo, and the sun follows the pointer.
+size 1000 800
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+press Render
+press Sampling
+set Samples = 2
+# Changing the light starts the picture anew, so both have two samples.
+press Night
+chord Command+Z
+move 40% 40%
+frames 6
+shot plain.png
+press Sunset
+move 40% 40%
+frames 6
+shot sunset.png
+different plain.png sunset.png
+chord Command+Z
+frames 6
+shot undone.png
+same plain.png undone.png
+
+press Move sun
+drag 0 30% 60% 60% 40%
+move 40% 40%
+frames 6
+shot moved.png
+different plain.png moved.png
+chord Command+Z
+frames 6
+press Move sun
+move 40% 40%
+frames 6
+shot undone_again.png
+same plain.png undone_again.png
+expect error no

@@ -1,0 +1,74 @@
+# A full turn around the scene: seen in the view, then saved as a video.
+size 1280 800
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+press Render
+press Sampling
+set Samples = 2
+press Night
+move 40% 40%
+frames 8
+expect resting yes
+shot still.png
+press Turntable
+press Preview
+frames 20
+expect resting no
+shot turning.png
+different still.png turning.png
+# Stopping goes back to where it started.
+press Stop##turning
+move 40% 40%
+frames 8
+expect resting yes
+press Image
+move 40% 40%
+frames 8
+shot same.png
+same still.png same.png
+
+# Leaving the page or choosing something else stops it too.
+press Turntable
+press Preview
+press Image
+move 40% 40%
+frames 8
+expect resting yes
+
+press Turntable
+set Seconds = 1
+set ##width = 64
+set ##height = 64
+dialog turn.mp4
+press Save turn...
+expect exporting yes
+missing turn.mp4
+finish_export
+expect error no
+exists turn.mp4
+missing turn.mp4.part
+
+# Stopped half-way, nothing is left, and an older video stays as it was.
+dialog never.mp4
+press Save turn...
+frames 3
+press Cancel
+expect exporting no
+missing never.mp4
+missing never.mp4.part
+
+# What a video cannot do is said before anything starts.
+set ##width = 65
+dialog never.mp4
+press Save turn...
+expect error yes
+key Escape
+set ##width = 64
+press Backdrop
+press Behind
+press Transparent
+press Save turn...
+expect error yes
+expect exporting no
+key Escape
+expect mode render

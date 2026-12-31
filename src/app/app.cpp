@@ -188,6 +188,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
         play_time_ += info.seconds * static_cast<double>(frames_per_second_);
         editor_.set_frame(static_cast<int>(play_time_) % (last_frame(editor_.document()) + 1));
     }
+    turn_view(info.seconds);
+    if (exporting_) exporting_->spent += info.seconds;
     live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
     guarded([&] { update_download(); });
@@ -224,7 +226,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
 
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
-    return playing_ || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
+    return playing_ || turning_ || refining_ || games_.busy() || tooltip_due || !g.InputEventsQueue.empty();
 }
 
 void App::keep_layout() {
@@ -300,16 +302,16 @@ void App::draw_render() {
     sync_scene();
     const RenderSettings settings = render_settings_from(editor_.document().render_objects);
     if (exporting_) return continue_export(settings);
-    rendered_camera_ = camera_;
-    rendered_camera_.field_of_view = settings.field_of_view;
-    if (made_ && renderer_.still_shows(*made_, rendered_camera_, settings)) {
+    Camera camera = picture_camera();
+    camera.yaw += kTurn * static_cast<float>(turned_);
+    if (made_ && renderer_.still_shows(*made_, camera, settings)) {
         live_.forget_shown();
         renderer_.draw_picture(view_texture_, *made_, settings, denoise_, Transparency::Checkerboard);
         return;
     }
     made_.reset();
     const Vec3i size{std::max(1, static_cast<int>(view_size_.x)), std::max(1, static_cast<int>(view_size_.y)), 1};
-    refining_ = live_.show(view_texture_, size, rendered_camera_, settings, max_samples_, denoise_);
+    refining_ = live_.show(view_texture_, size, camera, settings, max_samples_, denoise_);
 }
 
 void App::continue_export(RenderSettings settings) {
@@ -412,6 +414,31 @@ void App::set_mode(Mode mode) {
     editor_.mode = mode;
 }
 
+Camera App::picture_camera() const {
+    Camera camera = camera_;
+    camera.field_of_view = render_settings_from(editor_.document().render_objects).field_of_view;
+    return camera;
+}
+
+void App::turn_view(double seconds) {
+    turning_ = turning_ && editor_.mode == Mode::Render && output_ == Output::Turntable && !exporting_;
+    turned_ = turning_ ? std::fmod(turned_ + seconds / turntable_seconds(), 1.0) : 0.0;
+}
+
+Document App::document_with(const RenderSettings& s) const {
+    Document doc = editor_.document();
+    doc.render_objects = with_render_settings(doc.render_objects, s);
+    return doc;
+}
+
+void App::drag_sun(float dx, float dy) {
+    constexpr float kDegreesPerUnit = 0.35f;
+    RenderSettings s = render_settings_from(editor_.document().render_objects);
+    s.sun_azimuth = std::fmod(s.sun_azimuth + dx * kDegreesPerUnit + 360.0f, 360.0f);
+    s.sun_elevation = std::clamp(s.sun_elevation - dy * kDegreesPerUnit, kLowestSun, 90.0f);
+    editor_.set_draft(document_with(s));
+}
+
 void App::cancel_drag() {
     editor_.cancel_stroke();
     editor_.cancel_draft();
@@ -424,7 +451,7 @@ void App::press_left(const Ray& ray) {
     const bool selects = tool == Tool::SelectArea || tool == Tool::SelectRegion || tool == Tool::SelectColor;
     combine_ = io.KeyShift ? Combine::Add : (io.KeyAlt ? Combine::Subtract : Combine::Replace);
     if (editor_.mode == Mode::Render) {
-        drag_ = Drag::Orbit;
+        drag_ = moving_sun_ && !exporting_ ? Drag::Sun : Drag::Orbit;
     } else if (tool == Tool::Object) {
         press_object(ray);
     } else if (tool == Tool::PickColor || (io.KeyAlt && !selects)) {
@@ -518,6 +545,9 @@ void App::view_input(bool hovered) {
             break;
         }
         case Drag::Marquee: break;
+        case Drag::Sun:
+            if (dx != 0.0f || dy != 0.0f) drag_sun(dx, dy);
+            break;
         case Drag::NodesOnAxis: {
             const Vec3i axis = unit_axis(drag_axis_);
             const float moved = distance_along_axis(drag_anchor_, to_float(axis), ray) - drag_offset_;
@@ -538,7 +568,7 @@ void App::view_input(bool hovered) {
 
     if (drag_ != Drag::None && !held) {
         if (drag_ == Drag::Tool) editor_.end_stroke();
-        if (drag_ == Drag::NodesOnAxis || drag_ == Drag::NodesOnGround) editor_.commit_draft();
+        if (drag_ == Drag::NodesOnAxis || drag_ == Drag::NodesOnGround || drag_ == Drag::Sun) editor_.commit_draft();
         if (drag_ == Drag::Marquee && editor_.active_node() >= 0) {
             const ImVec2 a = to_view(drag_start_);
             editor_.select_area(view_, {a.x, a.y, at.x, at.y}, combine_);
@@ -566,7 +596,11 @@ const std::optional<Box>& App::selection_box() {
 
 void App::view_overlay() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const auto note = [&](const std::string& text) { draw->AddText({view_origin_.x + 12.0f, view_origin_.y + 10.0f}, IM_COL32(235, 238, 244, 220), text.c_str()); };
+    const auto note = [&](const std::string& text) {
+        const ImVec2 at{view_origin_.x + 12.0f, view_origin_.y + 10.0f};
+        draw->AddText({at.x + 1.0f, at.y + 1.0f}, IM_COL32(0, 0, 0, 160), text.c_str());
+        draw->AddText(at, IM_COL32(235, 238, 244, 220), text.c_str());
+    };
     if (editor_.mode == Mode::Render) {
         if (made_ && !exporting_) return note("Finished picture. It goes away when the view or the scene change");
         if (offline_) {

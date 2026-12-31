@@ -6,6 +6,14 @@ drag 0 42.5% 66.4% 70.6% 66.4%
 expect undo yes
 size 460 2200
 press Render
+press Sun
+press Sky
+press Backdrop
+press Camera
+press Fog
+press Bloom
+press Lines
+press Film
 press Type
 press Atmosphere
 expect error no

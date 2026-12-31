@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <variant>
@@ -17,6 +18,11 @@
 #include "ui_backend.hpp"
 
 namespace vxl {
+
+enum class Output { Image, Turntable, Animation, Sprites };
+inline constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
+inline constexpr float kLowestSun = -10.0f;  // degrees
+inline constexpr int kVideoRate = 30;        // images per second
 
 struct StampFace {
     std::array<ImVec2, 4> corners;
@@ -42,7 +48,7 @@ public:
     ImVec2 view_size() const { return view_size_; }
 
 private:
-    enum class Drag { None, Tool, Marquee, Orbit, Pan, NodesOnGround, NodesOnAxis };
+    enum class Drag { None, Tool, Marquee, Orbit, Pan, NodesOnGround, NodesOnAxis, Sun };
     struct Shot {
         Camera camera;
         int frame = 0;
@@ -58,6 +64,8 @@ private:
         Image sheet{};
         Picture picture{};
         const OfflineEngine* engine = nullptr;  // none for Voxeler's own
+        std::unique_ptr<platform::Video> video{};
+        double spent = 0.0;  // seconds
     };
 
     static Document fresh_document();
@@ -93,12 +101,19 @@ private:
     const std::string& label_of(int node);
     void timeline();
     void render_inspector();
+    void result_controls();
+    void renderer_choice();
+    void size_controls();
+    void sprite_controls();
+    void turntable_controls();
+    void result_actions();
+    void result_estimate();
+    void look_controls();
+    Document document_with(const RenderSettings& s) const;
     void camera_controls();
-    void renderer_controls();
     void download_controls();
     void remove_dialog();
     void export_progress();
-    void image_controls();
     void import_dialog();
     void dialogs();
     void shortcuts();
@@ -122,6 +137,10 @@ private:
     std::array<Arrow, 3> arrows_on(const Box& bounds) const;
     int hovered_axis(const std::array<Arrow, 3>& arrows) const;
     void set_mode(Mode mode);
+    // The camera of finished pictures.
+    Camera picture_camera() const;
+    void drag_sun(float dx, float dy);
+    void turn_view(double seconds);
     void draw_view();
     void draw_sculpt();
     void draw_render();
@@ -246,10 +265,9 @@ private:
     std::optional<Box> selection_box_;
     int selection_box_for_ = -1;
 
-    Camera rendered_camera_;
     LiveRender live_{device_, renderer_};
     bool refining_ = false;
-    int max_samples_ = 512;
+    int max_samples_ = 256;
     bool denoise_ = true;
     int image_width_ = 1920, image_height_ = 1080;
     std::optional<ImageExport> exporting_;
@@ -259,7 +277,13 @@ private:
     std::optional<RendererDownload> download_;
     std::filesystem::path sky_path_;
     GameWindow games_{device_};
-    int turntable_frames_ = 60;
+    Output output_ = Output::Image;
+    int turntable_images_ = 4 * kVideoRate;
+    bool turntable_video_ = true;
+    double turntable_seconds() const { return static_cast<double>(turntable_images_) / kVideoRate; }
+    bool turning_ = false;  // the view shows the turntable
+    double turned_ = 0.0;   // turns
+    bool moving_sun_ = false;
     int sprite_size_ = 64, sprite_directions_ = 4;
 
     struct StampPicture {

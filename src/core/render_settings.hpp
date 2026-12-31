@@ -59,6 +59,10 @@ struct RenderSettings {
     friend bool operator==(const RenderSettings&, const RenderSettings&) = default;
 };
 
+// Ready light. Camera, lines, backdrop and quality stay as they are.
+enum class Look { Studio, Daylight, Sunset, Night };
+RenderSettings with_look(const RenderSettings& s, Look look);
+
 RenderSettings render_settings_from(const std::vector<Dict>& objects);
 // Updates known keys in place and keeps everything else.
 std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const RenderSettings& s);

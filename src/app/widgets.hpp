@@ -27,6 +27,8 @@ bool icon_choice(Icon icon, const char* label, bool active, float width);
 bool icon_button(Icon icon, const char* label, float width);
 // A collapsible part of a panel.
 bool section(const char* label, bool open_at_first);
+// Shows on the section just drawn that what is in it has an effect.
+void mark_in_use();
 // Groups stack in a narrow panel and sit side by side in a wide one.
 bool begin_groups(float group_width);
 void next_group();

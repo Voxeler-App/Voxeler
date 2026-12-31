@@ -17,6 +17,7 @@ expect resting no
 # Tall enough to show every setting.
 size 1280 1600
 press Render
+press Sampling
 set Samples = 2
 frames 30
 expect resting yes
@@ -26,10 +27,11 @@ expect resting yes
 
 press Render
 set Samples = 3000
-set Width##image = 64
-set Height##image = 64
+set ##width = 64
+set ##height = 64
 dialog playback_frames.png
-press Animation...
+press Animation
+press Save frames...
 frames 3
 expect exporting yes
 press Sculpt

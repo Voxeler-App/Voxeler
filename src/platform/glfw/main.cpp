@@ -11,6 +11,7 @@
 #include "core/vox_io.hpp"
 #include "desktop.hpp"
 #include "platform/program.hpp"
+#include "platform/video.hpp"
 
 namespace {
 
@@ -95,6 +96,7 @@ public:
     }
     std::vector<std::filesystem::path> renderer_folders() override { return {platform::settings_folder() / "Voxeler" / "renderers", platform::bundled_renderers()}; }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
+    std::unique_ptr<platform::Video> start_video(const std::filesystem::path& path, const platform::VideoFormat& format) override { return platform::create_video(path, format); }
 
 private:
     static std::filesystem::path setting_path(const std::string& name) { return platform::settings_folder() / "Voxeler" / (name + ".ini"); }

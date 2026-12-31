@@ -11,7 +11,9 @@ enum class Icon {
     Copy, Recolor, Deselect, Trash,
     Plus, Link, Group, Ungroup, Merge,
     Eye, EyeOff, Play, Stop,
-    Matte, Plastic, Metal, Glass, Wax, Light
+    Matte, Plastic, Metal, Glass, Wax, Light,
+    Picture, Turntable, Film, Sprites, Save,
+    Studio, Sunset, Night
 };
 
 // Drawn from shapes, so they stay sharp at any size.

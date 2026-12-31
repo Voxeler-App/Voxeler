@@ -73,6 +73,11 @@ bool section(const char* label, bool open_at_first) {
     return open;
 }
 
+void mark_in_use() {
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddCircleFilled({high.x - 14.0f, (low.y + high.y) * 0.5f}, 3.5f, ImGui::GetColorU32(kBright));
+}
+
 bool begin_groups(float group_width) {
     const float gap = ImGui::GetStyle().WindowPadding.x;
     const int columns = std::clamp(static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (group_width + gap)), 1, 6);

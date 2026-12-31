@@ -543,6 +543,32 @@ TEST_CASE("every render setting survives a round trip") {
     CHECK(r.show_edges);
 }
 
+TEST_CASE("a look changes the light and nothing else") {
+    RenderSettings s;
+    s.field_of_view = 30.0f;
+    s.aperture = 2.0f;
+    s.bounces = 9;
+    s.backdrop = Backdrop::Transparent;
+    s.show_edges = true;
+    s.fog = 0.5f;
+    for (const Look look : {Look::Studio, Look::Daylight, Look::Sunset, Look::Night}) {
+        const RenderSettings lit = with_look(s, look);
+        CHECK(lit != s);
+        CHECK(with_look(lit, look) == lit);
+        CHECK(with_look(with_look(s, Look::Sunset), look) == lit);
+        CHECK(lit.fog == 0.0f);
+        CHECK(lit.field_of_view == 30.0f);
+        CHECK(lit.gamma == s.gamma);
+        CHECK(lit.aperture == 2.0f);
+        CHECK(lit.bounces == 9);
+        CHECK(lit.backdrop == Backdrop::Transparent);
+        CHECK(lit.show_edges);
+        // The panel shows the chosen look, also after the file is opened again.
+        const RenderSettings loaded = render_settings_from(with_render_settings({}, lit));
+        CHECK(with_look(loaded, look) == loaded);
+    }
+}
+
 TEST_CASE("flat stamps") {
     FlatStamp s = starter_stamp();
     CHECK(count(stamp_model(s, 3)) == 20);

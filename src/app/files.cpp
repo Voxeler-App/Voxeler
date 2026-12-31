@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <numbers>
 
 #include "app.hpp"
 #include "core/edit_ops.hpp"
@@ -14,7 +13,6 @@
 namespace vxl {
 namespace {
 
-constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
 constexpr uintmax_t kMaxTextFile = 1u << 20;
 
 std::string read_text(const std::filesystem::path& path) {
@@ -289,7 +287,7 @@ void App::save_script() {
 // Rendering to files
 
 void App::start_export(ImageExport job) {
-    if (job.shots.size() > 1 && job.columns == 0) {
+    if (job.shots.size() > 1 && job.columns == 0 && !job.video) {
         job.path.replace_extension();
         if (std::filesystem::exists(job.path)) throw FileError(to_utf8(job.path.filename()) + " already exists here. Choose another name for the image folder.");
         std::filesystem::create_directory(job.path);
@@ -327,7 +325,9 @@ void App::finish_shot(const RenderSettings& settings) {
         const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
         renderer_.draw_picture(target, job.picture, settings, denoise_, Transparency::Keep);
         const std::vector<std::byte> pixels = device_.read_back(target);
-        if (job.columns > 0) {
+        if (job.video) {
+            job.video->add(pixels);
+        } else if (job.columns > 0) {
             const size_t row_bytes = static_cast<size_t>(job.width) * sizeof(Rgba), place = job.done;
             const size_t left = place % static_cast<size_t>(job.columns) * static_cast<size_t>(job.width), top = place / static_cast<size_t>(job.columns) * static_cast<size_t>(job.height);
             const std::span<std::byte> sheet = std::as_writable_bytes(std::span(job.sheet.pixels));
@@ -340,6 +340,7 @@ void App::finish_shot(const RenderSettings& settings) {
             editor_.set_frame(job.shots[job.done].frame);
             return;
         }
+        if (job.video) job.video->finish();
         if (job.columns > 0) write_image(job.path, job.sheet);
     } catch (const std::exception&) {
         stop_export();
@@ -382,7 +383,7 @@ void App::remove_renderer(const OfflineEngine& engine) {
     if (std::none_of(engines.begin(), engines.end(), [&](const OfflineEngine& e) { return std::filesystem::exists(folder / e.part); })) std::filesystem::remove_all(folder / kPythonPart);
 }
 
-void App::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{rendered_camera_, editor_.frame()}}}); }
+void App::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}}); }
 
 void App::export_image() {
     const auto path = choose_target({"PNG image", "png"}, "render");
@@ -395,22 +396,27 @@ void App::export_image() {
         write_file(*path, png_bytes(size.x, size.y, device_.read_back(target)));
         return;
     }
-    start_export({*path, image_width_, image_height_, max_samples_, {{rendered_camera_, editor_.frame()}}});
+    start_export({*path, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}});
 }
 
 void App::export_turntable() {
-    const auto path = choose_target({"Image folder", "png"}, "scene", "_turntable");
+    const bool transparent = render_settings_from(editor_.document().render_objects).backdrop == Backdrop::Transparent;
+    if (turntable_video_ && transparent) throw InvalidArgument("A video cannot be transparent. Choose another backdrop, or save the turntable as images.");
+    if (turntable_video_ && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
+    const auto path = choose_target(turntable_video_ ? platform::FileType{"MP4 video", "mp4"} : platform::FileType{"Image folder", "png"}, "scene", "_turntable");
     if (!path) return;
-    std::vector<Shot> shots(static_cast<size_t>(turntable_frames_), {rendered_camera_, editor_.frame()});
+    std::vector<Shot> shots(static_cast<size_t>(turntable_images_), {picture_camera(), editor_.frame()});
     for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
-    start_export({*path, image_width_, image_height_, max_samples_, std::move(shots)});
+    ImageExport job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
+    if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, kVideoRate});
+    start_export(std::move(job));
 }
 
 void App::export_animation() {
     const auto path = choose_target({"Image folder", "png"}, "scene", "_frames");
     if (!path) return;
     std::vector<Shot> shots;
-    for (int f = 0; f <= last_frame(editor_.document()); ++f) shots.push_back({rendered_camera_, f});
+    for (int f = 0; f <= last_frame(editor_.document()); ++f) shots.push_back({picture_camera(), f});
     start_export({*path, image_width_, image_height_, max_samples_, std::move(shots)});
 }
 
@@ -418,7 +424,7 @@ void App::export_animation() {
 void App::export_sprites() {
     const auto path = choose_target({"Sprite sheet", "png"}, "scene", "_sprites");
     if (!path) return;
-    Camera view = framed_animation(rendered_camera_, editor_.document());
+    Camera view = framed_animation(picture_camera(), editor_.document());
     if (view.projection == Projection::Isometric) {
         view.pitch = std::asin(1.0f / std::sqrt(3.0f));
         view.yaw = (std::floor(view.yaw / (kTurn / 4.0f)) + 0.5f) * kTurn / 4.0f;

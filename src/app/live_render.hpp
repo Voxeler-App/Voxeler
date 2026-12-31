@@ -36,6 +36,8 @@ public:
     // Returns true while there is more to trace.
     bool show(const gpu::TexturePtr& target, Vec3i size, const Camera& camera, const RenderSettings& settings, int samples, bool denoise);
     int samples() const { return still_.samples(); }
+    // What a picture will take, going by the work so far.
+    double seconds_for(Vec3i size, int samples) const;
 
     // Works on a picture to be saved, in longer steps, and shows how far it is.
     void advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, int samples, bool denoise);

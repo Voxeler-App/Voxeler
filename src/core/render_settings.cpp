@@ -115,4 +115,61 @@ std::vector<Dict> with_render_settings(const std::vector<Dict>& objects, const R
     return out;
 }
 
+RenderSettings with_look(const RenderSettings& s, Look look) {
+    const RenderSettings plain;
+    RenderSettings out = s;
+    out.sun_color = plain.sun_color;
+    out.sun_disk = false;
+    out.sun_azimuth = plain.sun_azimuth;
+    out.sky = SkyKind::Uniform;
+    out.fog = 0.0f;
+    out.vignette = 0.0f;
+    out.exposure = 1.0f;
+    out.bloom_size = 0.0f;
+    out.rayleigh = plain.rayleigh;
+    out.rayleigh_color = plain.rayleigh_color;
+    out.mie = plain.mie;
+    out.mie_color = plain.mie_color;
+    out.mie_forward = plain.mie_forward;
+    out.ozone = plain.ozone;
+    switch (look) {
+        case Look::Studio:
+            out.sun_intensity = 0.55f;
+            out.sun_elevation = 55.0f;
+            out.sun_size = 0.5f;
+            out.sky_color = {1.0f, 1.0f, 1.0f};
+            out.sky_intensity = 0.45f;
+            out.ground_color = {0.7f, 0.7f, 0.7f};
+            break;
+        case Look::Daylight:
+            out.sky = SkyKind::Atmosphere;
+            out.sun_intensity = 1.0f;
+            out.sun_elevation = 45.0f;
+            out.sun_size = 0.03f;
+            out.exposure = 1.3f;
+            out.ground_color = {0.4f, 0.4f, 0.4f};
+            break;
+        case Look::Sunset:
+            out.sky = SkyKind::Atmosphere;
+            out.sun_intensity = 2.0f;
+            out.sun_elevation = 5.0f;
+            out.sun_size = 0.05f;
+            out.exposure = 2.0f;
+            out.ground_color = {0.35f, 0.33f, 0.32f};
+            break;
+        case Look::Night:
+            out.sun_intensity = 0.3f;
+            out.sun_elevation = 40.0f;
+            out.sun_size = 0.05f;
+            out.sun_color = {0.6f, 0.75f, 1.0f};
+            out.sky_color = {0.10f, 0.16f, 0.35f};
+            out.sky_intensity = 0.6f;
+            out.ground_color = {0.2f, 0.2f, 0.2f};
+            out.bloom_size = 0.4f;
+            break;
+    }
+    // Exactly as a file would give it back, so that a look can be recognized.
+    return render_settings_from(with_render_settings({}, out));
+}
+
 }  // namespace vxl

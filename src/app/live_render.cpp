@@ -77,6 +77,8 @@ void LiveRender::advance(const gpu::TexturePtr& target, Picture& picture, const 
     if (picture.samples() > 0) draw(target, picture, settings, samples, denoise);
 }
 
+double LiveRender::seconds_for(Vec3i size, int samples) const { return tracing_.of(pixel_count(size)) * samples; }
+
 double LiveRender::picture_cost(Vec3i size) const { return tracing_.of(pixel_count(size)) + finishing_.of(pixel_count(size)); }
 
 // The largest size that fits in one frame. The GPU slows down until its work about fills the frame, so there is

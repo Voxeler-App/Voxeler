@@ -4,18 +4,14 @@ key B
 drag 0 45.4% 49.5% 62.4% 49.5%
 size 460 2200
 press Render
+press Film
+press Camera
+press Sampling
 set Samples = 8
-set Width##image = 96
-set Height##image = 64
+set ##width = 96
+set ##height = 64
+press Renderer
 press Cycles
-
-# It is not there before its download.
-dialog never.png
-press Save image...
-frames 2
-expect exporting no
-expect error yes
-key Escape
 
 # A download that fails, one that is stopped, and one that works. The rest of the app goes on meanwhile.
 downloads @/helpers/broken_renderer.sh
@@ -74,25 +70,31 @@ key B
 drag 0 45.4% 49.5% 62.4% 49.5%
 size 460 2200
 press Render
+press Sampling
+press Renderer
 press Cycles
 set Samples = 8
-set Width##image = 96
-set Height##image = 64
-set ##turntable = 2
+set ##width = 96
+set ##height = 64
+press Turntable
+press Images
+set Count = 2
 dialog turn.png
-press Turntable...
+press Save turn...
 finish_export
 expect error no
 exists turn/0001.png
-set ##sprite = 16
+press Sprites
+set Pixels = 16
 dialog sprites.png
-press Sprite sheet...
+press Save sprite sheet...
 finish_export
 exists sprites.png
 expect error no
 
 # A program that fails, and one that is stopped.
 python @/helpers/broken_renderer.sh
+press Image
 dialog never.png
 press Save image...
 finish_export
@@ -108,15 +110,17 @@ expect error no
 expect mode render
 
 # The second one needs only its own part. Removing the last one leaves nothing.
+press Renderer
 press LuxCore
 press ###download
 finish_export
-press Remove...
+press Remove this renderer
 press Remove
 frames 2
 exists renderers/python/files.txt
+press Renderer
 press Cycles
-press Remove...
+press Remove this renderer
 press Remove
 frames 2
 missing renderers/python

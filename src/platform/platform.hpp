@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -74,6 +76,24 @@ public:
     virtual std::optional<int> exit_code() const = 0;
 };
 
+struct VideoFormat {
+    int width = 0, height = 0;  // even
+    int images_per_second = 0;
+};
+
+// A video being written. Destroying this before the end leaves no file.
+class Video {
+public:
+    Video() = default;
+    virtual ~Video() = default;
+    Video(const Video&) = delete;
+    Video& operator=(const Video&) = delete;
+
+    // The next image: red, green, blue and an unused byte per pixel, top row first.
+    virtual void add(std::span<const std::byte> rgba) = 0;
+    virtual void finish() = 0;
+};
+
 class Host {
 public:
     Host() = default;
@@ -94,6 +114,8 @@ public:
     virtual std::vector<std::filesystem::path> renderer_folders() = 0;
     // See start_program. A new frame follows whenever the program has news.
     virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;
+    // An MP4 file.
+    virtual std::unique_ptr<Video> start_video(const std::filesystem::path& path, const VideoFormat& format) = 0;
 };
 
 struct FrameInfo {

@@ -5,31 +5,35 @@ drag 0 45.4% 49.5% 62.4% 49.5%
 size 460 1800
 press Render
 expect mode render
+press Sampling
 set Samples = 8
-set Width##image = 96
-set Height##image = 64
+set ##width = 96
+set ##height = 64
 dialog render_output.png
 press Save image...
 frames 12
 exists render_output.png
 expect exporting no
 # Turntable images land in a new folder, and an existing one is never touched.
-set ##turntable = 3
+press Turntable
+press Images
+set Count = 3
 dialog turn.png
-press Turntable...
+press Save turn...
 expect exporting yes
 frames 24
 expect exporting no
 exists turn/0000.png
 exists turn/0002.png
 dialog turn.png
-press Turntable...
+press Save turn...
 expect error yes
 key Escape
 expect exporting no
 shot after_error.png
 # Cancelling leaves the app usable.
 dialog never.png
+press Image
 set Samples = 4096
 press Save image...
 press Cancel

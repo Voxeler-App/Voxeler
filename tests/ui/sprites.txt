@@ -10,18 +10,21 @@ press Animate
 expect frames 3
 size 460 1600
 press Render
+press Sampling
 set Samples = 8
-set ##sprite = 32
-set ##directions = 4
+press Sprites
+set Pixels = 32
+set Sides = 4
 dialog sheet.png
-press Sprite sheet...
+press Save sprite sheet...
 frames 60
 expect exporting no
 exists sheet.png
+press Animation
 dialog walk.png
-set Width##image = 64
-set Height##image = 64
-press Animation...
+set ##width = 64
+set ##height = 64
+press Save frames...
 frames 30
 expect exporting no
 exists walk/0000.png

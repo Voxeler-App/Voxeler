@@ -4,6 +4,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <numbers>
+#include <span>
 
 namespace vxl {
 namespace {
@@ -13,12 +14,13 @@ class Canvas {
 public:
     Canvas(ImDrawList& draw, ImVec2 center, float size) : draw_(draw), scale_(size / 24.0f), origin_{center.x - size * 0.5f, center.y - size * 0.5f} {}
 
-    void fill(std::initializer_list<ImVec2> points, ImU32 color) {
+    void fill(std::span<const ImVec2> points, ImU32 color) {
         path(points);
         draw_.PathFillConcave(color);
     }
+    void fill(std::initializer_list<ImVec2> points, ImU32 color) { fill(std::span(points.begin(), points.size()), color); }
     void line(std::initializer_list<ImVec2> points, ImU32 color, float width, bool closed = false) {
-        path(points);
+        path(std::span(points.begin(), points.size()));
         draw_.PathStroke(color, width * scale_, closed ? ImDrawFlags_Closed : ImDrawFlags_None);
     }
     void disc(ImVec2 center, float radius, ImU32 color) { draw_.AddCircleFilled(at(center), radius * scale_, color); }
@@ -35,7 +37,7 @@ public:
 
 private:
     ImVec2 at(ImVec2 p) const { return {origin_.x + p.x * scale_, origin_.y + p.y * scale_}; }
-    void path(std::initializer_list<ImVec2> points) {
+    void path(std::span<const ImVec2> points) {
         draw_.PathClear();
         for (const ImVec2 p : points) draw_.PathLineTo(at(p));
     }
@@ -242,6 +244,71 @@ void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 co
                 c.line({{12.0f + 6.6f * x, 12.0f + 6.6f * y}, {12.0f + 9.6f * x, 12.0f + 9.6f * y}}, t.full, 1.8f);
             }
             break;
+        case Icon::Picture:
+            c.frame({2.0f, 4.0f}, {22.0f, 20.0f}, t.full, 1.8f, 1.6f);
+            c.disc({16.6f, 8.8f}, 2.0f, t.accent);
+            c.fill({{4.0f, 18.2f}, {9.4f, 10.0f}, {13.0f, 15.2f}, {15.2f, 12.6f}, {20.0f, 18.2f}}, t.half);
+            break;
+        case Icon::Turntable:
+            block(c, {12.0f, 17.0f}, 5.6f, 5.6f, 6.0f, plain);
+            for (int i = 0; i < 12; ++i) {
+                const auto point = [&](int k) {
+                    const float angle = std::numbers::pi_v<float> * (1.22f - 1.44f * static_cast<float>(k) / 12.0f);
+                    return ImVec2{12.0f + 10.2f * std::cos(angle), 16.6f + 4.8f * std::sin(angle)};
+                };
+                c.line({point(i), point(i + 1)}, t.accent, 1.8f);
+            }
+            arrow_head(c, {18.4f, 10.4f}, {-0.86f, -0.5f}, t.accent);
+            break;
+        case Icon::Film:
+            c.frame({2.0f, 4.0f}, {22.0f, 20.0f}, t.full, 1.8f, 1.2f);
+            for (int i = 0; i < 4; ++i)
+                for (const float y : {6.4f, 15.6f}) c.box({4.6f + 4.1f * static_cast<float>(i), y}, {7.0f + 4.1f * static_cast<float>(i), y + 2.0f}, t.half, 0.4f);
+            c.fill({{10.0f, 9.4f}, {15.0f, 12.0f}, {10.0f, 14.6f}}, t.accent);
+            break;
+        case Icon::Sprites:
+            for (int y = 0; y < 2; ++y)
+                for (int x = 0; x < 2; ++x) {
+                    const ImVec2 low{2.5f + 10.0f * static_cast<float>(x), 2.5f + 10.0f * static_cast<float>(y)};
+                    c.frame(low, {low.x + 9.0f, low.y + 9.0f}, t.half, 1.4f, 0.8f);
+                    c.box({low.x + 2.6f + 0.8f * static_cast<float>(x), low.y + 2.6f}, {low.x + 5.6f + 0.8f * static_cast<float>(x), low.y + 6.8f}, y == 0 ? t.full : t.accent, 0.4f);
+                }
+            break;
+        case Icon::Save:
+            c.line({{12.0f, 3.0f}, {12.0f, 12.0f}}, t.full, 2.4f);
+            arrow_head(c, {12.0f, 16.4f}, {0.0f, 1.0f}, t.full);
+            c.line({{3.5f, 14.5f}, {3.5f, 20.5f}, {20.5f, 20.5f}, {20.5f, 14.5f}}, t.full, 2.2f);
+            break;
+        case Icon::Studio:
+            c.box({3.0f, 2.0f}, {21.0f, 13.0f}, t.accent, 1.6f);
+            c.frame({3.0f, 2.0f}, {21.0f, 13.0f}, t.full, 1.8f, 1.6f);
+            c.line({{12.0f, 13.0f}, {12.0f, 17.0f}}, t.full, 2.0f);
+            c.line({{6.5f, 22.0f}, {12.0f, 16.6f}, {17.5f, 22.0f}}, t.full, 2.0f);
+            break;
+        case Icon::Sunset:
+            c.disc({12.0f, 15.0f}, 5.0f, t.accent);
+            for (int i = 1; i < 6; ++i) {
+                const float turn = std::numbers::pi_v<float> * (1.0f + static_cast<float>(i) / 6.0f), x = std::cos(turn), y = std::sin(turn);
+                c.line({{12.0f + 7.2f * x, 15.0f + 7.2f * y}, {12.0f + 10.2f * x, 15.0f + 10.2f * y}}, t.half, 1.8f);
+            }
+            c.box({1.5f, 15.0f}, {22.5f, 21.0f}, t.low);
+            c.line({{1.5f, 15.4f}, {22.5f, 15.4f}}, t.full, 1.8f);
+            break;
+        case Icon::Night: {
+            // Two circles that meet at these angles.
+            constexpr float kOuter = 0.268f, kInner = 0.408f;
+            std::array<ImVec2, 24> moon;
+            for (size_t i = 0; i < 12; ++i) {
+                const float along = 1.0f - static_cast<float>(i) / 5.5f;
+                const float outer = std::numbers::pi_v<float> * (1.0f - along * (1.0f - kOuter)), inner = std::numbers::pi_v<float> * (1.0f + along * (1.0f - kInner));
+                moon[i] = {11.0f + 9.0f * std::cos(outer), 12.0f + 9.0f * std::sin(outer)};
+                moon[12 + i] = {15.0f + 7.0f * std::cos(inner), 12.0f + 7.0f * std::sin(inner)};
+            }
+            c.fill(moon, t.full);
+            c.disc({18.4f, 7.0f}, 1.5f, t.accent);
+            c.disc({20.6f, 13.4f}, 1.0f, t.accent);
+            break;
+        }
     }
 }
 

@@ -71,6 +71,13 @@ on the whole object, or once per animation frame.
 
 There are no loops, so every script ends.
 
+## Pictures
+
+On the Render page, choose what to make at the top: one image, a turntable, the animation, or a sprite sheet. Then quality, size and
+save. The four looks set the light, "Move sun" lets you drag it in the view, and the folded sections below hold everything else.
+
+"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video, or numbered images.
+
 ## Materials and renderers
 
 Six ready materials next to the palette: matte, plastic, metal, glass, wax, light. Each color has its own.

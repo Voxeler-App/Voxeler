@@ -25,6 +25,7 @@
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
 #include "platform/program.hpp"
+#include "platform/video.hpp"
 #include "render/image_io.hpp"
 
 namespace {
@@ -57,6 +58,7 @@ public:
         if (real.size() > 1 && real[1].ends_with("fetch_renderers.sh") && fetch_script) real[1] = to_utf8(*fetch_script);
         return platform::start_program(real, {});
     }
+    std::unique_ptr<platform::Video> start_video(const std::filesystem::path& path, const platform::VideoFormat& format) override { return platform::create_video(path, format); }
 
     std::optional<std::filesystem::path> next_path, fetch_script;
     std::filesystem::path own_renderers = "renderers", bundled_renderers = "bundled";
