@@ -240,21 +240,28 @@ std::vector<uint8_t> grown(const std::vector<uint8_t>& colors, int width, int he
 }
 
 void fill_free(Unwrapped& image) {
-    std::vector<size_t> reached;
-    for (size_t i = 0; i < image.colors.size(); ++i)
-        if (image.colors[i]) reached.push_back(i);
     const auto width = static_cast<size_t>(image.width);
-    const auto spread = [&](size_t from, size_t to) {
-        if (image.colors[to]) return;
-        image.colors[to] = image.colors[from];
-        reached.push_back(to);
+    const auto each_beside = [&](size_t at, const auto& f) {
+        if (at % width != 0) f(at - 1);
+        if (at % width != width - 1) f(at + 1);
+        if (at >= width) f(at - width);
+        if (at + width < image.colors.size()) f(at + width);
     };
-    for (size_t i = 0; i < reached.size(); ++i) {
-        const size_t at = reached[i];
-        if (at % width != 0) spread(at, at - 1);
-        if (at % width != width - 1) spread(at, at + 1);
-        if (at >= width) spread(at, at - width);
-        if (at + width < image.colors.size()) spread(at, at + width);
+    // Only the outermost texels, since all of them would take many times the memory of the image.
+    std::vector<size_t> front, next;
+    for (size_t i = 0; i < image.colors.size(); ++i) {
+        bool open = false;
+        if (image.colors[i]) each_beside(i, [&](size_t other) { open = open || image.colors[other] == 0; });
+        if (open) front.push_back(i);
+    }
+    for (; !front.empty(); std::swap(front, next)) {
+        next.clear();
+        for (const size_t at : front)
+            each_beside(at, [&](size_t other) {
+                if (image.colors[other]) return;
+                image.colors[other] = image.colors[at];
+                next.push_back(other);
+            });
     }
 }
 
