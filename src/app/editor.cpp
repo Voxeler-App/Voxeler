@@ -263,8 +263,9 @@ Vec3i Editor::draft_floating(const Floating& f) {
     Patch room{{}, *f.background};
     if (growable_) room = with_room(std::move(room), moved(f.patch.voxels.box(), f.patch.origin));
     const Patch patch{f.patch.origin - room.origin, f.patch.voxels};
+    Document next = with_resized_model(history_.current(), active_model(), pasted(room.voxels, patch), -f.low, -room.origin);
     selection_ = std::make_shared<VoxelModel>(marks_under(patch, room.voxels.size()));
-    set_draft(with_resized_model(history_.current(), active_model(), pasted(room.voxels, patch), -f.low, -room.origin));
+    set_draft(std::move(next));
     return room.origin;
 }
 
@@ -695,8 +696,9 @@ void Editor::continue_stroke(std::span<const Ray> path) {
         s.result = brushed(s, {inked(s.shape, s.normal)});
     }
     const auto& [origin, voxels] = *s.result;
+    Document next = with_resized_model(history_.current(), active_model(), voxels, {}, -origin);
     if (s.selection) selection_ = voxels.size() == s.base->size() ? s.selection : std::make_shared<VoxelModel>(resized(*s.selection, voxels.size(), -origin));
-    set_draft(with_resized_model(history_.current(), active_model(), voxels, {}, -origin));
+    set_draft(std::move(next));
 }
 
 void Editor::end_stroke() {
