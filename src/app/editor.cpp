@@ -746,9 +746,9 @@ void Editor::align_selected(int axis, Edge edge) {
 void Editor::ground_selected() {
     if (!nodes_.empty()) apply(grounded_nodes(history_.current(), nodes_, frame_));
 }
-void Editor::merge_selected() {
+void Editor::combine_selected(Boolean how) {
     if (nodes_.empty()) return;
-    Added r = merge_nodes(history_.current(), nodes_, frame_);
+    Added r = combined_nodes(history_.current(), nodes_, frame_, how);
     apply(std::move(r.doc));
     set_selected_nodes({r.node});
 }

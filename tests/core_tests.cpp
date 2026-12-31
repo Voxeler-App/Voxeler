@@ -416,6 +416,46 @@ TEST_CASE("tags are added, renamed, joined and removed") {
     CHECK_THROWS_AS(with_renamed_tag(d, "garden", ""), InvalidArgument);
 }
 
+TEST_CASE("objects combine like shapes") {
+    // Three boxes along x, at 0 to 2, 2 to 4 and 4 to 5. The rows below start at -1.
+    Document d = with_model(new_document({3, 2, 2}), 0, solid({3, 2, 2}, 1));
+    d = with_transform(d, 2, 0, {{}, {1, 1, 1}});
+    const Added second = add_instance(d, solid({3, 2, 2}, 2), {3, 1, 1});
+    const Added third = add_instance(second.doc, solid({2, 2, 2}, 3), {5, 1, 1});
+    d = with_name(third.doc, second.node, "middle");
+    const std::vector<int> all{2, second.node, third.node}, pair{second.node, 2};
+    const auto cells = [&](std::span<const int> nodes, Boolean how) {
+        const Added r = combined_nodes(d, nodes, 0, how);
+        const auto shown = flatten(r.doc, 0);
+        const auto it = std::find_if(shown.begin(), shown.end(), [&](const Instance& i) { return i.node == r.node; });
+        REQUIRE(it != shown.end());
+        const VoxelModel& m = *r.doc.models[static_cast<size_t>(it->model)];
+        std::string row;
+        for (int x = -1; x < 8; ++x) {
+            uint8_t found = 0;
+            for_each_voxel(m, [&](Vec3i p, uint8_t c) { if (world_cell(*it, m.size(), p) == Vec3i{x, 0, 0}) found = c; });
+            row += found ? static_cast<char>('0' + found) : '.';
+        }
+        return row;
+    };
+    CHECK(cells(all, Boolean::Union) == ".112233..");
+    CHECK(cells(all, Boolean::Exclude) == ".11.2.3..");
+    CHECK(cells(pair, Boolean::Subtract) == "....22...");
+    CHECK(cells(std::vector{2, second.node}, Boolean::Subtract) == ".11......");
+    CHECK(cells(pair, Boolean::Intersect) == "...2.....");
+    CHECK(cells(std::vector{2, second.node}, Boolean::Intersect) == "...1.....");
+    CHECK_THROWS_AS(combined_nodes(d, std::vector{2, third.node}, 0, Boolean::Intersect), SceneError);
+    CHECK_THROWS_AS(combined_nodes(with_visibility(d, 2, false), all, 0, Boolean::Subtract), SceneError);
+
+    const Added result = combined_nodes(d, pair, 0, Boolean::Subtract);
+    CHECK(node_name(result.doc, result.node) == "middle");
+    CHECK(flatten(result.doc, 0).size() == 2);
+    // A group alone stands for what is in it.
+    const Added group = group_nodes(d, all);
+    CHECK(parts_of(group.doc, std::vector{group.node}) == all);
+    CHECK(flatten(combined_nodes(group.doc, std::vector{group.node}, 0, Boolean::Exclude).doc, 0).size() == 1);
+}
+
 TEST_CASE("tags follow copies, groups and merges") {
     using Tags = std::vector<std::string>;
     Document d = new_document({2, 2, 2});
@@ -428,9 +468,9 @@ TEST_CASE("tags follow copies, groups and merges") {
     CHECK(tags_of(group.doc, group.node).empty());
     group.doc = with_tag(group.doc, std::vector{group.node}, "yard");
     CHECK(tags_of(ungroup(group.doc, group.node), 2) == Tags{"garden", "yard"});
-    const Added merged = merge_nodes(group.doc, std::vector{group.node}, 0);
+    const Added merged = combined_nodes(group.doc, std::vector{group.node}, 0, Boolean::Union);
     CHECK(tags_of(merged.doc, merged.node) == Tags{"garden", "lights", "yard"});
-    const Added inner = merge_nodes(group.doc, std::vector{2, 4}, 0);
+    const Added inner = combined_nodes(group.doc, std::vector{2, 4}, 0, Boolean::Union);
     CHECK(tags_of(inner.doc, inner.node) == Tags{"garden", "lights"});
 }
 

@@ -151,7 +151,7 @@ public:
     void add_model(Vec3i size);
     void align_selected(int axis, Edge edge);
     void ground_selected();
-    void merge_selected();
+    void combine_selected(Boolean how);
     // Joins another scene as one group. Replaces a scene without voxels.
     void add_scene(const Document& other, const std::string& name);
 

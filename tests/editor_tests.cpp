@@ -379,7 +379,7 @@ TEST_CASE("aligning, grounding, merging and adding scenes") {
     CHECK(e.selected_bounds()->lo.z == 0);
     CHECK(e.selected_bounds()->lo.y == -8);
     e.set_selected_nodes({2, copy});
-    e.merge_selected();
+    e.combine_selected(Boolean::Union);
     CHECK(flatten(e.document(), 0).size() == 1);
     CHECK(count(e.model()) == 96);
     e.undo();

@@ -249,7 +249,20 @@ void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 co
             c.line({{14.5f, 9.5f}, {21.0f, 3.0f}}, t.half, 1.8f);
             c.line({{9.5f, 14.5f}, {3.0f, 21.0f}}, t.half, 1.8f);
             break;
-        case Icon::Merge:
+        case Icon::Subtract:
+            c.frame({10.0f, 10.0f}, {22.0f, 22.0f}, t.low, 1.6f, 0.0f);
+            c.fill({{2.0f, 2.0f}, {14.0f, 2.0f}, {14.0f, 10.0f}, {10.0f, 10.0f}, {10.0f, 14.0f}, {2.0f, 14.0f}}, t.full);
+            break;
+        case Icon::Intersect:
+            c.frame({2.0f, 2.0f}, {14.0f, 14.0f}, t.low, 1.6f, 0.0f);
+            c.frame({10.0f, 10.0f}, {22.0f, 22.0f}, t.low, 1.6f, 0.0f);
+            c.box({9.0f, 9.0f}, {15.0f, 15.0f}, t.accent, 0.0f);
+            break;
+        case Icon::Exclude:
+            c.fill({{2.0f, 2.0f}, {14.0f, 2.0f}, {14.0f, 10.0f}, {10.0f, 10.0f}, {10.0f, 14.0f}, {2.0f, 14.0f}}, t.full);
+            c.fill({{22.0f, 22.0f}, {10.0f, 22.0f}, {10.0f, 14.0f}, {14.0f, 14.0f}, {14.0f, 10.0f}, {22.0f, 10.0f}}, t.full);
+            break;
+        case Icon::Union:
             c.fill({{2.0f, 2.0f}, {14.0f, 2.0f}, {14.0f, 10.0f}, {22.0f, 10.0f}, {22.0f, 22.0f}, {10.0f, 22.0f}, {10.0f, 14.0f}, {2.0f, 14.0f}}, t.full);
             break;
         case Icon::Eye:

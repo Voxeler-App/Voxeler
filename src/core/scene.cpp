@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
+#include "edit_ops.hpp"
 #include "tags.hpp"
 
 namespace vxl {
@@ -422,27 +424,63 @@ Document grounded_nodes(const Document& doc, std::span<const int> nodes, int fra
     return out;
 }
 
-Added merge_nodes(const Document& doc, std::span<const int> nodes, int frame) {
-    std::vector<int> leaves;
-    for (const int n : nodes)
-        for (const int leaf : leaf_nodes(doc, n)) leaves.push_back(leaf);
-    std::vector<Instance> parts;
-    std::optional<Box> all;
+std::vector<int> parts_of(const Document& doc, std::span<const int> nodes) {
+    if (nodes.size() == 1)
+        if (const auto* group = std::get_if<GroupNode>(&doc.nodes.at(transform_node(doc, nodes.front()).child))) return group->children;
+    return {nodes.begin(), nodes.end()};
+}
+
+Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame, Boolean how) {
+    const std::vector<int> parts = parts_of(doc, nodes);
+    if (parts.empty()) throw SceneError("there is nothing to combine");
+    if (parts.size() > std::numeric_limits<uint16_t>::max()) throw SceneError("too many objects to combine");
+    std::map<int, uint16_t> part_of;  // by leaf, from 1
+    for (size_t i = 0; i < parts.size(); ++i)
+        for (const int leaf : leaf_nodes(doc, parts[i])) part_of[leaf] = static_cast<uint16_t>(i + 1);
+
+    std::vector<Instance> shown;
+    std::optional<Box> room;
+    const bool inside_first = how == Boolean::Subtract || how == Boolean::Intersect;
     for (const Instance& i : flatten(doc, frame)) {
-        if (!i.visible || std::find(leaves.begin(), leaves.end(), i.node) == leaves.end()) continue;
-        all = joined(all, instance_bounds(doc, i));
-        parts.push_back(i);
+        const auto part = part_of.find(i.node);
+        if (!i.visible || part == part_of.end()) continue;
+        shown.push_back(i);
+        if (!inside_first || part->second == 1) room = joined(room, instance_bounds(doc, i));
     }
-    if (!all) throw SceneError("there is nothing visible to merge");
-    const Vec3i size = all->size();
-    if (std::max({size.x, size.y, size.z}) > kMaxModelSize) throw SceneError("the merged model would be larger than " + std::to_string(kMaxModelSize) + " voxels");
-    VoxelModel merged(size);
-    for (const Instance& i : parts) {
+    if (!room) throw SceneError(inside_first ? "the first object is hidden or empty" : "there is nothing visible to combine");
+    const Vec3i size = room->size();
+    if (std::max({size.x, size.y, size.z}) > kMaxModelSize) throw SceneError("the result would be larger than " + std::to_string(kMaxModelSize) + " voxels");
+
+    VoxelModel result(size);
+    std::vector<uint16_t> last(result.cells().size()), covered(result.cells().size());
+    for (const Instance& i : shown) {
         const VoxelModel& m = *doc.models[static_cast<size_t>(i.model)];
-        for_each_voxel(m, [&](Vec3i p, uint8_t c) { merged.set(world_cell(i, m.size(), p) - all->lo, c); });
+        const uint16_t part = part_of.at(i.node);
+        for_each_voxel(m, [&](Vec3i p, uint8_t color) {
+            const Vec3i cell = world_cell(i, m.size(), p) - room->lo;
+            if (!result.contains(cell)) return;
+            const size_t at = result.offset(cell);
+            if (how == Boolean::Union || part == 1 || covered[at] == 0) result.set(cell, color);
+            if (last[at] != part) ++covered[at];
+            last[at] = part;
+        });
     }
-    Added r = add_instance(doc, std::move(merged), all->lo + size / 2);
-    for (const int leaf : leaves)
+    const auto kept = [&](size_t at) {
+        switch (how) {
+            case Boolean::Union: return true;
+            case Boolean::Subtract: return covered[at] == 1 && last[at] == 1;
+            case Boolean::Intersect: return covered[at] == parts.size();
+            case Boolean::Exclude: return covered[at] == 1;
+        }
+        return false;
+    };
+    for (size_t at = 0; at < covered.size(); ++at)
+        if (!kept(at)) result.cells()[at] = 0;
+    if (how != Boolean::Union && !content_bounds(result)) throw SceneError("nothing would be left");
+
+    Added r = add_instance(doc, std::move(result), room->lo + size / 2);
+    r.doc = with_name(r.doc, r.node, node_name(doc, nodes.front()));
+    for (const auto& [leaf, part] : part_of)
         for (std::optional<int> n = leaf; n; n = parent_node(doc, *n)) {
             for (const std::string& tag : tags_of(doc, *n)) r.doc = with_tag(r.doc, std::array{r.node}, tag);
             if (std::find(nodes.begin(), nodes.end(), *n) != nodes.end()) break;

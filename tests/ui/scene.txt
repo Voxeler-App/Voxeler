@@ -19,7 +19,6 @@ press Duplicate
 expect instances 3
 press Group
 press Ungroup
-press Merge into one
 press Delete object
 expect instances 2
 press Delete object

@@ -101,6 +101,7 @@ private:
     void object_controls();
     void voxel_controls();
     void object_size_controls();
+    void combine_controls();
     void align_controls();
     void key_controls();
     const std::string& label_of(int node);

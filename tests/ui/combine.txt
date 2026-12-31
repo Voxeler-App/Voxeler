@@ -1,0 +1,71 @@
+# Two slabs of 180 voxels, the second moved by 4 along x: union, subtract, intersect and exclude.
+key B
+drag 0 45.4% 65.2% 62.4% 65.2%
+expect voxels 180
+press ##name
+type house
+key Tab
+frames 2
+key Escape
+press Duplicate
+expect instances 2
+# The X field of the position.
+hold Command
+click 1075 389
+release Command
+frames 2
+chord Command+A
+type 4
+key Enter
+expect bounds -12 -16 0 20 16 32
+press ##name
+chord Command+A
+type cut
+key Tab
+frames 2
+key Escape
+row house
+hold LeftShift
+row cut
+release LeftShift
+expect nodes 2
+shot combine.png
+press Subtract
+expect instances 1
+expect name house
+shot subtracted.png
+expect voxels 48
+chord Command+Z
+expect instances 2
+row house
+hold LeftShift
+row cut
+release LeftShift
+press Intersect
+expect voxels 132
+chord Command+Z
+row house
+hold LeftShift
+row cut
+release LeftShift
+press Exclude
+expect voxels 96
+chord Command+Z
+row house
+hold LeftShift
+row cut
+release LeftShift
+press Union
+expect voxels 228
+chord Command+Z
+# A group on its own is combined from what is in it, starting with the first.
+row house
+hold LeftShift
+row cut
+release LeftShift
+press Group
+expect nodes 1
+press Subtract
+expect instances 1
+expect voxels 48
+expect error no

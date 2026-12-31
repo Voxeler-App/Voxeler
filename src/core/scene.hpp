@@ -81,8 +81,13 @@ Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_off
 Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset);
 Document remove_nodes(const Document& doc, std::span<const int> nodes);
 Added group_nodes(const Document& doc, std::span<const int> nodes);
-// One model holding what the nodes show at this frame, with all their tags. Later nodes win where they overlap.
-Added merge_nodes(const Document& doc, std::span<const int> nodes, int frame);
+// Union: everything, and later objects win where they overlap. Subtract: the first without the others. Intersect: what all share, in the
+// colors of the first. Exclude: what belongs to exactly one.
+enum class Boolean { Union, Subtract, Intersect, Exclude };
+// What there is to combine: the nodes, or what is in them when there is only a group.
+std::vector<int> parts_of(const Document& doc, std::span<const int> nodes);
+// Replaces the nodes with one object made of what they show at this frame. It has the name of the first and all their tags.
+Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame, Boolean how);
 // Nothing moves, in any frame. What was in the group takes over its tags.
 Document ungroup(const Document& doc, int node);
 

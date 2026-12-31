@@ -26,7 +26,7 @@ hold LeftShift
 click 53.9% 61.5%
 release LeftShift
 expect nodes 2
-press Merge into one
+press Union
 expect error no
 dialog scene.glb
 press File

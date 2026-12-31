@@ -9,7 +9,7 @@ enum class Icon {
     Voxel, Box, Line, Face, Region, Stamp,
     Area, Linked, SameColor, Move, Pick,
     Copy, Recolor, Deselect, Trash,
-    Plus, Link, Group, Ungroup, Merge,
+    Plus, Link, Group, Ungroup, Union, Subtract, Intersect, Exclude,
     Eye, EyeOff, Play, Stop,
     Matte, Plastic, Metal, Glass, Wax, Light,
     Picture, Turntable, Film, Sprites, Save,

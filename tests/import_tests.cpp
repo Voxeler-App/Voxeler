@@ -344,7 +344,7 @@ TEST_CASE("align, ground and merge") {
     const Document centered = aligned_nodes(doc, nodes, 0, 1, Edge::Center);
     CHECK(node_bounds(centered, 2, 0)->lo.y == node_bounds(centered, second.node, 0)->lo.y);
     CHECK(node_bounds(grounded_nodes(doc, nodes, 0), second.node, 0)->lo.z == 0);
-    const Added merged = merge_nodes(doc, nodes, 0);
+    const Added merged = combined_nodes(doc, nodes, 0, Boolean::Union);
     CHECK(flatten(merged.doc, 0).size() == 1);
     CHECK(count(*merged.doc.models.back()) == 128);
     CHECK(node_bounds(merged.doc, merged.node, 0)->lo == Vec3i{-2, -2, 0});

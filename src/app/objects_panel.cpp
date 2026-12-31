@@ -56,6 +56,7 @@ void App::properties_panel() {
     if (!begin_groups(230.0f)) return;
     const bool several = editor_.selected_nodes().size() > 1;
     group(several ? "Objects##selected" : "Object", true, &App::object_controls);
+    if (parts_of(editor_.document(), editor_.selected_nodes()).size() > 1) group("Combine", true, &App::combine_controls);
     if (several) group("Align", true, &App::align_controls);
     else group("Voxels", true, &App::voxel_controls);
     animation_open_ = group("Animation", false, &App::key_controls);
@@ -63,7 +64,7 @@ void App::properties_panel() {
 }
 
 void App::object_actions() {
-    const float width = column_width(7);
+    const float width = column_width(6);
     if (icon_button(Icon::Plus, "New object", width)) new_object();
     ImGui::BeginDisabled(editor_.active_node() < 0);
     ImGui::SameLine();
@@ -74,8 +75,6 @@ void App::object_actions() {
     if (icon_button(Icon::Group, "Group", width)) editor_.group_selected();
     ImGui::SameLine();
     if (icon_button(Icon::Ungroup, "Ungroup", width)) editor_.ungroup_selected();
-    ImGui::SameLine();
-    if (icon_button(Icon::Merge, "Merge into one", width)) editor_.merge_selected();
     ImGui::SameLine();
     if (icon_button(Icon::Trash, "Delete object", width)) editor_.delete_nodes();
     ImGui::EndDisabled();
@@ -279,6 +278,31 @@ void App::voxel_controls() {
     ImGui::SameLine();
     if (ImGui::Button("Clear", {column, 0.0f})) editor_.edit_model(VoxelModel(editor_.model().size()));
     explain("Removes all voxels");
+}
+
+void App::combine_controls() {
+    const std::string first = label_of(parts_of(editor_.document(), editor_.selected_nodes()).front());
+    struct Entry {
+        Boolean how;
+        Icon icon;
+        const char *label, *help;
+    };
+    constexpr std::array<Entry, 4> kEntries{{
+        {Boolean::Union, Icon::Union, "Union", "Everything in one object"},
+        {Boolean::Subtract, Icon::Subtract, "Subtract", "Cuts the others out of %s"},
+        {Boolean::Intersect, Icon::Intersect, "Intersect", "Keeps what all of them share, in the colors of %s"},
+        {Boolean::Exclude, Icon::Exclude, "Exclude", "Keeps what belongs to exactly one of them"},
+    }};
+    ImGui::TextDisabled("Base: %s", first.c_str());
+    ImGui::SetItemTooltip("The object selected first. Subtract and Intersect start from it");
+    const float width = column_width(4);
+    for (const Entry& e : kEntries) {
+        if (e.how != Boolean::Union) ImGui::SameLine();
+        if (tool_tile(e.icon, e.label, false, width)) editor_.combine_selected(e.how);
+        std::string help = e.help;
+        if (const size_t at = help.find("%s"); at != std::string::npos) help.replace(at, 2, first);
+        explain(help.c_str());
+    }
 }
 
 void App::align_controls() {
