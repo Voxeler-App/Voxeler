@@ -1,0 +1,91 @@
+# A full turn around the scene, saved as a video.
+size 1280 800
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+press Render
+press Sampling
+set Samples = 2
+press Night
+press Turntable
+set Seconds = 1
+set ##width = 64
+set ##height = 64
+dialog turn.mp4
+press Save turn...
+expect exporting yes
+missing turn.mp4
+finish_export
+expect error no
+exists turn.mp4
+missing turn.mp4.part
+
+# Stopped half-way, nothing is left, and an older video stays as it was.
+dialog never.mp4
+press Save turn...
+frames 3
+press Cancel
+expect exporting no
+missing never.mp4
+missing never.mp4.part
+
+# What a video cannot do is said before anything starts.
+set ##width = 65
+dialog never.mp4
+press Save turn...
+expect error yes
+key Escape
+set ##width = 64
+press Backdrop
+press Behind
+press Transparent
+press Save turn...
+expect error yes
+expect exporting no
+key Escape
+expect mode render
+
+# An animation plays meanwhile, as often as makes it end where it began.
+press Sculpt
+key Q
+panel Animation
+press Key position
+set ##frame = 3
+press Key position
+press Render
+press Turntable
+press PNG
+set Count = 2
+dialog played
+press Save turn...
+finish_export
+expect error no
+exists played/0014.png
+missing played/0015.png
+press Play the animation
+dialog still
+press Save turn...
+finish_export
+exists still/0001.png
+missing still/0002.png
+press Preview
+frames 5
+press Play the animation
+frames 5
+press Stop##turning
+expect error no
+
+# A GIF can have any size, and no background.
+press Behind
+press Transparent
+press GIF
+set Seconds = 1
+set ##width = 65
+dialog turn.gif
+press Save turn...
+expect error no
+expect exporting yes
+missing turn.gif
+finish_export
+expect error no
+exists turn.gif
+missing turn.gif.part

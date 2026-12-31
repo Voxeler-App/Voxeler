@@ -916,7 +916,8 @@ TEST_CASE("textures the graphics chip cannot take are refused, and the scene sta
     CHECK_THROWS_AS(device().create_texture({{1 << 16, 1, 1}, gpu::Format::R32Uint, true}), GpuError);
     CHECK_THROWS_AS(device().create_texture({{1 << 20, 1, 1}, gpu::Format::RGBA8}), GpuError);
     CHECK_THROWS_AS(device().create_texture({{0, 1, 1}, gpu::Format::RGBA8}), GpuError);
-    const Scene s = white_cube({});
+    Scene s = white_cube({});
+    s.palette[1] = {90, 90, 90, 255};
     Renderer r(device(), gpu::Format::RGBA8);
     r.set_palette(s.palette);
     const auto light = [&] {

@@ -280,8 +280,8 @@ endforeach()
 
 file(GLOB ui_scripts CONFIGURE_DEPENDS tests/ui/*.txt)
 if(NOT APPLE)
-  # The other renderers are packaged for macOS only.
-  list(FILTER ui_scripts EXCLUDE REGEX "other_renderers")
+  # The other renderers are packaged for macOS only, and videos are only written there.
+  list(FILTER ui_scripts EXCLUDE REGEX "other_renderers|turntable_video")
 endif()
 foreach(script ${ui_scripts})
   get_filename_component(name ${script} NAME_WE)

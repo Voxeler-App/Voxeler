@@ -126,6 +126,7 @@ std::vector<std::byte> GlbWriter::file(const std::string& scene, const std::vect
                        (images_.empty() ? std::string{} : ",\"images\":[" + images_ + "]") + ",\"accessors\":[" + accessors_ + "],\"bufferViews\":[" + views_ + "],\"buffers\":[{\"byteLength\":" + std::to_string(data_.size()) + "}]}";
     json.resize((json.size() + 3) / 4 * 4, ' ');
     std::vector<std::byte> out;
+    out.reserve(28 + json.size() + data_.size());
     for (const uint32_t v : {0x46546c67u, 2u, size_in_file(28 + json.size() + data_.size()), size_in_file(json.size()), 0x4e4f534au}) append(out, v);
     const auto text = std::as_bytes(std::span(json));
     out.insert(out.end(), text.begin(), text.end());

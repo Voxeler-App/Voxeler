@@ -650,7 +650,7 @@ TEST_CASE("a face with thousands of corners is cut in no time") {
     std::mt19937 rng(1);
     constexpr int kCorners = 4096;
     for (int i = 0; i < kCorners; ++i) {
-        const double around = i < kCorners / 2 ? i * 2.0945 : rng() % 628 * 0.01, away = i < kCorners / 2 ? 1.0 : rng() % 100 * 1e-4;
+        const double around = i < kCorners / 2 ? i * 2.0945 : static_cast<double>(rng() % 628) * 0.01, away = i < kCorners / 2 ? 1.0 : static_cast<double>(rng() % 100) * 1e-4;
         text += "v " + std::to_string(away * std::cos(around)) + " " + std::to_string(away * std::sin(around)) + " 0\n";
         face += " " + std::to_string(i + 1);
     }
