@@ -62,15 +62,19 @@ void add_face(ColoredMesh& mesh, std::vector<Corner> face, int surface) {
         }
         return true;
     };
+    std::vector<bool> ears;
+    for (size_t i = 0; i < face.size(); ++i) ears.push_back(is_ear(i));
     while (face.size() > 3) {
-        size_t ear = 0;
-        while (ear < face.size() && !is_ear(ear)) ++ear;
         // A face that crosses itself has none left.
-        if (ear == face.size()) ear = 0;
-        const size_t n = face.size();
+        const auto found = std::find(ears.begin(), ears.end(), true);
+        const size_t n = face.size(), ear = found == ears.end() ? 0 : static_cast<size_t>(found - ears.begin());
         add(face[(ear + n - 1) % n], face[ear], face[(ear + 1) % n]);
-        face.erase(face.begin() + static_cast<std::ptrdiff_t>(ear));
-        flat.erase(flat.begin() + static_cast<std::ptrdiff_t>(ear));
+        const auto cut = static_cast<std::ptrdiff_t>(ear);
+        face.erase(face.begin() + cut);
+        flat.erase(flat.begin() + cut);
+        ears.erase(ears.begin() + cut);
+        // Only the two corners beside it have changed.
+        for (const size_t i : {ear % (n - 1), (ear + n - 2) % (n - 1)}) ears[i] = is_ear(i);
     }
     add(face[0], face[1], face[2]);
 }

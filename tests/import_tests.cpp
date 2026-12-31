@@ -545,6 +545,37 @@ TEST_CASE("a mesh with too much surface is refused before it fills the memory") 
     CHECK_THROWS_AS(voxels_from_mesh(read_obj(text, false), {}, 1024), ImportError);
 }
 
+TEST_CASE("a face with thousands of corners is cut in no time") {
+    // The corners of the ring hide all points around its middle, which come last, so that none of them can be cut off early.
+    std::string text, face = "f";
+    std::mt19937 rng(1);
+    constexpr int kCorners = 4096;
+    for (int i = 0; i < kCorners; ++i) {
+        const double around = i < kCorners / 2 ? i * 2.0945 : rng() % 628 * 0.01, away = i < kCorners / 2 ? 1.0 : rng() % 100 * 1e-4;
+        text += "v " + std::to_string(away * std::cos(around)) + " " + std::to_string(away * std::sin(around)) + " 0\n";
+        face += " " + std::to_string(i + 1);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(read_obj(text + face + "\n", false).triangles.size() == kCorners - 2);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
+
+    // A comb. Hollow corners stay hollow, whichever corner comes first.
+    for (int first = 0; first < 24; ++first) {
+        std::string comb = "v 0 -1 0\nv 11 -1 0\n", around = "f";
+        for (int i = 11; i >= 0; --i) comb += "v " + std::to_string(i) + (i % 2 ? " 9 0\n" : " 0 0\n");
+        for (int i = 0; i < 14; ++i) around += " " + std::to_string((i + first) % 14 + 1);
+        double area = 0.0;
+        const ColoredMesh mesh = read_obj(comb + around + "\n", false);
+        for (const ColoredMesh::Triangle& t : mesh.triangles) {
+            const auto at = [&](size_t i) { return mesh.points[static_cast<size_t>(t.points[i])]; };
+            const float twice = cross(at(1) - at(0), at(2) - at(0)).z;
+            CHECK(twice >= 0.0f);
+            area += static_cast<double>(twice) / 2.0;
+        }
+        CHECK(area == doctest::Approx(11.0 + 9.0 * 5.5));
+    }
+}
+
 TEST_CASE("damaged imports fail cleanly") {
     std::vector<std::vector<std::byte>> seeds{qubicle_file(false), qubicle_file(true)};
     const auto add_text = [&](const std::string& s) { const auto b = bytes_of(s); seeds.emplace_back(b.begin(), b.end()); };
