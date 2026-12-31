@@ -37,6 +37,8 @@ VoxelModel cropped(const VoxelModel& model, const Box& kept);
 Patch with_room(Patch patch, const Box& cells);
 VoxelModel fitted(const VoxelModel& model);
 VoxelModel hollowed(const VoxelModel& model);
+// Fills what cannot be reached from outside, in the most frequent color.
+VoxelModel filled(const VoxelModel& model);
 // Nearest voxel, any size.
 VoxelModel scaled(const VoxelModel& model, Vec3i size);
 // Copies side by side along each axis.

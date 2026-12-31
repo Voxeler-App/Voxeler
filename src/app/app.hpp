@@ -185,6 +185,7 @@ private:
     void load_dialog(const platform::FileType& type);
     void import_voxels(std::span<const ColoredVoxel> voxels, const std::filesystem::path& path);
     void import_points(const std::filesystem::path& path);
+    void import_mesh(const std::filesystem::path& path);
     void add_document(const Document& doc, const std::filesystem::path& path);
     void add_vox_dialog();
     void open_pattern(const std::filesystem::path& path);
@@ -311,7 +312,8 @@ private:
     std::array<int, 3> repeat_{2, 1, 1};
     int reach_ = 1;  // of the edge tools
     std::optional<std::filesystem::path> importing_;
-    int cloud_size_ = 0, relief_height_ = 32;
+    int cloud_size_ = 0, relief_height_ = 32, mesh_size_ = 128;
+    bool mesh_solid_ = true, mesh_y_up_ = true;
     uint8_t swatch_ = 1;  // color under the palette menu
 
     bool playing_ = false;

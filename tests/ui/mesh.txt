@@ -1,0 +1,22 @@
+# A mesh becomes voxels, with the colors of its picture.
+size 1000 800
+key B
+drag 0 45% 60% 60% 70%
+dialog ball.obj
+press File
+press Export
+press OBJ...
+expect error no
+dialog ball.obj
+press File
+press Add
+press Mesh OBJ...
+frames 2
+shot mesh_dialog.png
+set ##mesh = 60
+press Add mesh
+expect error no
+frames 2
+shot mesh_added.png
+# As large as asked for along its longest side.
+expect size 60 18 4

@@ -60,7 +60,8 @@ void App::menu_bar() {
         ImGui::Separator();
         if (ImGui::BeginMenu("Add")) {
             for (const auto& [label, type] : {std::pair{"Qubicle...", platform::FileType{"Qubicle model", "qb"}}, std::pair{"Points XYZ...", platform::FileType{"Point cloud", "xyz"}},
-                                              std::pair{"Points PLY...", platform::FileType{"Point cloud", "ply"}}, std::pair{"Picture...", platform::FileType{"PNG image", "png"}}})
+                                              std::pair{"Points PLY...", platform::FileType{"Point cloud", "ply"}}, std::pair{"Mesh OBJ...", platform::FileType{"Wavefront model", "obj"}},
+                                              std::pair{"Picture...", platform::FileType{"PNG image", "png"}}})
                 if (ImGui::MenuItem(label)) load_dialog(type);
             if (ImGui::MenuItem("Voxel scene...")) add_vox_dialog();
             ImGui::EndMenu();
@@ -360,9 +361,20 @@ void App::import_dialog() {
     ImGui::PushItemWidth(wide.x);
     if (extension_of(*importing_) == ".png") {
         ImGui::SliderInt("##relief", &relief_height_, 1, 256, "Up to %d high", ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::Button("Height map", wide)) finish([&](const auto& path) { import_voxels(voxels_from_heights(read_png(path), relief_height_), path); });
-        else if (ImGui::Button("Upright picture", wide)) finish([&](const auto& path) { import_voxels(voxels_from_picture(read_png(path)), path); });
-        else if (ImGui::Button("Palette", wide)) finish([&](const auto& path) { use_picture_palette(read_png(path)); });
+        if (ImGui::Button("Height map", wide)) finish([&](const auto& path) { import_voxels(voxels_from_heights(read_image(path), relief_height_), path); });
+        else if (ImGui::Button("Upright picture", wide)) finish([&](const auto& path) { import_voxels(voxels_from_picture(read_image(path)), path); });
+        else if (ImGui::Button("Palette", wide)) finish([&](const auto& path) { use_picture_palette(read_image(path)); });
+        else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});
+    } else if (extension_of(*importing_) == ".obj") {
+        ImGui::SliderInt("##mesh", &mesh_size_, 8, 1024, "Longest side %d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Fill the inside", &mesh_solid_);
+        ImGui::SetItemTooltip("Otherwise only its surface becomes voxels. A mesh with holes is not filled");
+        const float half = (wide.x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (choice("Y is up", mesh_y_up_, {half, 0.0f})) mesh_y_up_ = true;
+        ImGui::SetItemTooltip("Usual for this kind of file. Choose the other one if the mesh lies on its side");
+        ImGui::SameLine();
+        if (choice("Z is up", !mesh_y_up_, {half, 0.0f})) mesh_y_up_ = false;
+        if (ImGui::Button("Add mesh", wide)) finish([&](const auto& path) { import_mesh(path); });
         else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});
     } else {
         ImGui::SliderInt("##cloud", &cloud_size_, 0, 1024, cloud_size_ == 0 ? "Keep coordinates" : "Longest side %d", ImGuiSliderFlags_AlwaysClamp);

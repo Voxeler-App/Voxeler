@@ -8,19 +8,16 @@
 #include "core/edit_ops.hpp"
 #include "core/export.hpp"
 #include "core/import.hpp"
+#include "core/mesh.hpp"
 #include "core/scene.hpp"
 #include "core/script.hpp"
 #include "core/vox_io.hpp"
+#include "core/voxelize.hpp"
+#include "fixtures.hpp"
 
 using namespace vxl;
 
 namespace {
-
-int count(const VoxelModel& m) {
-    int n = 0;
-    for_each_voxel(m, [&](Vec3i, uint8_t) { ++n; });
-    return n;
-}
 
 VoxelModel run(const std::string& source, const VoxelModel& model, const VoxelModel* marks = nullptr) {
     const Script s = compile_script(source);
@@ -374,6 +371,90 @@ TEST_CASE("GLB structure") {
     CHECK(strip.at(1, 1).a == 0);
 }
 
+TEST_CASE("an exported model comes back the same as a mesh") {
+    VoxelModel m({23, 17, 12});
+    std::mt19937 rng(4);
+    // Lumps, so that there are corners, holes and hidden voxels.
+    for (int i = 0; i < 14; ++i) {
+        const Vec3i a{static_cast<int>(rng() % 17), static_cast<int>(rng() % 12), static_cast<int>(rng() % 8)};
+        m = with_box(m, a, a + Vec3i{5, 4, 3}, static_cast<uint8_t>(1 + rng() % 255));
+    }
+    m = with_box(m, {0, 0, 0}, {22, 16, 0}, 7);
+    m = with_box(m, {0, 0, 11}, {0, 0, 11}, 8);
+    const Palette palette = starter_palette();
+    const std::map<std::string, Image> pictures{{"colors.png", palette_image(palette)}};
+    const ColoredMesh mesh = with_library(read_obj(obj_text(greedy_mesh(m), "m.mtl"), true), mtl_text("colors.png"));
+    CHECK(mesh.libraries == std::vector<std::string>{"m.mtl"});
+    const std::vector<ColoredVoxel> voxels = voxels_from_mesh(mesh, pictures, 23);
+    int wrong = 0;
+    VoxelModel shell(m.size());
+    for (const ColoredVoxel& v : voxels) {
+        const uint8_t c = m.at(v.cell);
+        shell.set(v.cell, c);
+        wrong += c == 0 || !(palette[c] == v.color);
+    }
+    CHECK(wrong == 0);
+    CHECK(shell == hollowed(m));
+}
+
+TEST_CASE("meshes become thin, closed voxels of the right color") {
+    // A ball of flat pieces, some of them tiny.
+    std::string ball;
+    constexpr int kAround = 40, kUp = 20;
+    for (int j = 0; j <= kUp; ++j)
+        for (int i = 0; i < kAround; ++i) {
+            const double a = i * 6.283185307179586 / kAround, b = j * 3.141592653589793 / kUp;
+            ball += "v " + std::to_string(3.0 + std::sin(b) * std::cos(a)) + " " + std::to_string(-std::cos(b)) + " " + std::to_string(std::sin(b) * std::sin(a)) + (b < 1.5 ? " 1 0 0\n" : " 0 0 1\n");
+        }
+    for (int j = 0; j < kUp; ++j)
+        for (int i = 0; i < kAround; ++i) {
+            const auto at = [&](int x, int y) { return " " + std::to_string(y * kAround + x % kAround + 1); };
+            ball += "f" + at(i, j) + at(i, j + 1) + at(i + 1, j + 1) + at(i + 1, j) + "\n";
+        }
+    const std::vector<ColoredVoxel> voxels = voxels_from_mesh(read_obj(ball, true), {}, 40);
+    VoxelModel shell({40, 40, 40});
+    for (const ColoredVoxel& v : voxels) {
+        shell.set(v.cell, 1);
+        const Vec3f from = to_float(v.cell) + Vec3f{0.5f, 0.5f, 0.5f} - Vec3f{20.0f, 20.0f, 20.0f};
+        CHECK(length(from) == doctest::Approx(20.0f).epsilon(0.06));
+        if (v.cell.z < 15) CHECK(v.color == Rgba{255, 0, 0, 255});
+        if (v.cell.z > 22) CHECK(v.color == Rgba{0, 0, 255, 255});
+    }
+    const VoxelModel solid_ball = filled(shell);
+    CHECK(count(solid_ball) == doctest::Approx(4.0 / 3.0 * 3.14159 * 8000.0).epsilon(0.05));
+    CHECK(hollowed(solid_ball) == shell);
+    // One missing voxel, and there is no inside.
+    VoxelModel open = shell;
+    open.set(voxels[voxels.size() / 2].cell, 0);
+    CHECK(filled(open) == open);
+
+    // z up, on its side, a hollow corner, a hole in the picture, and names with spaces.
+    const std::string corner = "mtllib a b.mtl\nv 0 0 0\nv 4 0 0\nv 4 0 1\nv 1 0 1\nv 1 0 4\nv 0 0 4\nvt 0.25 0.5\nvt 0.75 0.5\nusemtl my red\nf 1/1 2/1 3/1 \\\n4/1 5/1 -1/1\n";
+    const std::string library = "newmtl other\nKd 0 1 0\nnewmtl my red\nKd 1 0 0\nmap_Kd -s 1 1 1 -clamp on my picture 2.png\n";
+    const ColoredMesh l = with_library(read_obj(corner, false), library);
+    CHECK(l.libraries.front() == "a b.mtl");
+    CHECK(l.surfaces.back().picture == "my picture 2.png");
+    const std::vector<ColoredVoxel> plain = voxels_from_mesh(l, {}, 8);
+    CHECK(plain.size() == 16 + 12);
+    for (const ColoredVoxel& v : plain) {
+        CHECK(v.color == Rgba{255, 0, 0, 255});
+        CHECK((v.cell.x < 2 || v.cell.z < 2));
+    }
+    const Image half{2, 1, {{10, 20, 30, 255}, {0, 0, 0, 0}}};
+    CHECK(voxels_from_mesh(l, {{"my picture 2.png", half}}, 8).front().color == Rgba{10, 20, 30, 255});
+    const ColoredMesh seen_through = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0.75 0.5\nusemtl my red\nf 1/1 2/1 3/1\n", false), library);
+    CHECK(voxels_from_mesh(seen_through, {{"my picture 2.png", half}}, 8).empty());
+
+    // A detailed picture is averaged rather than picked at random.
+    Image noise{256, 256, {}};
+    for (int i = 0; i < 256 * 256; ++i) noise.pixels.push_back((i + i / 256) % 2 ? Rgba{255, 255, 255, 255} : Rgba{0, 0, 0, 255});
+    const ColoredMesh sheet = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl my red\nf 1/1 2/2 3/3 4/4\n", false), library);
+    for (const ColoredVoxel& v : voxels_from_mesh(sheet, {{"my picture 2.png", noise}}, 16)) CHECK(std::abs(v.color.r - 128) < 3);
+
+    for (const char* bad : {"", "v 0 0 0\n", "v 0 0\nf 1 1 1\n", "v 0 0 0\nf 1 2 3\n", "v 0 0 0\nf 1 1\n", "v 0 0 nan\nf 1 1 1\n", "v 0 0 0\nf 1/2 1/2 1/2\n", "v 0 0 0\nf 0 0 0\n", "v 0 0 0\nf a b c\n"}) CHECK_THROWS_AS(read_obj(bad, true), ImportError);
+    CHECK_THROWS_AS(voxels_from_mesh(read_obj("v 0 0 0\nf 1 1 1\n", true), {}, 8), ImportError);
+}
+
 TEST_CASE("damaged imports fail cleanly") {
     std::vector<std::vector<std::byte>> seeds{qubicle_file(false), qubicle_file(true)};
     const auto add_text = [&](const std::string& s) { const auto b = bytes_of(s); seeds.emplace_back(b.begin(), b.end()); };
@@ -381,6 +462,7 @@ TEST_CASE("damaged imports fail cleanly") {
     add_text("ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty uchar x\nproperty short y\nproperty float z\nend_header\nabcdefghijklmnop");
     add_text("1 2 3 4 5 6\n7 8 9\n");
     add_text("GIMP Palette\nName: a\n#\n1 2 3 a\n4 5 6\n");
+    add_text("mtllib a\nv 0 0 0 1 0 0\nv 3 0 1\nv 1 2 0\nv 0 1 5\nvt 0 1\nusemtl a\nf 1/1 2//1 -2/1/1 4\nnewmtl a\nKd 1 0 1\nmap_Kd -s 1 b.png\n");
     for (const NamedScript& s : script_library()) add_text(s.source);
     std::mt19937 rng(11);
     int rejected = 0, accepted = 0;
@@ -400,6 +482,7 @@ TEST_CASE("damaged imports fail cleanly") {
             else if (kind < 4) read_ply(bytes, 0);
             else if (kind == 4) read_xyz(text, 0);
             else if (kind == 5) palette_from_text(starter_palette(), text);
+            else if (kind == 6) voxels_from_mesh(with_library(read_obj(text, true), text), {}, 40);
             else run(text, small);
             ++accepted;
         } catch (const ImportError&) {

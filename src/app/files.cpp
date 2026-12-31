@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <set>
 
 #include "app.hpp"
 #include "core/edit_ops.hpp"
@@ -8,6 +10,7 @@
 #include "core/material.hpp"
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
+#include "core/voxelize.hpp"
 #include "render/image_io.hpp"
 
 namespace vxl {
@@ -134,7 +137,7 @@ void App::load_file(const std::filesystem::path& path) {
     if (e == ".vox") confirm_discard([this, path] { open(path); });
     else if (e == ".hdr") use_sky_image(path);
     else if (e == ".qb") import_voxels(read_qubicle(read_file(path)), path);
-    else if (e == ".png" || e == ".xyz" || e == ".ply") importing_ = path;
+    else if (e == ".png" || e == ".xyz" || e == ".ply" || e == ".obj") importing_ = path;
     else if (e == ".gpl" || e == ".pal" || e == ".hex") apply_palette(palette_from_text(editor_.document().palette, read_small_text(path)));
     else if (e == ".vxscript") {
         use_script(to_utf8(path.stem()), read_small_text(path));
@@ -158,6 +161,39 @@ void App::import_points(const std::filesystem::path& path) {
     else import_voxels(read_xyz(read_text(path), cloud_size_), path);
 }
 
+void App::import_mesh(const std::filesystem::path& path) {
+    ColoredMesh mesh = read_obj(read_text(path), mesh_y_up_);
+    std::set<std::string> missing;
+    // Files it names are only taken from its own folder.
+    const auto beside = [&](const std::string& name) {
+        std::string plain = name;
+        std::replace(plain.begin(), plain.end(), '\\', '/');
+        const std::filesystem::path relative = from_utf8(plain).lexically_normal();
+        const bool inside = relative.is_relative() && !relative.empty() && *relative.begin() != "..";
+        std::filesystem::path file = path.parent_path() / (inside ? relative : relative.filename());
+        if (std::filesystem::is_regular_file(file)) return std::optional(std::move(file));
+        missing.insert(name);
+        return std::optional<std::filesystem::path>{};
+    };
+    for (const std::string& name : std::vector(mesh.libraries))
+        if (const auto file = beside(name)) mesh = with_library(std::move(mesh), read_text(*file));
+    std::map<std::string, Image> pictures;
+    for (const MeshSurface& s : mesh.surfaces) {
+        if (s.picture.empty() || pictures.contains(s.picture)) continue;
+        const auto file = beside(s.picture);
+        const std::string type = file ? extension_of(*file) : "";
+        if (type == ".png" || type == ".jpg" || type == ".jpeg") pictures[s.picture] = read_image(*file);
+        else missing.insert(s.picture);
+    }
+    Document doc = document_from_voxels(voxels_from_mesh(mesh, pictures, mesh_size_));
+    if (mesh_solid_) doc = with_model(doc, 0, filled(*doc.models.front()));
+    add_document(doc, path);
+    if (missing.empty()) return;
+    std::string names;
+    for (const std::string& name : missing) names += "\n" + name;
+    throw ImportError("The mesh was added, but parts of it may have a plain color. These files are not beside it, or not PNG or JPEG:" + names);
+}
+
 void App::add_vox_dialog() {
     if (const auto path = host_.choose_open({"Voxel model", "vox"})) add_document(read_scene(*path), *path);
 }
@@ -176,7 +212,7 @@ void App::open_pattern(const std::filesystem::path& path) {
 void App::open_palette(const platform::FileType& type) {
     const auto path = host_.choose_open(type);
     if (!path) return;
-    if (extension_of(*path) == ".png") use_picture_palette(read_png(*path));
+    if (extension_of(*path) == ".png") use_picture_palette(read_image(*path));
     else load_file(*path);
 }
 

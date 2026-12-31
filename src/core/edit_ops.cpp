@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
+#include <memory>
+#include <utility>
 
 #include "parallel.hpp"
 
@@ -163,6 +166,73 @@ VoxelModel hollowed(const VoxelModel& model) {
     VoxelModel out = model;
     for (size_t i = 0; i < blocks.size(); ++i)
         if (left[i] != *blocks[i].cells) out.edit_block(blocks[i].at) = left[i];
+    return out;
+}
+
+VoxelModel filled(const VoxelModel& model) {
+    const Vec3i blocks = model.blocks();
+    const auto index = [&](Vec3i b) { return static_cast<size_t>(b.x) + static_cast<size_t>(blocks.x) * (static_cast<size_t>(b.y) + static_cast<size_t>(blocks.y) * static_cast<size_t>(b.z)); };
+    // An empty block is reached as a whole, one with voxels cell by cell.
+    std::vector<uint8_t> reached_block(static_cast<size_t>(volume(blocks)));
+    std::vector<std::unique_ptr<std::bitset<std::tuple_size_v<Block>>>> reached(reached_block.size());
+    std::vector<Vec3i> open_blocks, open_cells;
+    const auto visit = [&](Vec3i p) {
+        if (!model.contains(p)) return;
+        const Vec3i b = block_of(p);
+        const size_t i = index(b);
+        const Block* block = model.block(b);
+        if (!block) {
+            if (!std::exchange(reached_block[i], uint8_t{1})) open_blocks.push_back(b);
+            return;
+        }
+        const size_t cell = cell_in_block(p);
+        if (!reached[i]) reached[i] = std::make_unique<std::bitset<std::tuple_size_v<Block>>>();
+        if ((*block)[cell] || reached[i]->test(cell)) return;
+        reached[i]->set(cell);
+        open_cells.push_back(p);
+    };
+    const auto visit_side = [&](const Box& box, int axis, int at) {
+        Box side = box;
+        side.lo[axis] = at, side.hi[axis] = at + 1;
+        for_each_cell(side.size(), [&](Vec3i q) { visit(side.lo + q); });
+    };
+    const Vec3i end = model.size();
+    for_each_cell(blocks, [&](Vec3i b) {
+        const Box box = overlap(block_box(b), model.box());
+        for (int a = 0; a < 3; ++a) {
+            if (box.lo[a] == 0) visit_side(box, a, 0);
+            if (box.hi[a] == end[a]) visit_side(box, a, end[a] - 1);
+        }
+    });
+    while (!open_blocks.empty() || !open_cells.empty()) {
+        if (!open_cells.empty()) {
+            const Vec3i p = open_cells.back();
+            open_cells.pop_back();
+            for (int a = 0; a < 3; ++a) visit(p + unit_axis(a)), visit(p - unit_axis(a));
+            continue;
+        }
+        const Box box = block_box(open_blocks.back());
+        open_blocks.pop_back();
+        for (int a = 0; a < 3; ++a) visit_side(box, a, box.lo[a] - 1), visit_side(box, a, box.hi[a]);
+    }
+
+    std::array<int64_t, 256> uses{};
+    for_each_voxel(model, [&](Vec3i, uint8_t c) { ++uses[c]; });
+    const auto color = static_cast<uint8_t>(std::max_element(uses.begin() + 1, uses.end()) - uses.begin());
+    VoxelModel full({kBlockSize, kBlockSize, kBlockSize}), out = model;
+    full.edit_block({}).fill(color);
+    for_each_cell(blocks, [&](Vec3i b) {
+        const size_t i = index(b);
+        if (!model.block(b)) {
+            if (!reached_block[i]) out.share_block(b, full, {});
+            return;
+        }
+        const Box box = overlap(block_box(b), model.box());
+        for_each_cell(box.size(), [&](Vec3i q) {
+            const size_t cell = cell_in_block(q);
+            if ((*model.block(b))[cell] == 0 && !(reached[i] && reached[i]->test(cell))) out.set(box.lo + q, color);
+        });
+    });
     return out;
 }
 

@@ -51,7 +51,7 @@ std::vector<std::byte> png_bytes(int width, int height, std::span<const std::byt
     return out;
 }
 
-Image read_png(const std::filesystem::path& path) {
+Image read_image(const std::filesystem::path& path) {
     const Encoded file = read_encoded(path);
     Image image;
     int channels = 0;
