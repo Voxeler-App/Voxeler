@@ -39,29 +39,6 @@ std::optional<std::vector<Vec3i>> sizes_in(const std::string& text) {
     return out;
 }
 
-// Keeps the models in use, by where each belongs.
-Document with_models_in_order(Document doc, const std::vector<std::pair<int, int>>& order) {
-    std::vector<bool> used(doc.models.size());
-    for (const auto& [id, node] : doc.nodes)
-        if (const auto* s = std::get_if<ShapeNode>(&node))
-            for (const ModelKey& k : s->keys) used[static_cast<size_t>(k.model)] = true;
-    std::vector<size_t> kept;
-    for (size_t i = 0; i < used.size(); ++i)
-        if (used[i]) kept.push_back(i);
-    std::stable_sort(kept.begin(), kept.end(), [&](size_t a, size_t b) { return order[a] < order[b]; });
-    std::vector<int> renamed(used.size());
-    std::vector<ModelPtr> models;
-    for (const size_t i : kept) {
-        renamed[i] = static_cast<int>(models.size());
-        models.push_back(doc.models[i]);
-    }
-    doc.models = std::move(models);
-    for (auto& [id, node] : doc.nodes)
-        if (auto* s = std::get_if<ShapeNode>(&node))
-            for (ModelKey& k : s->keys) k.model = renamed[static_cast<size_t>(k.model)];
-    return doc;
-}
-
 std::vector<std::pair<int, int>> as_they_are(const Document& doc) {
     std::vector<std::pair<int, int>> order;
     for (size_t i = 0; i < doc.models.size(); ++i) order.push_back({static_cast<int>(i), -1});
@@ -176,7 +153,7 @@ Document with_tiles(const Document& doc) {
         }
         out.nodes[id] = std::move(group);
     }
-    return any ? with_models_in_order(std::move(out), order) : doc;
+    return any ? with_used_models(std::move(out), order) : doc;
 }
 
 Document without_tiles(const Document& doc) {
@@ -234,7 +211,7 @@ Document without_tiles(const Document& doc) {
         }
         out.nodes[id] = std::move(shape);
     }
-    return any ? with_models_in_order(std::move(out), order) : doc;
+    return any ? with_used_models(std::move(out), order) : doc;
 }
 
 }  // namespace vxl

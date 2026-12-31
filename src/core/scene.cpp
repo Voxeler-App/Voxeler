@@ -82,22 +82,9 @@ void erase_subtree(Document& doc, int id) {
         for (const int c : g->children) erase_subtree(doc, c);
 }
 
-void drop_unused_models(Document& doc) {
-    std::vector<int> remap(doc.models.size(), -1);
-    for (const auto& [id, node] : doc.nodes)
-        if (const auto* s = std::get_if<ShapeNode>(&node))
-            for (const ModelKey& k : s->keys) remap[static_cast<size_t>(k.model)] = 0;
-    std::vector<ModelPtr> kept;
-    for (size_t i = 0; i < doc.models.size(); ++i)
-        if (remap[i] == 0) {
-            remap[i] = static_cast<int>(kept.size());
-            kept.push_back(doc.models[i]);
-        }
-    if (kept.empty()) kept.push_back(doc.models.front());
-    doc.models = std::move(kept);
-    for (auto& [id, node] : doc.nodes)
-        if (auto* s = std::get_if<ShapeNode>(&node))
-            for (ModelKey& k : s->keys) k.model = remap[static_cast<size_t>(k.model)];
+Document without_unused_models(Document doc) {
+    const std::vector<std::pair<int, int>> as_they_are(doc.models.size());
+    return with_used_models(std::move(doc), as_they_are);
 }
 
 GroupNode& parent_ref(Document& doc, int transform) {
@@ -327,6 +314,29 @@ Document with_model(const Document& doc, int model, ModelPtr voxels) {
 }
 Document with_model(const Document& doc, int model, VoxelModel voxels) { return with_model(doc, model, std::make_shared<VoxelModel>(std::move(voxels))); }
 
+Document with_used_models(Document doc, std::span<const std::pair<int, int>> order) {
+    std::vector<bool> used(doc.models.size());
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* s = std::get_if<ShapeNode>(&node))
+            for (const ModelKey& k : s->keys) used[static_cast<size_t>(k.model)] = true;
+    std::vector<size_t> kept;
+    for (size_t i = 0; i < used.size(); ++i)
+        if (used[i]) kept.push_back(i);
+    if (kept.empty()) kept.push_back(0);
+    std::stable_sort(kept.begin(), kept.end(), [&](size_t a, size_t b) { return order[a] < order[b]; });
+    std::vector<int> renamed(used.size());
+    std::vector<ModelPtr> models;
+    for (const size_t i : kept) {
+        renamed[i] = static_cast<int>(models.size());
+        models.push_back(doc.models[i]);
+    }
+    doc.models = std::move(models);
+    for (auto& [id, node] : doc.nodes)
+        if (auto* s = std::get_if<ShapeNode>(&node))
+            for (ModelKey& k : s->keys) k.model = renamed[static_cast<size_t>(k.model)];
+    return doc;
+}
+
 bool are_linked(const Document& doc, std::span<const int> nodes) {
     const std::vector<int> uses = shapes_by_model(doc);
     return std::any_of(nodes.begin(), nodes.end(), [&](int node) {
@@ -411,8 +421,7 @@ Document without_model_key(const Document& doc, int node, int frame) {
     Document d = doc;
     std::vector<ModelKey>& keys = node_ref<ShapeNode>(d, transform_node(d, node).child).keys;
     if (keys.size() > 1) std::erase_if(keys, [&](const ModelKey& k) { return k.frame == frame; });
-    drop_unused_models(d);
-    return d;
+    return without_unused_models(std::move(d));
 }
 
 Document with_name(const Document& doc, int node, const std::string& name) {
@@ -463,8 +472,7 @@ Document remove_nodes(const Document& doc, std::span<const int> nodes) {
         std::erase(parent_ref(d, id).children, id);
         erase_subtree(d, id);
     }
-    drop_unused_models(d);
-    return d;
+    return without_unused_models(std::move(d));
 }
 
 Added group_nodes(const Document& doc, std::span<const int> nodes) {
