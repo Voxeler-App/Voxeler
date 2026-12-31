@@ -184,6 +184,11 @@ private:
         Patch patch;
         Vec3i low{};  // where the result starts in the background
     };
+    // A step that took the selection along, as undo and redo have to.
+    struct Move {
+        std::weak_ptr<const VoxelModel> from, to;
+        ModelPtr selection_from, selection_to;
+    };
     struct Stroke {
         Tool tool;
         // The object before the stroke. All cells below are its cells, also when it grows.
@@ -260,7 +265,8 @@ private:
     // The selection lifted off the model, so repeated moves do not eat the voxels they pass over.
     std::optional<Floating> floated_selection() const;
     // Commits the live edit that shows the voxels here.
-    void drop(Floating f);
+    void drop(Floating f, ModelPtr selection_before);
+    void step(void (History::*to)());
 
     History history_;
     std::optional<Document> draft_;
@@ -274,6 +280,7 @@ private:
     std::optional<Patch> clipboard_;
     std::optional<Stroke> stroke_;
     std::optional<Floating> floating_;
+    std::vector<Move> moves_;
     std::vector<int> nodes_;
 };
 

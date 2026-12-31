@@ -87,18 +87,21 @@ void Editor::follow_selection() {
     find_active(leaves.back());
 }
 
-void Editor::undo() {
+void Editor::step(void (History::*to)()) {
     cancel_stroke();
     cancel_draft();
-    history_.undo();
+    const ModelPtr before = active_ ? model_ptr() : nullptr;
+    (history_.*to)();
     refresh_after_change();
+    if (!before || !active_) return;
+    const ModelPtr now = model_ptr();
+    for (const Move& m : moves_) {
+        if (m.to.lock() == before && m.from.lock() == now) selection_ = m.selection_from;
+        if (m.from.lock() == before && m.to.lock() == now) selection_ = m.selection_to;
+    }
 }
-void Editor::redo() {
-    cancel_stroke();
-    cancel_draft();
-    history_.redo();
-    refresh_after_change();
-}
+void Editor::undo() { step(&History::undo); }
+void Editor::redo() { step(&History::redo); }
 
 void Editor::set_draft(Document doc) {
     draft_ = std::move(doc);
@@ -206,10 +209,13 @@ std::optional<Editor::Floating> Editor::floated_selection() const {
     return Floating{current, std::make_shared<VoxelModel>(without_marked(*current, *selection_)), std::move(*patch)};
 }
 
-void Editor::drop(Floating f) {
+void Editor::drop(Floating f, ModelPtr selection_before) {
+    const ModelPtr from = history_.current().models[static_cast<size_t>(active_model())];
     commit_draft();
     f.result = model_ptr();
     floating_ = std::move(f);
+    std::erase_if(moves_, [](const Move& m) { return m.from.expired() || m.to.expired(); });
+    if (floating_->result != from) moves_.push_back({from, floating_->result, std::move(selection_before), selection_});
 }
 
 void Editor::nudge(Vec3i scene_delta) {
@@ -221,8 +227,9 @@ void Editor::nudge(Vec3i scene_delta) {
     auto next = floated_selection();
     if (!next) return;
     next->patch.origin = next->patch.origin + delta;
+    const ModelPtr before = selection_;
     next->low = draft_floating(*next);
-    drop(std::move(*next));
+    drop(std::move(*next), before);
 }
 
 void Editor::delete_selected() {
@@ -247,8 +254,9 @@ void Editor::cut() {
 void Editor::paste() {
     if (!clipboard_) return;
     Floating next{nullptr, model_ptr(), *clipboard_};
+    const ModelPtr before = selection_;
     next.low = draft_floating(next);
-    drop(std::move(next));
+    drop(std::move(next), before);
 }
 
 Vec3i Editor::draft_floating(const Floating& f) {
@@ -696,7 +704,7 @@ void Editor::end_stroke() {
     Stroke done = std::move(*stroke_);
     stroke_.reset();
     if (!draft_ || model() == *done.base) cancel_draft();
-    else if (done.dropped) drop(std::move(*done.dropped));
+    else if (done.dropped) drop(std::move(*done.dropped), done.selection);
     else commit_draft();
 }
 

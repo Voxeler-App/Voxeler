@@ -111,6 +111,42 @@ TEST_CASE("a missed or empty stroke leaves no undo step") {
     CHECK(count(e.model()) == 0);
 }
 
+TEST_CASE("undo and redo of a move take the selection along") {
+    Editor e = slab_editor();
+    const std::vector<Vec3i> cells{{4, 4, 0}, {5, 4, 0}};
+    select_cells(e, cells);
+    for (int i = 0; i < 3; ++i) e.nudge({0, 0, 2});
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{4, 4, 6}, {5, 4, 6}});
+    e.undo();
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{4, 4, 4}, {5, 4, 4}});
+    e.undo();
+    e.undo();
+    CHECK(selected_cells(e) == cells);
+    e.redo();
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{4, 4, 2}, {5, 4, 2}});
+
+    e.brush.tool = Tool::Move;
+    stroke(e, {down(4.5f, 4.5f), down(12.5f, 4.5f)});
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{12, 4, 2}, {13, 4, 2}});
+    e.undo();
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{4, 4, 2}, {5, 4, 2}});
+
+    // One made since the move is not lost with another step.
+    e.redo();
+    select_cells(e, {{2, 2, 0}});
+    e.recolor_selected();
+    e.brush.color = 9;
+    e.recolor_selected();
+    e.undo();
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{2, 2, 0}});
+
+    e.copy();
+    e.paste();
+    e.nudge({0, 0, 5});
+    e.undo();
+    CHECK(selected_cells(e) == std::vector<Vec3i>{{2, 2, 0}});
+}
+
 TEST_CASE("changing the frame ends a stroke without a trace") {
     Editor e = slab_editor();
     e.apply(with_model_key(e.document(), e.active_node(), 5));
