@@ -16,6 +16,7 @@ struct VoxelHit {
     float distance = 0.0f;
 };
 
+// Nothing for a ray that starts in a voxel, as it does not come from any side.
 std::optional<VoxelHit> raycast(const VoxelModel& model, const Ray& ray);
 // First cell inside the box touching the far walls, with the wall's inward normal.
 std::optional<VoxelHit> raycast_far_wall(Vec3i size, const Ray& ray);

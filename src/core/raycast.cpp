@@ -31,7 +31,7 @@ std::optional<Span> clip_to_box(Vec3i size, const Ray& ray) {
 int step_of(float d) { return d > 0.0f ? 1 : (d < 0.0f ? -1 : 0); }
 
 Vec3i cell_at(Vec3i size, const Ray& ray, float t) {
-    return clamp(floor_to_int(ray.origin + ray.direction * t), Vec3i{}, size - Vec3i{1, 1, 1});
+    return floor_to_int(min(max(Vec3f{}, ray.origin + ray.direction * t), to_float(size - Vec3i{1, 1, 1})));
 }
 
 }  // namespace
@@ -42,6 +42,7 @@ std::optional<VoxelHit> raycast(const VoxelModel& model, const Ray& ray) {
     Vec3i cell = cell_at(model.size(), ray, span->enter);
     Vec3i normal{};
     if (span->enter_axis >= 0) normal[span->enter_axis] = -step_of(ray.direction[span->enter_axis]);
+    else if (model.at(cell) != 0) return std::nullopt;
     float t = span->enter;
     while (model.contains(cell)) {
         if (model.at(cell) != 0) return VoxelHit{cell, normal, t};

@@ -447,6 +447,22 @@ TEST_CASE("raycast agrees with a brute-force search") {
     CHECK(hits > 500);
 }
 
+TEST_CASE("a ray that starts in a voxel hits nothing") {
+    VoxelModel m({4, 4, 4});
+    m.set({1, 1, 1}, 5);
+    m.set({1, 1, 3}, 6);
+    const Vec3f up{0.0f, 0.0f, 1.0f};
+    CHECK_FALSE(raycast(m, {{1.5f, 1.5f, 1.5f}, up}));
+    const auto hit = raycast(m, {{1.5f, 1.5f, 2.5f}, up});
+    REQUIRE(hit);
+    CHECK(hit->cell == Vec3i{1, 1, 3});
+    CHECK(hit->normal == Vec3i{0, 0, -1});
+}
+
+TEST_CASE("a ray that meets the far walls beyond any whole number ends at their edge") {
+    CHECK(nearest_on_far_wall({8, 8, 8}, {{20.0f, -5.0f, 20.0f}, {1.0f, -1.0f, -1e-9f}}) == Vec3i{7, 0, 0});
+}
+
 TEST_CASE("far wall gives the floor when looking down") {
     const auto hit = raycast_far_wall({8, 8, 8}, {{4.5f, 4.5f, 20.0f}, {0.0f, 0.0f, -1.0f}});
     REQUIRE(hit);
@@ -914,7 +930,7 @@ TEST_CASE("baked scene matches every instance under every rotation") {
         CHECK(static_cast<int>(cells.size()) == count(m));
         const Vec3i probe = world_cell(i, m.size(), {1, 1, 1});
         const Vec3f center = to_float(probe) + Vec3f{0.5f, 0.5f, 0.5f};
-        if (m.at({1, 1, 1}) != 0) CHECK(pick_instance(d, flatten(d, 0), {center, {0.0f, 0.0f, 1.0f}}).has_value());
+        if (m.at({1, 1, 1}) != 0) CHECK(pick_instance(d, flatten(d, 0), {center - Vec3f{0.0f, 0.0f, 20.0f}, {0.0f, 0.0f, 1.0f}}).has_value());
     }
 }
 
