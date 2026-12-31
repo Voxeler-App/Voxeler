@@ -108,7 +108,7 @@ void ScriptPanel::window(Editor& editor, platform::Host& host) {
         if (error_.empty()) ImGui::TextDisabled("Ready");
         else ImGui::TextColored(kProblem, "%s", error_.c_str());
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("x y z  sx sy sz  color old frame pi  |  %s", kScriptFunctions);
+        ImGui::TextDisabled("x y z  sx sy sz  color old frame pi  |  %s", script_functions().c_str());
         ImGui::PopTextWrapPos();
         if (ImGui::Button("Save as...##script")) save(host);
     }

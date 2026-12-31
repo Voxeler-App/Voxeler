@@ -98,6 +98,11 @@ TEST_CASE("scripts read positions, the old model and their arguments") {
     CHECK(s.arguments[1].low == -1.0f);
 }
 
+TEST_CASE("the list of script functions names each once") {
+    CHECK(script_functions().starts_with("abs atan ceil "));
+    CHECK(std::count(script_functions().begin(), script_functions().end(), ' ') == 26);
+}
+
 TEST_CASE("script errors name the line") {
     const auto message = [](const std::string& source) -> std::string {
         try {

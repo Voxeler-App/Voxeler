@@ -471,6 +471,15 @@ uint8_t palette_index(float v) { return std::isfinite(v) ? static_cast<uint8_t>(
 
 }  // namespace
 
+const std::string& script_functions() {
+    static const std::string names = [] {
+        std::string out;
+        for (const auto& [name, function] : functions()) out += (out.empty() ? "" : " ") + name;
+        return out;
+    }();
+    return names;
+}
+
 Script compile_script(const std::string& source) { return Parser(source).parse(); }
 
 VoxelModel run_script(const Script& script, const VoxelModel& model, const VoxelModel* marks, const ScriptInputs& inputs) {

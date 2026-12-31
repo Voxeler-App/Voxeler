@@ -17,10 +17,7 @@ namespace vxl {
 // The last line is the result. 0 removes the voxel.
 // Values: x y z, sx sy sz (volume size), color (brush), old (current voxel), frame, pi.
 // Operators: + - * / %  < <= > >= == !=  && || !  a ? b : c
-// Functions: see kScriptFunctions.
-inline constexpr const char* kScriptFunctions =
-    "abs floor ceil round fract sqrt sin cos tan exp log sign min max mod pow atan step clamp mix smooth length "
-    "noise fbm cells random voxel";
+// Functions: see script_functions.
 
 struct ScriptArgument {
     std::string name;
@@ -45,6 +42,8 @@ struct ScriptInputs {
     std::vector<float> arguments;  // one per script argument
 };
 
+// Their names, separated by spaces.
+const std::string& script_functions();
 Script compile_script(const std::string& source);
 // Only writes the marked cells, or all of them without marks.
 VoxelModel run_script(const Script& script, const VoxelModel& model, const VoxelModel* marks, const ScriptInputs& inputs);
