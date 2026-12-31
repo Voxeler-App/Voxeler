@@ -903,16 +903,16 @@ TEST_CASE("copies keep their direction in the scene, whichever way the objects a
 TEST_CASE("a move for which there is no room left changes nothing") {
     // As many blocks as an object can have, all of them the same one.
     Editor e(with_model(new_document({16, 16, 16}), 0, repeated(solid({16, 16, 16}, 5), {64, 64, 32})));
-    const std::vector<Vec3i> cells{{1023, 5, 5}};
+    const std::vector<Vec3i> cells{{1023, 1018, 5}};
     select_cells(e, cells);
     CHECK_THROWS_AS(e.nudge({1, 0, 0}), InvalidArgument);
     CHECK(e.selection()->size() == e.model().size());
     CHECK(selected_cells(e) == cells);
     CHECK_FALSE(e.can_undo());
     e.brush.tool = Tool::Move;
-    e.begin_stroke({{600.0f, -502.5f, 5.5f}, {-1.0f, 0.0f, 0.0f}});
+    e.begin_stroke({{600.0f, 502.5f, 5.5f}, {-1.0f, 0.0f, 0.0f}});
     REQUIRE(e.stroking());
-    CHECK_THROWS_AS(e.continue_stroke({{600.0f, -522.5f, 5.5f}, {-1.0f, 0.0f, 0.0f}}), InvalidArgument);
+    CHECK_THROWS_AS(e.continue_stroke({{600.0f, 522.5f, 5.5f}, {-1.0f, 0.0f, 0.0f}}), InvalidArgument);
     e.end_stroke();
     CHECK(selected_cells(e) == cells);
     CHECK_FALSE(e.can_undo());
