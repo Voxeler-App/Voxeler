@@ -404,6 +404,18 @@ std::filesystem::path export_place(const Workshop& workshop, const Json& a) {
     return place;
 }
 
+// The object and nothing else, or the whole scene.
+Document exported_part(const Editor& e, const Json& a) {
+    const Json* object = a.find("object");
+    return object ? only_with(e.document(), node_in(e.document(), *object)) : e.document();
+}
+
+Document pictured_part(const Editor& e, const Json& a) {
+    if (!a.at("only").flag()) return e.document();
+    if (!a.find("object")) throw InvalidArgument("\"only\" needs an \"object\"");
+    return exported_part(e, a);
+}
+
 Shot shot_in(const Editor& e, const Json& a) {
     constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
     const Json* object = a.find("object");
@@ -417,7 +429,7 @@ Answer take_picture(Workshop& workshop, const Json& a) {
     if (place && extension_of(*place) != ".png") throw unknown_ending(*place, ".png");
     Shot shot = shot_in(e, a);
     if (!lit) shot.samples = 0;
-    Photo photo = workshop.photographer.take(e.document(), shot);
+    Photo photo = workshop.photographer.take(pictured_part(e, a), shot);
     Json facts = Json::Members{{"width", shot.width}, {"height", shot.height}};
     if (lit) facts.set("samples", photo.samples);
     if (place) facts.set("files", written({{*place, photo.png}}, a.at("overwrite").flag()));
@@ -437,7 +449,7 @@ Answer export_turntable(Workshop& workshop, const Json& a) {
     if (workshop.turntable && !workshop.turntable->wait(std::chrono::seconds(0))) throw InvalidArgument("a turntable is being made already. Wait for it with turntable_progress, or end it with stop_turntable");
     workshop.turntable.reset();
     const TurntableOrder order{workshop.folders.place_of(a.at("path").text()), shot_in(e, a), a.at("pictures").whole(), a.at("overwrite").flag()};
-    workshop.turntable = std::make_unique<Turntable>(workshop.folders, e.document(), order);
+    workshop.turntable = std::make_unique<Turntable>(workshop.folders, pictured_part(e, a), order);
     workshop.turntable->wait(kFirstLook);
     return {workshop.turntable->facts()};
 }
@@ -458,13 +470,13 @@ Answer export_vox(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
     const std::filesystem::path place = export_place(workshop, a);
     if (extension_of(place) != ".vox") throw unknown_ending(place, ".vox");
-    write_vox_scene(place, e.document());
+    write_vox_scene(place, exported_part(e, a));
     return {Json::Members{{"file", to_utf8(place)}, {"bytes", std::filesystem::file_size(place)}}};
 }
 
 Answer export_mesh(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
-    return {Json::Members{{"files", written(mesh_files(e.document(), e.frame(), export_place(workshop, a), a.at("rounded").flag()), a.at("overwrite").flag())}}};
+    return {Json::Members{{"files", written(mesh_files(exported_part(e, a), e.frame(), export_place(workshop, a), a.at("rounded").flag()), a.at("overwrite").flag())}}};
 }
 
 constexpr std::array<std::pair<const char*, Pivot>, 3> kPivots{{{"feet", Pivot::Feet}, {"center", Pivot::Center}, {"scene", Pivot::Scene}}};
@@ -472,7 +484,7 @@ constexpr std::array<std::pair<const char*, Pivot>, 3> kPivots{{{"feet", Pivot::
 Answer export_game(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
     const GameOrder order{{number_in(a, "detail"), a.at("levels").whole(), a.at("pixels_per_voxel").whole(), a.at("separate_objects").flag()}, chosen(kPivots, a.at("pivot")), number_in(a, "voxel_size")};
-    const GameExport made = game_files(e.document(), e.frame(), export_place(workshop, a), order);
+    const GameExport made = game_files(exported_part(e, a), e.frame(), export_place(workshop, a), order);
     return {Json::Members{{"files", written(made.files, a.at("overwrite").flag())}, {"triangles", Json::List(made.triangles.begin(), made.triangles.end())}, {"texture", Json::List{made.texture_width, made.texture_height}}}};
 }
 
@@ -487,6 +499,7 @@ Json overwrite_schema() { return with_default(flag_schema("Replace files that ar
 Json color_schema(const std::string& about) { return whole_schema(1, 255, about); }
 
 Json zoom_schema() { return with_default(number_schema(0.5, 10.0, "1 is as close as everything fits. 2 shows the middle twice as large, 0.5 shows more around it"), 1); }
+Json part_schema(const std::string& otherwise) { return id_schema("Only this object or group, also when it is hidden. Without it, " + otherwise); }
 
 // For a tool that works on an open scene.
 Json scene_schema(Json::Members more, std::vector<std::string> required) {
@@ -576,6 +589,7 @@ const std::vector<Tool>& tools() {
         {"redo", "Redo", "Does again what was undone last.", scene_schema({}, {}), false, false, redo},
         {"take_picture", "Take picture", "Shows the scene as a picture, from as close as all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer. With a path it is also written to a file.",
          frame_schema({{"object", id_schema("Aims at this object or group instead of all that is visible")},
+                       {"only", with_default(flag_schema("Leaves out everything but the object, which is shown even when it is hidden"), false)},
                        {"zoom", zoom_schema()},
                        {"style", with_default(choice_schema({"plain", "rendered"}, "How it is drawn"), "plain")},
                        {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera stands around the scene, in degrees: 0 is at the end of X, 90 at the end of Y, -90 in front, with X to the right"), -50)},
@@ -590,6 +604,7 @@ const std::vector<Tool>& tools() {
         {"export_turntable", "Export turntable", "Films the scene from all around, once, as a video or as numbered pictures. It works in the background, so other tools can be used meanwhile, on the scene as it is now. Ask turntable_progress until it is finished. One at a time, and it ends with the server. Take a picture first to check the view and the look.",
          frame_schema({{"path", path_schema("An .mp4 file, which needs macOS, or a folder without an ending for .png files. The folder is made when it is missing")},
                        {"object", id_schema("Aims at this object or group instead of all that is visible")},
+                       {"only", with_default(flag_schema("Leaves out everything but the object, which is shown even when it is hidden"), false)},
                        {"zoom", zoom_schema()},
                        {"pictures", with_default(whole_schema(2, 1000, "How many for the whole turn. A video shows " + std::to_string(platform::kVideoRate) + " in a second"), 4 * platform::kVideoRate)},
                        {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera starts, as in take_picture"), -50)},
@@ -605,11 +620,12 @@ const std::vector<Tool>& tools() {
         {"stop_turntable", "Stop turntable", "Ends the work on the turntable. Finished pictures stay in the folder. A video is only written when it is finished.",
          object_schema({}, {}), false, true, stop_turntable},
         {"export_vox", "Export VOX", "Writes the scene, with all frames and hidden objects, as a .vox file for MagicaVoxel and other programs. This does not save it: use save_scene for that.",
-         scene_schema({{"path", path_schema("The file")}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_vox},
+         scene_schema({{"path", path_schema("The file")}, {"object", part_schema("the whole scene")}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_vox},
         {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
-         frame_schema({{"path", path_schema("The file")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
+         frame_schema({{"path", path_schema("The file")}, {"object", part_schema("all that is visible")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
         {"export_game", "Export for games", "Writes all visible voxels as a closed mesh with few triangles, levels of detail and textures, in meters and with Y up. The ending decides: .glb has all in one file, .obj has .mtl and .png files beside it.",
          frame_schema({{"path", path_schema("The file")},
+                       {"object", part_schema("all that is visible")},
                        {"detail", with_default(number_schema(0.01, 1.0, "Share of the triangles to keep. 1 is the exact shape"), 1)},
                        {"levels", with_default(whole_schema(1, 5, "Levels of detail, each with half the triangles of the one before"), 1)},
                        {"pixels_per_voxel", with_default(whole_schema(1, 8, "Of the texture"), 1)},

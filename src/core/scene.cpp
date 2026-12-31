@@ -477,6 +477,17 @@ Document remove_nodes(const Document& doc, std::span<const int> nodes) {
     return without_unused_models(std::move(d));
 }
 
+Document only_with(const Document& doc, int node) {
+    Document d = doc;
+    std::vector<int> others;
+    for (std::optional<int> at = node; at; at = parent_node(doc, *at)) {
+        d = with_visibility(std::move(d), *at, true);
+        if (const auto group = parent_group(doc, *at))
+            std::ranges::copy_if(std::get<GroupNode>(doc.nodes.at(*group)).children, std::back_inserter(others), [&](int n) { return n != *at; });
+    }
+    return remove_nodes(d, others);
+}
+
 Added group_nodes(const Document& doc, std::span<const int> nodes) {
     if (nodes.empty()) throw InvalidArgument("nothing to group");
     const auto parent = parent_group(doc, nodes.front());

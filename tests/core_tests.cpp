@@ -569,6 +569,17 @@ TEST_CASE("scene edits") {
     CHECK(flatten(empty, 0).empty());
     CHECK(survives_files(empty));
 
+    // One object alone stays where it is, and is shown whatever is hidden above it.
+    const Document kept = only_with(with_visibility(with_visibility(moved, group.node, false), unique.node, false), unique.node);
+    const std::vector<Instance> left = flatten(kept, 0);
+    REQUIRE(left.size() == 1);
+    CHECK(left[0].node == unique.node);
+    CHECK(left[0].visible);
+    CHECK(left[0].transform == std::find_if(a.begin(), a.end(), [&](const Instance& i) { return i.node == unique.node; })->transform);
+    CHECK(kept.models.size() == 1);
+    CHECK(survives_files(kept));
+    CHECK(flatten(only_with(moved, group.node), 0).size() == flatten(only_with(moved, unique.node), 0).size() + 1);
+
     CHECK_FALSE(flatten(with_visibility(d, 2, false), 0)[0].visible);
 }
 

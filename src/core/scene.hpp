@@ -105,6 +105,8 @@ Added add_instance(const Document& doc, VoxelModel voxels, Vec3i world_translati
 Added duplicate_linked(const Document& doc, int node, int frame, Vec3i world_offset);
 Added duplicate_unique(const Document& doc, int node, int frame, Vec3i world_offset);
 Document remove_nodes(const Document& doc, std::span<const int> nodes);
+// Without all that is not in it. It is visible then, also when it was hidden.
+Document only_with(const Document& doc, int node);
 Added group_nodes(const Document& doc, std::span<const int> nodes);
 // Union: everything, and later objects win where they overlap. Subtract: the first without the others. Intersect: what all share, in the
 // colors of the first. Exclude: what belongs to exactly one.

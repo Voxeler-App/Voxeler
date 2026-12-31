@@ -734,14 +734,25 @@ TEST_CASE("the camera is as close as all voxels fit") {
             }
 }
 
-TEST_CASE("a picture can be zoomed") {
+TEST_CASE("a picture can show one object only, and be zoomed") {
     Desk d;
     d.begin();
-    d.add_block("A", at_cell(0, 0, 0));
+    const int node = d.add_block("A", at_cell(0, 0, 0));
     const auto picture = [&](const std::string& scene, Object more) {
         more.insert({{"scene", scene}, {"width", 64}, {"height", 64}});
         return from_base64(d.result("take_picture", std::move(more)).at("content").list().at(1).at("data").text());
     };
+    const auto alone = picture(d.scene, {});
+    const int other = d.add_block("B", at_cell(4, 0, 0));
+    CHECK(picture(d.scene, {}) != alone);
+    CHECK(picture(d.scene, {{"object", node}}) != alone);
+    CHECK(picture(d.scene, {{"object", node}, {"only", true}}) == alone);
+    d.on("group_objects", {{"objects", List{node, other}}, {"name", "Both"}});
+    d.on("change_objects", {{"objects", List{node}}, {"visible", false}});
+    const Json before = d.objects();
+    CHECK(picture(d.scene, {{"object", node}, {"only", true}}) == alone);
+    CHECK(d.objects() == before);
+    CHECK(d.failure_on("take_picture", {{"only", true}}) == "\"only\" needs an \"object\"");
     CHECK(d.failure_on("take_picture", {{"zoom", 0}}).find("zoom") != std::string::npos);
 
     // The middle of a picture twice as large that shows twice as much.
@@ -938,6 +949,31 @@ TEST_CASE("meshes are exported") {
     CHECK(names(d.on("export_mesh", {{"path", "a.glb"}})) == std::vector<std::string>{"a.glb"});
     CHECK(content(d.folder.path / "a.glb").starts_with("glTF"));
     CHECK(names(d.on("export_mesh", {{"path", "a.ply"}})) == std::vector<std::string>{"a.ply"});
+    // One object of the scene, also when it is hidden.
+    const std::string all = content(d.folder.path / "a.ply");
+    const int other = d.add("Other", at_cell(20, 0, 0), List{2, 9, 2});
+    d.on("run_script", {{"object", other}, {"script", "7"}});
+    d.on("export_mesh", {{"path", "two.ply"}});
+    CHECK(content(d.folder.path / "two.ply").size() > all.size());
+    d.on("change_objects", {{"objects", List{other}}, {"visible", false}});
+    for (const char* tool : {"export_mesh", "export_game"}) {
+        const auto made = [&](const char* name, Object more) {
+            more["path"] = name;
+            d.on(tool, std::move(more));
+            return content(d.folder.path / name);
+        };
+        const std::string shown = made((std::string(tool) + "1.glb").c_str(), {}), hidden = made((std::string(tool) + "2.glb").c_str(), {{"object", other}});
+        CHECK(shown != hidden);
+    }
+    d.on("export_vox", {{"path", "other.vox"}, {"object", other}});
+    const Json opened = d.call("open_scene", {{"path", "other.vox"}});
+    const Json only = d.call("read_scene", {{"scene", opened.at("scene").text()}}).at("objects");
+    REQUIRE(only.list().size() == 1);
+    CHECK(only.list().front().at("name").text() == "Other");
+    CHECK(only.list().front().at("visible").flag());
+    d.on("delete_objects", {{"objects", List{other}}});
+    d.on("export_mesh", {{"path", "a.ply"}, {"overwrite", true}});
+    CHECK(content(d.folder.path / "a.ply") == all);
     CHECK(names(d.on("export_mesh", {{"path", "a.obj"}})) == std::vector<std::string>{"a.obj", "a.mtl", "a_palette.png"});
     CHECK(content(d.folder.path / "a.obj").find("mtllib a.mtl") != std::string::npos);
     CHECK(names(d.on("export_mesh", {{"path", "round.obj"}, {"rounded", true}})).size() == 3);
