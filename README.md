@@ -51,6 +51,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 
 Files to drop on the window: `.vox` scene, `.qb`, `.xyz` or `.ply` points, `.png` (height map, picture or palette), `.obj` mesh,
 `.gpl`, `.pal` or `.hex` palette, `.hdr` sky, `.vxscript` brush script.
+Several at once are taken one after the other.
 
 ## Navigation
 
