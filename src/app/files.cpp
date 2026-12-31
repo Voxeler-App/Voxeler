@@ -280,6 +280,14 @@ void App::save_palette_text() {
     if (const auto path = choose_target({"GIMP palette", "gpl"}, "palette")) write_text(*path, gpl_text(editor_.document().palette));
 }
 
+void App::confirm_replace(std::span<const std::filesystem::path> files, std::function<void()> action) {
+    std::string names;
+    for (const std::filesystem::path& file : files)
+        if (std::filesystem::exists(file)) names += "\n" + to_utf8(file.filename());
+    if (names.empty()) return action();
+    question_ = Question{"Replace files", "These are already there:" + names, "Replace", "Cancel", std::move(action)};
+}
+
 void App::export_obj(const std::function<std::string(const std::string&)>& text) {
     const auto path = choose_target({"Wavefront model", "obj"}, "untitled");
     if (!path) return;
@@ -287,9 +295,12 @@ void App::export_obj(const std::function<std::string(const std::string&)>& text)
     material.replace_extension(".mtl");
     // Not "<name>.png", which could be a render the user saved next to it.
     image.replace_filename(from_utf8(to_utf8(path->stem()) + "_palette.png"));
-    write_text(*path, text(to_utf8(material.filename())));
-    write_text(material, mtl_text(to_utf8(image.filename())));
-    write_image(image, palette_image(editor_.document().palette));
+    const std::string model = text(to_utf8(material.filename()));
+    confirm_replace(std::array{material, image}, [=, this] {
+        write_text(*path, model);
+        write_text(material, mtl_text(to_utf8(image.filename())));
+        write_image(image, palette_image(editor_.document().palette));
+    });
 }
 
 void App::export_voxel_obj() {
@@ -324,11 +335,16 @@ void App::export_game(GameWindow::Save format) {
         return other;
     };
     const std::filesystem::path material = beside(".mtl"), color = beside("_color.png"), glow = beside("_glow.png");
-    const ObjFiles files = game_obj(games_.model(), to_utf8(material.filename()), to_utf8(color.filename()), glows ? to_utf8(glow.filename()) : "", games_.voxel_size());
-    write_text(*path, files.model);
-    write_text(material, files.material);
-    write_image(color, t.color);
-    if (glows) write_image(glow, t.glow);
+    std::vector<std::filesystem::path> others{material, color};
+    if (glows) others.push_back(glow);
+    confirm_replace(others, [=, this] {
+        const GameTextures& t = games_.textures();
+        const ObjFiles files = game_obj(games_.model(), to_utf8(material.filename()), to_utf8(color.filename()), glows ? to_utf8(glow.filename()) : "", games_.voxel_size());
+        write_text(*path, files.model);
+        write_text(material, files.material);
+        write_image(color, t.color);
+        if (glows) write_image(glow, t.glow);
+    });
 }
 
 void App::export_slices() {

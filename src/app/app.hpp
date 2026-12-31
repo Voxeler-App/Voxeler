@@ -231,6 +231,8 @@ private:
     void confirm_discard(std::function<void()> action);
     // Asks before an export of files is stopped by the action.
     void confirm_stop(std::function<void()> action);
+    // Asks before files are replaced that the save dialog did not name.
+    void confirm_replace(std::span<const std::filesystem::path> files, std::function<void()> action);
     void use_sky_image(const std::filesystem::path& path);
     void new_scene();
     void open_dialog();

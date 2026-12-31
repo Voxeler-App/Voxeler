@@ -1,0 +1,53 @@
+# An OBJ has files beside it. What is there already is not replaced without asking.
+key V
+click 49% 75%
+dialog other.png
+press File
+press Palette
+press Save PNG...
+dialog model.mtl
+press File
+press Palette
+press Save PNG...
+same model.mtl other.png
+
+dialog model.obj
+press File
+press Export
+press OBJ...
+shot question.png
+missing model.obj
+press Cancel
+missing model.obj
+same model.mtl other.png
+dialog model.obj
+press File
+press Export
+press OBJ...
+press Replace
+exists model.obj
+exists model_palette.png
+different model.mtl other.png
+
+dialog game_color.png
+press File
+press Palette
+press Save PNG...
+press File
+press Export
+press For games...
+finish_export
+frames 2
+dialog game.obj
+press Save OBJ...
+key Escape
+missing game.obj
+same game_color.png other.png
+dialog game.obj
+press Save OBJ...
+press Replace
+exists game.obj
+exists game.mtl
+different game_color.png other.png
+press Close
+expect error no
