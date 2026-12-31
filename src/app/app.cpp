@@ -593,7 +593,7 @@ void App::view_overlay(bool on_cube) {
     const auto& active = editor_.active();
     if (!active) return;
     const Vec3i size = editor_.size();
-    note(label_of(active->node) + "   " + std::to_string(size.x) + " x " + std::to_string(size.y) + " x " + std::to_string(size.z) + (active->visible ? "" : "   hidden") + (editor_.alone() ? "   alone" : ""));
+    note(objects_.label_of(active->node) + "   " + std::to_string(size.x) + " x " + std::to_string(size.y) + " x " + std::to_string(size.z) + (active->visible ? "" : "   hidden") + (editor_.alone() ? "   alone" : ""));
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     if (!arranging())
         if (const auto& box = selection_box()) {

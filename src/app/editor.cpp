@@ -633,6 +633,17 @@ void Editor::invert_selected_nodes() {
     if (!others.empty()) set_selected_nodes(std::move(others));
 }
 
+bool Editor::any_shown(std::span<const int> nodes) const {
+    return std::any_of(nodes.begin(), nodes.end(), [&](int n) { return !is_hidden(transform_node(document(), n).attributes); });
+}
+
+void Editor::toggle_shown(std::span<const int> nodes) {
+    const bool shown = any_shown(nodes);
+    Document next = document();
+    for (const int n : nodes) next = with_visibility(next, n, !shown);
+    apply(std::move(next));
+}
+
 void Editor::unlink_selected() { apply(with_own_voxels(history_.current(), nodes_)); }
 
 std::vector<int> Editor::highlighted_leaves() const {

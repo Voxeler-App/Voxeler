@@ -492,7 +492,7 @@ void App::run(Command command) {
         case Command::MoveObjects: return toggle_moving();
         case Command::Duplicate: return editor_.duplicate_nodes(false);
         case Command::Group: return editor_.group_selected();
-        case Command::Hide: return toggle_shown(editor_.selected_nodes());
+        case Command::Hide: return editor_.toggle_shown(editor_.selected_nodes());
         case Command::TurnX: return editor_.turn_nodes(quarter_turn(0));
         case Command::TurnY: return editor_.turn_nodes(quarter_turn(1));
         case Command::TurnZ: return editor_.turn_nodes(quarter_turn(2));

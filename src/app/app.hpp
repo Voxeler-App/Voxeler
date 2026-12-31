@@ -18,6 +18,8 @@
 #include "game_window.hpp"
 #include "keys_dialog.hpp"
 #include "navigation.hpp"
+#include "object_list.hpp"
+#include "properties_panel.hpp"
 #include "render/renderer.hpp"
 #include "render_page.hpp"
 #include "script_panel.hpp"
@@ -72,22 +74,6 @@ private:
     void properties_panel();
     void object_actions();
     void new_object();
-    void object_row(int node);
-    void tag_row(int node);
-    void tag_menu(int node, const std::string& tag);
-    void add_tag_menu(int node, float top);
-    // The selected objects when this is one of them.
-    std::vector<int> meant_with(int node) const;
-    bool any_shown(std::span<const int> nodes) const;
-    // Hides all of them, or shows them when all are hidden.
-    void toggle_shown(std::span<const int> nodes);
-    void object_controls();
-    void voxel_controls();
-    void object_size_controls();
-    void edge_controls();
-    void combine_controls();
-    void align_controls();
-    const std::string& label_of(int node);
     void plane_controls();
     void animation_panel();
     void key_marks(int last) const;
@@ -257,11 +243,11 @@ private:
     RenderPage page_{{device_, host_, editor_, view_, renderer_, scene_, path_}};
     bool refining_ = false;
     GameWindow games_{device_};
+    ObjectList objects_{editor_};
+    PropertiesPanel properties_{editor_, objects_, keys_};
     StampPanel stamps_;
     ScriptPanel script_;
     std::set<std::string> hidden_panels_;
-    std::array<int, 3> repeat_{2, 1, 1};
-    int reach_ = 1;  // of the edge tools
     std::optional<std::filesystem::path> importing_;
     std::deque<std::filesystem::path> dropped_;
     int cloud_size_ = 0, relief_height_ = 32, mesh_size_ = 128;
@@ -272,11 +258,6 @@ private:
     double play_time_ = 0.0;
     float frames_per_second_ = 8.0f;
     Tool last_brush_ = Tool::Pen;
-    std::map<int, std::string> labels_;
-    int labels_revision_ = -1;
-    std::array<char, 128> tag_name_{};  // being typed
-    std::array<int, 3> resize_{32, 32, 32};
-    int resize_for_ = -1;
 };
 
 }  // namespace vxl

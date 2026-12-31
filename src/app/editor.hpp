@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -140,6 +141,9 @@ public:
     void select_nodes_in(const CameraFrame& view, const ScreenArea& area, Combine combine);
     // Everything else at the top of the scene.
     void invert_selected_nodes();
+    bool any_shown(std::span<const int> nodes) const;
+    // Hides all of them, or shows them when all are hidden.
+    void toggle_shown(std::span<const int> nodes);
     void unlink_selected();
     std::vector<int> highlighted_leaves() const;
     std::optional<Box> selected_bounds() const;
