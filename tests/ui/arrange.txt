@@ -5,7 +5,7 @@ drag 0 45.4% 61.4% 62.4% 61.4%
 press Repeat
 expect size 64 32 32
 chord Command+Z
-press Double
+press x2
 expect size 64 64 64
 chord Command+Z
 expect size 32 32 32
@@ -19,7 +19,6 @@ key PageUp
 key PageUp
 key UpArrow
 expect bounds 16 -15 2 48 17 34
-press Arrange
 press To ground
 expect bounds 16 -15 0 48 17 32
 shot before_merge.png

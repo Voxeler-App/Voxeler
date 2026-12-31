@@ -128,18 +128,44 @@ float column_width(int columns) {
 
 ImVec4 to_imgui(Rgba c) { return {static_cast<float>(c.r) / 255.0f, static_cast<float>(c.g) / 255.0f, static_cast<float>(c.b) / 255.0f, 1.0f}; }
 
-int axis_row(const char* label) {
+void explain(const char* text) {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", text);
+}
+
+void row_icon(Icon icon, const char* name) {
+    constexpr float kIcon = 17.0f, kWidth = 22.0f;
+    const float height = ImGui::GetFrameHeight();
+    ImGui::Dummy({kWidth, height});
+    const ImVec2 low = ImGui::GetItemRectMin();
+    draw_icon(*ImGui::GetWindowDrawList(), icon, {low.x + kWidth * 0.5f, low.y + height * 0.5f}, kIcon, faded(ImGui::GetStyleColorVec4(ImGuiCol_Text)), faded(kBright));
+    ImGui::SetItemTooltip("%s", name);
+    ImGui::SameLine();
+}
+
+void color_axes(float width) {
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    const float gap = ImGui::GetStyle().ItemInnerSpacing.x, field = (width - 2.0f * gap) / 3.0f;
+    for (const AxisButton& b : kAxes) {
+        const float left = low.x + std::round((field + gap) * static_cast<float>(b.axis));
+        ImGui::GetWindowDrawList()->AddRectFilled({left, low.y + 5.0f}, {left + 2.5f, high.y - 5.0f}, b.color, 1.0f);
+    }
+}
+
+int axis_row(Icon icon, const char* name, AxisAction action, const char* help) {
+    constexpr float kIcon = 20.0f, kGap = 4.0f;
     int pressed = -1;
-    ImGui::PushID(label);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(80.0f);
-    const float width = column_width(3);
+    row_icon(icon, name);
+    const float width = column_width(3), height = ImGui::GetFrameHeight();
     for (const AxisButton& b : kAxes) {
         if (b.axis > 0) ImGui::SameLine();
-        if (ImGui::Button((std::string(b.label) + "##" + label).c_str(), {width, 0.0f})) pressed = b.axis;
+        if (icon_surface((std::string(b.label) + "##" + name).c_str(), false, {width, height})) pressed = b.axis;
+        const ImVec2 low = ImGui::GetItemRectMin(), text = ImGui::CalcTextSize(b.label);
+        const float left = std::round(low.x + (width - kIcon - kGap - text.x) * 0.5f);
+        ImDrawList& draw = *ImGui::GetWindowDrawList();
+        draw_axis_icon(draw, action, b.axis, {left + kIcon * 0.5f, low.y + height * 0.5f}, kIcon, faded(ImGui::GetStyleColorVec4(ImGuiCol_Text)), faded(ImGui::ColorConvertU32ToFloat4(b.color)));
+        draw.AddText({left + kIcon + kGap, std::round(low.y + (height - text.y) * 0.5f)}, ImGui::GetColorU32(ImGuiCol_Text), b.label);
+        ImGui::SetItemTooltip("%s %s. %s", name, b.label, help);
     }
-    ImGui::PopID();
     return pressed;
 }
 

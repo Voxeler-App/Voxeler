@@ -90,7 +90,52 @@ void eye(Canvas& c, ImU32 color) {
         }
 }
 
+// Three quarters of a circle seen at an angle, around an axis.
+void turn(Canvas& c, ImVec2 axis, float radius, float flatness, ImU32 color) {
+    constexpr int kSteps = 14;
+    const ImVec2 across{-axis.y, axis.x};
+    const auto point = [&](int k) {
+        const float angle = std::numbers::pi_v<float> * (-0.35f + 1.6f * static_cast<float>(k) / kSteps);
+        const float u = radius * std::cos(angle), v = radius * flatness * std::sin(angle);
+        return ImVec2{12.0f + across.x * u + axis.x * v, 12.0f + across.y * u + axis.y * v};
+    };
+    for (int i = 0; i < kSteps; ++i) c.line({point(i), point(i + 1)}, color, 2.0f);
+    const ImVec2 last = point(kSteps), before = point(kSteps - 1), step{last.x - before.x, last.y - before.y};
+    const float length = std::hypot(step.x, step.y);
+    const ImVec2 along{step.x / length, step.y / length};
+    arrow_head(c, {last.x + along.x * 3.6f, last.y + along.y * 3.6f}, along, color);
+}
+
+// Two halves on both sides of a mirror.
+void mirrored(Canvas& c, ImVec2 axis, ImU32 mirror, ImU32 before, ImU32 after) {
+    const ImVec2 across{-axis.y, axis.x};
+    const auto at = [&](float along, float side) { return ImVec2{12.0f + axis.x * along + across.x * side, 12.0f + axis.y * along + across.y * side}; };
+    c.line({at(0.0f, -10.0f), at(0.0f, 10.0f)}, mirror, 1.4f);
+    c.fill({at(-2.4f, -6.5f), at(-2.4f, 6.5f), at(-10.0f, 6.5f)}, before);
+    c.fill({at(2.4f, -6.5f), at(2.4f, 6.5f), at(10.0f, 6.5f)}, after);
+}
+
+void arrow(Canvas& c, ImVec2 direction, ImU32 color) {
+    c.line({{12.0f - direction.x * 9.0f, 12.0f - direction.y * 9.0f}, {12.0f + direction.x * 7.0f, 12.0f + direction.y * 7.0f}}, color, 2.4f);
+    arrow_head(c, {12.0f + direction.x * 11.0f, 12.0f + direction.y * 11.0f}, direction, color);
+}
+
 }  // namespace
+
+void draw_axis_icon(ImDrawList& draw, AxisAction action, int axis, ImVec2 center, float size, ImVec4 color, ImVec4 accent) {
+    constexpr std::array<ImVec2, 3> kDirections{{{0.90f, 0.44f}, {0.90f, -0.44f}, {0.0f, -1.0f}}};
+    const ImVec2 along = kDirections[static_cast<size_t>(axis)];
+    const ImU32 bright = ImGui::ColorConvertFloat4ToU32(accent), dim = ImGui::ColorConvertFloat4ToU32({color.x, color.y, color.z, color.w * 0.5f});
+    Canvas c(draw, center, size);
+    switch (action) {
+        case AxisAction::Turn:
+            c.line({{12.0f - along.x * 10.0f, 12.0f - along.y * 10.0f}, {12.0f + along.x * 10.0f, 12.0f + along.y * 10.0f}}, dim, 1.4f);
+            turn(c, along, 8.0f, 0.42f, bright);
+            break;
+        case AxisAction::Flip: mirrored(c, along, dim, dim, bright); break;
+        case AxisAction::Shift: arrow(c, along, bright); break;
+    }
+}
 
 void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 color, ImVec4 accent) {
     if (center.y + size < draw.GetClipRectMin().y || center.y - size > draw.GetClipRectMax().y) return;
@@ -309,6 +354,26 @@ void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 co
             c.disc({20.6f, 13.4f}, 1.0f, t.accent);
             break;
         }
+        case Icon::Size:
+            c.dashed_frame({2.5f, 2.5f}, {21.5f, 21.5f}, t.half, 1.6f);
+            c.box({2.5f, 12.5f}, {11.5f, 21.5f}, t.full);
+            c.line({{12.5f, 11.5f}, {16.0f, 8.0f}}, t.accent, 2.0f);
+            arrow_head(c, {18.4f, 5.6f}, {0.707f, -0.707f}, t.accent);
+            break;
+        case Icon::Turn: turn(c, {0.0f, -1.0f}, 8.4f, 1.0f, t.full); break;
+        case Icon::Flip: mirrored(c, {1.0f, 0.0f}, t.half, t.half, t.full); break;
+        case Icon::Shift: arrow(c, {1.0f, 0.0f}, t.full); break;
+        case Icon::Repeat:
+            c.box({2.0f, 8.5f}, {9.0f, 15.5f}, t.full);
+            c.frame({11.0f, 8.5f}, {16.0f, 15.5f}, t.half, 1.6f);
+            c.frame({18.0f, 8.5f}, {22.5f, 15.5f}, t.low, 1.6f);
+            break;
+        case Icon::Ground:
+            c.box({7.0f, 2.0f}, {17.0f, 9.0f}, t.full);
+            c.line({{12.0f, 10.5f}, {12.0f, 14.5f}}, t.accent, 2.2f);
+            arrow_head(c, {12.0f, 18.4f}, {0.0f, 1.0f}, t.accent);
+            c.line({{3.0f, 20.8f}, {21.0f, 20.8f}}, t.full, 2.2f);
+            break;
     }
 }
 

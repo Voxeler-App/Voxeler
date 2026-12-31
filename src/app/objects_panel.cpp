@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <tuple>
 
 #include "app.hpp"
 #include "core/tags.hpp"
@@ -52,9 +54,10 @@ void App::properties_panel() {
         return open;
     };
     if (!begin_groups(230.0f)) return;
-    group("Object", true, &App::object_controls);
-    group("Voxels", true, &App::voxel_controls);
-    group("Arrange", false, &App::arrange_controls);
+    const bool several = editor_.selected_nodes().size() > 1;
+    group(several ? "Objects##selected" : "Object", true, &App::object_controls);
+    if (several) group("Align", true, &App::align_controls);
+    else group("Voxels", true, &App::voxel_controls);
     animation_open_ = group("Animation", false, &App::key_controls);
     end_groups();
 }
@@ -193,7 +196,8 @@ void App::add_tag_menu(int node, float top) {
 void App::object_controls() {
     const std::vector<int> selected = editor_.selected_nodes();
     const int node = selected.front();
-    if (selected.size() > 1) {
+    const bool several = selected.size() > 1;
+    if (several) {
         ImGui::TextDisabled("%d selected", static_cast<int>(selected.size()));
     } else {
         std::array<char, 128> name{};
@@ -203,58 +207,92 @@ void App::object_controls() {
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.apply(with_name(editor_.document(), node, name.data()));
     }
 
+    row_icon(Icon::Move, "Position");
+    constexpr float kGround = 30.0f;
     const Vec3i at = key_at(transform_node(editor_.document(), node), editor_.frame()).transform.translation;
     std::array<int, 3> position{at.x, at.y, at.z};
-    ImGui::SetNextItemWidth(-62.0f);
-    if (ImGui::DragInt3("Position", position.data(), 0.2f)) editor_.draft_move_nodes(parent_transform(editor_.document(), node, editor_.frame()).rotation * (Vec3i{position[0], position[1], position[2]} - key_at(transform_node(editor_.committed(), node), editor_.frame()).transform.translation));
+    const float beside = ImGui::GetContentRegionAvail().x - kGround - ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(beside);
+    if (ImGui::DragInt3("##position", position.data(), 0.2f)) editor_.draft_move_nodes(parent_transform(editor_.document(), node, editor_.frame()).rotation * (Vec3i{position[0], position[1], position[2]} - key_at(transform_node(editor_.committed(), node), editor_.frame()).transform.translation));
     if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
+    color_axes(beside);
+    ImGui::SetItemTooltip("Position along X, Y and Z. Drag, or double-click to type");
+    ImGui::SameLine();
+    if (icon_button(Icon::Ground, "To ground", kGround)) editor_.ground_selected();
+    explain("To ground: drops or lifts it until it touches height 0");
 
+    if (!several) object_size_controls();
+    if (const int a = axis_row(Icon::Turn, "Rotate", AxisAction::Turn, "A quarter turn around this axis"); a >= 0) editor_.turn_nodes(quarter_turn(a));
+    if (const int a = axis_row(Icon::Flip, "Flip", AxisAction::Flip, "Mirrors it along this axis"); a >= 0) editor_.turn_nodes(reflection(a));
+}
+
+void App::object_size_controls() {
     const Vec3i now = editor_.size();
     if (resize_for_ != editor_.revision()) {
         resize_ = {now.x, now.y, now.z};
         resize_for_ = editor_.revision();
     }
-    ImGui::SetNextItemWidth(-62.0f);
-    ImGui::InputInt3("Size", resize_.data());
+    row_icon(Icon::Size, "Size");
+    const float indent = ImGui::GetCursorPosX(), fields = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(fields);
+    ImGui::InputInt3("##object size", resize_.data());
+    color_axes(fields);
+    ImGui::SetItemTooltip("Size along X, Y and Z. Type a new one, then press Resize or Scale");
     const Vec3i size{resize_[0], resize_[1], resize_[2]};
-    const float half = column_width(2);
+    ImGui::SetCursorPosX(indent);
+    // The words are not equally long.
+    const float part = column_width(4), wide = part * 1.16f, narrow = part * 0.84f;
     ImGui::BeginDisabled(size == now);
-    if (ImGui::Button("Resize", {half, 0.0f})) editor_.resize(size);
-    ImGui::SetItemTooltip("Change the space, keep the voxels");
+    if (ImGui::Button("Resize", {wide, 0.0f})) editor_.resize(size);
+    explain("Gives the object the size typed above and leaves the voxels as they are");
     ImGui::SameLine();
-    if (ImGui::Button("Scale", {half, 0.0f})) editor_.stretch(size);
-    ImGui::SetItemTooltip("Stretch the voxels to the new size");
+    if (ImGui::Button("Scale", {wide, 0.0f})) editor_.stretch(size);
+    explain("Stretches the voxels to the size typed above");
     ImGui::EndDisabled();
-    if (const int a = axis_row("Rotate"); a >= 0) editor_.turn_nodes(quarter_turn(a));
-    if (const int a = axis_row("Flip"); a >= 0) editor_.turn_nodes(reflection(a));
+    ImGui::SameLine();
+    if (ImGui::Button("Fit", {narrow, 0.0f})) editor_.fit();
+    explain("Shrinks the space to the voxels in it");
+    ImGui::SameLine();
+    if (ImGui::Button("x2", {narrow, 0.0f})) editor_.stretch(editor_.size() * 2);
+    explain("Doubles the size. Each voxel becomes 2 x 2 x 2");
 }
 
 void App::voxel_controls() {
-    const float third = column_width(3), half = column_width(2);
-    if (ImGui::Button("Fit", {third, 0.0f})) editor_.fit();
-    ImGui::SetItemTooltip("Shrink the space to the voxels in it");
-    ImGui::SameLine();
-    if (ImGui::Button("Double", {third, 0.0f})) editor_.stretch(editor_.size() * 2);
-    ImGui::SetItemTooltip("Twice the resolution");
-    ImGui::SameLine();
-    if (ImGui::Button("Hollow", {third, 0.0f})) editor_.edit_model(hollowed(editor_.model()));
+    row_icon(Icon::Repeat, "Repeat");
+    const float half = column_width(2);
     ImGui::SetNextItemWidth(half);
     ImGui::DragInt3("##repeat", repeat_.data(), 0.05f, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+    color_axes(half);
+    ImGui::SetItemTooltip("How many side by side along X, Y and Z. 2 1 1 makes two along X");
     ImGui::SameLine();
+    ImGui::BeginDisabled(repeat_ == std::array{1, 1, 1});
     if (ImGui::Button("Repeat", {half, 0.0f})) editor_.repeat({repeat_[0], repeat_[1], repeat_[2]});
-    ImGui::SetItemTooltip("Copies side by side along X, Y and Z");
-    if (const int a = axis_row("Shift"); a >= 0) {
+    explain("Fills the object with copies of itself, side by side");
+    ImGui::EndDisabled();
+    if (const int a = axis_row(Icon::Shift, "Shift", AxisAction::Shift, "Slides the voxels by one. What leaves on one side comes back on the other. Hold Shift for the other way"); a >= 0) {
         editor_.clear_selection();
         editor_.nudge(unit_axis(a) * (ImGui::GetIO().KeyShift ? -1 : 1));
     }
-    ImGui::SetItemTooltip("Hold Shift for the other way");
-    if (ImGui::Button("Clear", {-1.0f, 0.0f})) editor_.edit_model(VoxelModel(editor_.model().size()));
+    const float column = column_width(2);
+    if (ImGui::Button("Hollow", {column, 0.0f})) editor_.edit_model(hollowed(editor_.model()));
+    explain("Removes the voxels that are closed in on all sides, and leaves a shell");
+    ImGui::SameLine();
+    if (ImGui::Button("Clear", {column, 0.0f})) editor_.edit_model(VoxelModel(editor_.model().size()));
+    explain("Removes all voxels");
 }
 
-void App::arrange_controls() {
-    for (const auto& [label, edge] : {std::pair{"Low", Edge::Low}, std::pair{"Center", Edge::Center}, std::pair{"High", Edge::High}})
-        if (const int a = axis_row(label); a >= 0) editor_.align_selected(a, edge);
-    if (ImGui::Button("To ground", {-1.0f, 0.0f})) editor_.ground_selected();
+void App::align_controls() {
+    for (const AxisButton& b : kAxes) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(b.color), "%s", b.label);
+        ImGui::SameLine();
+        const float third = column_width(3);
+        for (const auto& [label, edge, help] : {std::tuple{"Min", Edge::Low, "Lines up their lowest sides"}, std::tuple{"Center", Edge::Center, "Lines up their middles"}, std::tuple{"Max", Edge::High, "Lines up their highest sides"}}) {
+            if (edge != Edge::Low) ImGui::SameLine();
+            if (ImGui::Button((std::string(label) + "##align" + b.label).c_str(), {third, 0.0f})) editor_.align_selected(b.axis, edge);
+            explain(help);
+        }
+    }
 }
 
 void App::key_controls() {

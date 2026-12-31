@@ -9,6 +9,7 @@
 
 #include "core/paths.hpp"
 #include "render/image_io.hpp"
+#include "widgets.hpp"
 #include "workspace.hpp"
 
 namespace vxl {
@@ -664,11 +665,10 @@ void App::object_overlay() {
     outline_box(to_float(bounds->lo), to_float(bounds->hi), kAccentLine, 1.6f);
     const std::array<Arrow, 3> arrows = arrows_on(*bounds);
     const int active = drag_ == Drag::NodesOnAxis ? drag_axis_ : (drag_ == Drag::None ? hovered_axis(arrows) : -1);
-    constexpr std::array<unsigned, 3> colors{IM_COL32(232, 92, 92, 255), IM_COL32(110, 205, 120, 255), IM_COL32(96, 150, 245, 255)};
     for (int a = 0; a < 3; ++a) {
         const auto& [from, to, shown] = arrows[static_cast<size_t>(a)];
         if (!shown) continue;
-        const unsigned color = a == active ? IM_COL32(255, 235, 170, 255) : colors[static_cast<size_t>(a)];
+        const unsigned color = a == active ? IM_COL32(255, 235, 170, 255) : kAxes[static_cast<size_t>(a)].color;
         const float x = to.x - from.x, y = to.y - from.y, seen = std::hypot(x, y);
         const ImVec2 along{x / seen, y / seen};
         draw->AddLine(from, to, color, 4.0f);

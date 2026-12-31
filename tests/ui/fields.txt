@@ -31,7 +31,7 @@ expect name tower
 # A typed position moves the object it was typed for. This is the X field.
 expect bounds 16 -16 0 48 16 32
 hold Command
-click 1047 389
+click 1075 389
 release Command
 frames 2
 chord Command+A

@@ -35,12 +35,12 @@ press PLY...
 exists mesh.ply
 expect error no
 # An impossible request inside a panel reports an error and the panel keeps working.
-press Double
-press Double
-press Double
+press x2
+press x2
+press x2
 expect size 256 256 256
 expect error no
-press Double
+press x2
 frames 2
 expect error yes
 shot too_big.png

@@ -14,8 +14,9 @@ namespace vxl {
 struct AxisButton {
     const char* label;
     int axis;
+    ImU32 color;
 };
-inline constexpr std::array<AxisButton, 3> kAxes{{{"X", 0}, {"Y", 1}, {"Z", 2}}};
+inline constexpr std::array<AxisButton, 3> kAxes{{{"X", 0, IM_COL32(232, 92, 92, 255)}, {"Y", 1, IM_COL32(110, 205, 120, 255)}, {"Z", 2, IM_COL32(96, 150, 245, 255)}}};
 
 // A button that stays lit while active.
 bool choice(const char* label, bool active, ImVec2 size = {0.0f, 0.0f});
@@ -37,7 +38,13 @@ void next_group();
 void end_groups();
 float column_width(int columns);
 ImVec4 to_imgui(Rgba c);
-// One labeled row of X, Y, Z buttons. Returns the pressed axis or -1.
-int axis_row(const char* label);
+// Says what the last widget does, also while it is disabled.
+void explain(const char* text);
+// An icon in place of a label. What follows stands beside it.
+void row_icon(Icon icon, const char* name);
+// Marks the three number fields just drawn with the colors of the axes.
+void color_axes(float width);
+// One row of X, Y, Z buttons behind an icon. Returns the pressed axis or -1.
+int axis_row(Icon icon, const char* name, AxisAction action, const char* help);
 
 }  // namespace vxl

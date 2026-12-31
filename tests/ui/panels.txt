@@ -8,7 +8,7 @@ frames 3
 shot tabbed.png
 expect view 198 23 0  807 551 0
 panel Properties
-press Double
+press x2
 expect size 64 64 64
 chord Command+Z
 move_panel Palette 1140 500
