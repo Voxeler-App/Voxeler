@@ -78,7 +78,7 @@ foreach(file src/render/scripts/cycles.py src/render/scripts/luxcore.py src/rend
     -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake DEPENDS ${file} cmake/embed.cmake VERBATIM)
   list(APPEND embedded ${header})
 endforeach()
-add_library(voxeler_render STATIC ${embedded} src/render/atmosphere.cpp src/render/camera.cpp src/render/lighting.cpp src/render/offline.cpp src/render/renderer.cpp src/render/renderer_parts.cpp src/render/image_io.cpp src/render/stb.cpp)
+add_library(voxeler_render STATIC ${embedded} src/render/atmosphere.cpp src/render/camera.cpp src/render/lighting.cpp src/render/offline.cpp src/render/renderer.cpp src/render/renderer_parts.cpp src/render/image_io.cpp src/render/stb.cpp src/render/work_cost.cpp)
 target_include_directories(voxeler_render PRIVATE shaders ${CMAKE_BINARY_DIR}/embedded)
 target_include_directories(voxeler_render SYSTEM PRIVATE ${stb_SOURCE_DIR})
 set_source_files_properties(src/render/stb.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")

@@ -10,6 +10,7 @@
 #include "core/errors.hpp"
 #include "framing.hpp"
 #include "render/image_io.hpp"
+#include "render/work_cost.hpp"
 
 namespace vxl::mcp {
 namespace {
@@ -17,12 +18,26 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr std::chrono::seconds kLongest{30};  // clients often give up after a minute
-constexpr int kParts = 8;                     // of a sample, so that a slow one does not keep the graphics chip for too long
+constexpr double kPartTime = 0.1;             // in seconds, so that a slow sample does not keep the graphics chip from others
 
-void trace_part(gpu::Device& device, Renderer& renderer, Picture& picture) {
-    renderer.trace(picture, (picture.size().y + kParts - 1) / kParts);
-    device.submit();
-}
+// Traces samples whole where they are fast enough, as every part of one has a cost of its own.
+class Tracer {
+public:
+    Tracer(gpu::Device& device, Renderer& renderer) : device_(device), renderer_(renderer) {}
+
+    void trace_part(Picture& picture) {
+        cost_.update();
+        const double width = picture.size().x, height = picture.size().y;
+        const int rows = static_cast<int>(std::min(cost_.pixels_in(kPartTime) / width, height));
+        const int done = renderer_.trace(picture, rows == picture.size().y ? rows : std::max(rows - rows % kTileRows, kTileRows));
+        cost_.add(done * width, device_.submit());
+    }
+
+private:
+    gpu::Device& device_;
+    Renderer& renderer_;
+    WorkCost cost_{50e-9};
+};
 
 Camera camera_on(const Document& doc, const Subject& subject, const Shot& shot, int views) {
     Camera camera;
@@ -76,8 +91,9 @@ Photo Photographer::take(const Document& doc, const Shot& shot) {
             renderer.set_scene(map, *doc.materials);
             Picture picture = renderer.create_picture(shot.width, shot.height);
             renderer.aim(picture, camera, settings);
+            Tracer tracer(device, renderer);
             const auto end = Clock::now() + kLongest;
-            while (picture.samples() < shot.samples && (picture.samples() == 0 || Clock::now() < end)) trace_part(device, renderer, picture);
+            while (picture.samples() < shot.samples && (picture.samples() == 0 || Clock::now() < end)) tracer.trace_part(picture);
             samples = picture.samples();
             renderer.draw_picture(target, picture, settings, true, Transparency::Keep);
         }
@@ -98,6 +114,7 @@ void Photographer::go_around(const Document& doc, const Turn& turn, const StopFl
         const auto target = device.create_texture({{shot.width, shot.height, 1}, gpu::Format::RGBA8, false, true});
         renderer.set_palette(doc.palette);
         Picture picture = renderer.create_picture(shot.width, shot.height);
+        Tracer tracer(device, renderer);
         std::optional<std::vector<Instance>> shown;
         for (size_t i = 0; i < pictures; ++i) {
             if (std::vector<Instance> now = flatten(doc, turn.frames[i]); now != shown) {
@@ -109,7 +126,7 @@ void Photographer::go_around(const Document& doc, const Turn& turn, const StopFl
             renderer.aim(picture, camera, settings);
             while (picture.samples() < shot.samples) {
                 go_on_unless(stop);
-                trace_part(device, renderer, picture);
+                tracer.trace_part(picture);
                 turn.on_progress((static_cast<double>(i) + static_cast<double>(picture.samples()) / shot.samples) / static_cast<double>(pictures));
             }
             renderer.draw_picture(target, picture, settings, true, Transparency::Keep);

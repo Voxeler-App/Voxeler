@@ -1,30 +1,11 @@
 #pragma once
 
-#include <deque>
 #include <optional>
 
 #include "render/renderer.hpp"
+#include "render/work_cost.hpp"
 
 namespace vxl {
-
-// What one kind of GPU work takes per pixel, learned from the work itself.
-class WorkCost {
-public:
-    explicit WorkCost(double seconds_per_pixel) : seconds_(seconds_per_pixel) {}
-    void add(double pixels, gpu::WorkTime time);
-    // Takes in what has finished since the last call.
-    void update();
-    double of(double pixels) const { return pixels * seconds_; }
-    double pixels_in(double seconds) const { return seconds / seconds_; }
-
-private:
-    struct Work {
-        double pixels = 0.0;
-        gpu::WorkTime time;
-    };
-    std::deque<Work> running_;
-    double seconds_;
-};
 
 // Shows a picture that gets clearer while nothing moves, within the time the GPU has for each frame.
 class LiveRender {
@@ -48,6 +29,7 @@ public:
     void forget_shown() { shown_.reset(); }
 
 private:
+    static constexpr double kVisibleGain = 0.125;
     struct Shown {
         const gpu::Texture* target;
         int take, samples;
@@ -59,9 +41,9 @@ private:
     double picture_cost(Vec3i size) const;
     Vec3i preview_size(Vec3i full) const;
     void trace(Picture& picture, double pixels, int samples);
-    bool is_outdated(const Shown& next, int wanted) const;
-    // Skips pictures that would look the same. Returns the GPU time it takes.
-    double draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, int wanted, bool denoise);
+    bool is_outdated(const Shown& next, int wanted, double gain) const;
+    // Skips pictures with hardly more samples than the one shown, by a gain of so many times as many. Returns the GPU time it takes.
+    double draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, int wanted, bool denoise, double gain = kVisibleGain);
 
     gpu::Device& device_;
     Renderer& renderer_;
