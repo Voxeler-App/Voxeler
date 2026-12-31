@@ -1,0 +1,16 @@
+# Imports a scene in a new project, and looks at the result.
+file(REMOVE_RECURSE ${FOLDER})
+file(COPY ${CMAKE_CURRENT_LIST_DIR}/ DESTINATION ${FOLDER} PATTERN run.cmake EXCLUDE)
+file(COPY ${ADDONS} DESTINATION ${FOLDER})
+execute_process(COMMAND ${SCENE_WRITER} ${FOLDER}/block.vxlr COMMAND_ERROR_IS_FATAL ANY)
+# The first start only finds the plugin.
+foreach(start RANGE 1 2)
+  execute_process(COMMAND ${GODOT} --headless --path ${FOLDER} --import OUTPUT_VARIABLE told ERROR_VARIABLE told RESULT_VARIABLE failed)
+  if(failed OR told MATCHES "ERROR")
+    message(FATAL_ERROR "${told}")
+  endif()
+endforeach()
+execute_process(COMMAND ${GODOT} --headless --path ${FOLDER} -s check.gd RESULT_VARIABLE failed)
+if(failed)
+  message(FATAL_ERROR "the imported scene is wrong")
+endif()

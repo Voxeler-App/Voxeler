@@ -18,3 +18,5 @@ Blender's licence and those of the libraries inside it are in `blender/`. The ot
 The scripts Voxeler gives to the renderers are under the MIT licence.
 
 Inside Voxeler itself: Dear ImGui (MIT), GLFW (zlib), stb (MIT or public domain). Their licences are here too.
+
+Inside the plugin for Godot: godot-cpp (MIT). Its licence is here and beside the plugin.

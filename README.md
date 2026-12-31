@@ -141,6 +141,22 @@ File > Export > For games. Shows the result before saving.
 
 Levels are nodes named `_LOD0`, `_LOD1` and so on. How they are grouped depends on the engine's importer.
 
+## Godot
+
+The plugin turns `.vxlr` files in a project into scenes, and does so again whenever a file changes. It needs Godot 4.7 or later, on macOS for now.
+
+    cmake -S . -B build -DVOXELER_GODOT=ON
+    cmake --build build --target voxeler_godot
+
+Copy `build/godot/addons` into the project while its editor is open. If it was closed, open the project twice: the first start only finds the plugin.
+Then put `.vxlr` files anywhere in the project and drag them into a scene.
+
+- Each object is a `MeshInstance3D` with its name. Copies share a mesh. Groups are not kept.
+- Levels of detail are in the mesh, and Godot switches between them by itself. One set of textures for the whole file.
+- An `AnimationPlayer` holds the animation, called `animation`, when something moves or changes its voxels.
+- The Import tab has the size of a voxel, pivot, detail, levels, pixels per voxel, one mesh or separate objects, and the speed of the animation (0 is that of the scene).
+- Games do not need the plugin. Leave `addons/voxeler/*` out when exporting one, or Godot warns that the plugin has no version for games.
+
 ## Assistants
 
 `voxeler_mcp` lets an AI assistant build and change scenes, over the Model Context Protocol. It needs no window, and works on files, not on

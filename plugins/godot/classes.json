@@ -1,0 +1,7 @@
+{
+  "enabled_classes": [
+    "Animation", "AnimationLibrary",
+    "AnimationPlayer", "ArrayMesh", "EditorImportPlugin", "EditorPlugin", "FileAccess", "Image", "ImageTexture",
+    "MeshInstance3D", "OS", "PackedScene", "ResourceSaver", "StandardMaterial3D"
+  ]
+}

@@ -89,12 +89,20 @@ static void refuse(const unsigned char* bytes, size_t size, VxlOptions options, 
     vxl_close(scene);
 }
 
-int main(void) {
+/* With a name, the scene is only written there, for tests of the plugins. */
+static int write_scene(const char* name, const unsigned char* bytes, size_t size) {
+    FILE* file = fopen(name, "wb");
+    const int fine = file && fwrite(bytes, 1, size, file) == size;
+    return !(file && fclose(file) == 0 && fine);
+}
+
+int main(int argc, char** argv) {
     const size_t size = test_scene(NULL, 0);
     unsigned char* bytes = malloc(size);
     VxlOptions options = vxl_usual_options(), wrong = options;
     VxlScene* scene;
     if (!bytes || test_scene(bytes, size) != size) return 1;
+    if (argc > 1) return write_scene(argv[1], bytes, size);
     options.voxel_size = 0.5f;
     scene = vxl_open(bytes, size, &options);
     if (!scene) return printf("%s\n", vxl_problem()), 1;
