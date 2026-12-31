@@ -496,6 +496,7 @@ VoxelModel run_script(const Script& script, const VoxelModel& model, const Voxel
                     if (color != 0 || out.at(p) != 0) write.set(p, color);
                 }
     }
+    for (const PlacedBlock& b : blocks_of(out)) out.drop_if_empty(b.at);
     return out;
 }
 

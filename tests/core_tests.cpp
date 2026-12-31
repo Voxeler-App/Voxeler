@@ -16,6 +16,7 @@
 #include "core/parallel.hpp"
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
+#include "core/script.hpp"
 #include "core/stamp.hpp"
 #include "core/tags.hpp"
 #include "core/tiles.hpp"
@@ -343,7 +344,6 @@ TEST_CASE("a large object only takes the memory of its voxels") {
     CHECK(copy.at({2000, 1000, 300}) == 3);
     CHECK(m.at({2001, 1000, 300}) == 0);
     CHECK(copy != m);
-    // Rubbed out again it is the same, though some of its blocks are empty now.
     CHECK(erase(copy, std::array{colored({box_between({2001, 1000, 300}, {2010, 1000, 300})}, 1)}) == m);
     const VoxelModel turned = transformed(m, quarter_turn(1));
     CHECK(turned.size() == Vec3i{512, 4096, 4096});
@@ -353,6 +353,16 @@ TEST_CASE("a large object only takes the memory of its voxels") {
     CHECK_FALSE(content_bounds(eroded(m, 1)));
     CHECK(greedy_mesh(m).size() == 18);
     CHECK_THROWS_AS(solid({1100, 1100, 1100}, 1), InvalidArgument);
+}
+
+TEST_CASE("blocks that lose all their voxels free their memory") {
+    const VoxelModel full = solid({64, 64, 64}, 1), empty(full.size());
+    CHECK(erase(full, std::array{colored({full.box()}, 1)}).bytes() == empty.bytes());
+    CHECK(without_marked(full, full).bytes() == empty.bytes());
+    CHECK(color_marks(full, 2).bytes() == empty.bytes());
+    CHECK(run_script(compile_script("0"), full, nullptr, {}).bytes() == empty.bytes());
+    CHECK(blocks_of(hollowed(full)).size() == 64 - 8);
+    CHECK(blocks_of(erase(full, std::array{colored({{{}, {64, 64, 40}}}, 1)})).size() == 32);
 }
 
 TEST_CASE("objects larger than a .vox model are saved in tiles and come back whole") {

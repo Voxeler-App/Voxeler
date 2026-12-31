@@ -64,6 +64,7 @@ VoxelModel printed(const VoxelModel& model, std::span<const Print> prints, bool 
                             if (++at.x == size.x) at.x = 0;
                         }
                     }
+                out.drop_if_empty(b);
             });
         }
     }

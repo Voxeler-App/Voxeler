@@ -164,8 +164,11 @@ VoxelModel hollowed(const VoxelModel& model) {
         });
     });
     VoxelModel out = model;
-    for (size_t i = 0; i < blocks.size(); ++i)
-        if (left[i] != *blocks[i].cells) out.edit_block(blocks[i].at) = left[i];
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        if (left[i] == *blocks[i].cells) continue;
+        out.edit_block(blocks[i].at) = left[i];
+        out.drop_if_empty(blocks[i].at);
+    }
     return out;
 }
 
@@ -273,6 +276,7 @@ VoxelModel remapped(const VoxelModel& model, const std::array<uint8_t, 256>& map
     for (const PlacedBlock& b : blocks_of(model)) {
         if (std::all_of(b.cells->begin(), b.cells->end(), [&](uint8_t c) { return map[c] == c; })) continue;
         for (uint8_t& c : out.edit_block(b.at)) c = map[c];
+        out.drop_if_empty(b.at);
     }
     return out;
 }

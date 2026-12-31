@@ -46,7 +46,7 @@ public:
         if (at(p) != color) edit_block(block_of(p))[cell_in_block(p)] = color;
     }
 
-    // Null when it was never filled.
+    // Null when nothing is in it.
     const Block* block(Vec3i b) const {
         const Chunk* chunk = chunks_[chunk_index(b)].get();
         return chunk ? (*chunk)[slot(b)].get() : nullptr;
@@ -55,6 +55,8 @@ public:
     Block& edit_block(Vec3i b);
     // Takes over a block of another model without copying it. It must be empty past the end of this one.
     void share_block(Vec3i b, const VoxelModel& from, Vec3i source);
+    // To call after taking cells out of a block. Frees it when none are left.
+    void drop_if_empty(Vec3i b);
 
     size_t bytes() const;
     // Leaves out what the other one has in the same place.
@@ -83,7 +85,7 @@ struct PlacedBlock {
     Vec3i at;
     const Block* cells;
 };
-// Those that were ever filled, along x, then y, then z.
+// Those with something in them, along x, then y, then z.
 std::vector<PlacedBlock> blocks_of(const VoxelModel& model);
 // The same, for some layers.
 std::vector<PlacedBlock> blocks_of(const VoxelModel& model, int low_z, int high_z);

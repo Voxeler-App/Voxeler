@@ -61,6 +61,14 @@ void VoxelModel::share_block(Vec3i b, const VoxelModel& from, Vec3i source) {
     place = shared;
 }
 
+void VoxelModel::drop_if_empty(Vec3i b) {
+    if (!block(b) || !same_cells(block(b), nullptr)) return;
+    place_of(b) = nullptr;
+    --filled_;
+    std::shared_ptr<Chunk>& chunk = chunks_[chunk_index(b)];
+    if (std::all_of(chunk->begin(), chunk->end(), [](const std::shared_ptr<Block>& left) { return !left; })) chunk = nullptr;
+}
+
 size_t VoxelModel::bytes() const {
     const auto missing = std::count(chunks_.begin(), chunks_.end(), nullptr);
     return filled_ * sizeof(Block) + (chunks_.size() - static_cast<size_t>(missing)) * sizeof(Chunk) + chunks_.size() * sizeof(chunks_[0]);

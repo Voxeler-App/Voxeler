@@ -60,6 +60,7 @@ VoxelModel with_marked(VoxelModel onto, const VoxelModel& model, const VoxelMode
         Block& to = onto.edit_block(m.at);
         for (size_t i = 0; i < colors.size(); ++i)
             if ((*m.cells)[i] && colors[i]) to[i] = change(colors[i]);
+        onto.drop_if_empty(m.at);
     }
     return onto;
 }
