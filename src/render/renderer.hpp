@@ -21,7 +21,7 @@ struct EditViewOptions {
     bool show_edges = true;
     Vec3f background{0.11f, 0.12f, 0.14f};
     float fade_surroundings = 0.0f;  // 0..1
-    std::optional<WorkPlane> plane;
+    std::optional<WorkPlane> plane{};
     friend bool operator==(const EditViewOptions&, const EditViewOptions&) = default;
 };
 // Where the edited model stands in the scene.

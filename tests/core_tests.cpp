@@ -827,24 +827,24 @@ TEST_CASE("positions of nested groups in a file may not add up too far") {
         for (int i = 1; i <= groups; ++i) std::get<TransformNode>(d.nodes.at(nodes[static_cast<size_t>(i)])).keys[0].transform.translation = each;
         return d;
     };
-    const Document near = nested(16, {0, 0, -kMaxPosition / 16});
-    CHECK(survives_files(near));
+    const Document close = nested(16, {0, 0, -kMaxPosition / 16});
+    CHECK(survives_files(close));
     CHECK_THROWS_AS(read_vox(write_vox(nested(17, {0, 0, -kMaxPosition / 16}))), VoxFormatError);
     CHECK_THROWS_AS(read_vox(write_vox(nested(120, {kMaxPosition, 0, 0}))), VoxFormatError);
     CHECK_THROWS_AS(read_vxlr(write_vxlr(nested(17, {0, 0, -kMaxPosition / 16}))), VoxFormatError);
 }
 
 TEST_CASE("whatever an edit makes can be saved and opened again") {
-        const Document small = with_model(new_document({1, 1, 1}), 0, solid({1, 1, 1}, 1)), large = with_model(small, 0, solid({300, 1, 1}, 1));
-    for (const Document& d : {small, large}) {
-        const Document far = moved_nodes(d, std::array{2}, 0, {-kMaxPosition, kMaxPosition, 0});
-        CHECK(survives_files(far));
-        CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {0, 1, 0}), SceneError);
-        CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 0}), SceneError);
-        CHECK_THROWS_AS(turned_nodes(far, std::array{2}, 0, quarter_turn(2), {2 * kMaxPosition, 0, 0}), SceneError);
+        const Document little = with_model(new_document({1, 1, 1}), 0, solid({1, 1, 1}, 1)), large = with_model(little, 0, solid({300, 1, 1}, 1));
+    for (const Document& d : {little, large}) {
+        const Document distant = moved_nodes(d, std::array{2}, 0, {-kMaxPosition, kMaxPosition, 0});
+        CHECK(survives_files(distant));
+        CHECK_THROWS_AS(moved_nodes(distant, std::array{2}, 0, {0, 1, 0}), SceneError);
+        CHECK_THROWS_AS(moved_nodes(distant, std::array{2}, 0, {std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 0}), SceneError);
+        CHECK_THROWS_AS(turned_nodes(distant, std::array{2}, 0, quarter_turn(2), {2 * kMaxPosition, 0, 0}), SceneError);
         CHECK_THROWS_AS(add_instance(d, VoxelModel({1, 1, 1}), {0, 0, kMaxPosition + 1}), SceneError);
-        CHECK_THROWS_AS(duplicate_linked(far, 2, 0, {0, 1, 0}), SceneError);
-        const Added outside = group_nodes(far, std::array{2});
+        CHECK_THROWS_AS(duplicate_linked(distant, 2, 0, {0, 1, 0}), SceneError);
+        const Added outside = group_nodes(distant, std::array{2});
         CHECK_THROWS_AS(moved_nodes(outside.doc, std::array{outside.node}, 0, {0, 1, 0}), SceneError);
 
         Document deep = d;
@@ -861,19 +861,19 @@ TEST_CASE("whatever an edit makes can be saved and opened again") {
         CHECK(survives_files(deep));
         CHECK_THROWS_AS(with_scene(d, deep, "deep"), SceneError);
     }
-    CHECK_THROWS_AS(with_transform_key(small, 2, kMaxFrame + 1), InvalidArgument);
+    CHECK_THROWS_AS(with_transform_key(little, 2, kMaxFrame + 1), InvalidArgument);
 
-    Document wide = small;
+    Document wide = little;
     for (int i = 0; i < 32; ++i) wide = add_instance(wide, VoxelModel({4096, 4096, 2048}), {}).doc;
     CHECK(survives_files(wide));
     CHECK_THROWS_AS(write_vox(add_instance(wide, VoxelModel({4096, 4096, 2048}), {}).doc), VoxFormatError);
 
-    Document high = small;
+    Document high = little;
     high.nodes[1 << 24] = high.nodes.at(3);
     std::get<TransformNode>(high.nodes.at(2)).child = 1 << 24;
     high.nodes.erase(3);
     CHECK(survives_files(high));
-    CHECK(flatten(read_vox(write_vox(add_instance(high, VoxelModel({2, 2, 2}), {5, 6, 7}).doc)), 0) == flatten(add_instance(small, VoxelModel({2, 2, 2}), {5, 6, 7}).doc, 0));
+    CHECK(flatten(read_vox(write_vox(add_instance(high, VoxelModel({2, 2, 2}), {5, 6, 7}).doc)), 0) == flatten(add_instance(little, VoxelModel({2, 2, 2}), {5, 6, 7}).doc, 0));
 }
 
 TEST_CASE("tags are added, renamed, joined and removed") {
@@ -1142,14 +1142,14 @@ TEST_CASE("baked scene matches every instance under every rotation") {
 
 TEST_CASE("wide scenes keep their shape, until they have too many bricks") {
     const VoxelModel one = solid({1, 1, 1}, 5);
-    const Document near = with_model(new_document({1, 1, 1}), 0, one);
+    const Document close = with_model(new_document({1, 1, 1}), 0, one);
     const auto baked = [](const Document& d) { return brickmap_of_instances(d, flatten(d, 0)); };
     // Wider than a texture can be, but files hold it.
-    CHECK(baked(add_instance(near, one, {99999, 0, 0}).doc).bricks == Vec3i{12500, 1, 1});
-    CHECK_THROWS_AS(baked(add_instance(near, one, {99999, 99999, 0}).doc), InvalidArgument);
+    CHECK(baked(add_instance(close, one, {99999, 0, 0}).doc).bricks == Vec3i{12500, 1, 1});
+    CHECK_THROWS_AS(baked(add_instance(close, one, {99999, 99999, 0}).doc), InvalidArgument);
     // In 64 bits, the number of bricks between these starts over and looks small.
     const Vec3i bricks{3256315, 3369209, 1681378};
-    Document distant = near;
+    Document distant = close;
     for (const Vec3i b : {Vec3i{}, Vec3i{2542169, 3, 0}, bricks - Vec3i{1, 1, 1}}) distant = add_instance(distant, one, (b - bricks / 2) * kBrickSize).doc;
     CHECK_THROWS_AS(baked(read_vox(write_vox(distant))), InvalidArgument);
 }

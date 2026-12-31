@@ -318,12 +318,12 @@ void App::export_game(GameWindow::Save format) {
     std::vector<std::filesystem::path> others{material, color};
     if (glows) others.push_back(glow);
     confirm_replace(others, [=, this] {
-        const GameTextures& t = games_.textures();
+        const GameTextures& textures = games_.textures();
         const ObjFiles files = game_obj(games_.model(), to_utf8(material.filename()), to_utf8(color.filename()), glows ? to_utf8(glow.filename()) : "", games_.voxel_size());
         write_text(*path, files.model);
         write_text(material, files.material);
-        write_image(color, t.color);
-        if (glows) write_image(glow, t.glow);
+        write_image(color, textures.color);
+        if (glows) write_image(glow, textures.glow);
     });
 }
 

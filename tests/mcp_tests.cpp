@@ -761,11 +761,11 @@ TEST_CASE("a picture can show one object only, and be zoomed") {
         write_file(d.folder.path / "shown.png", picture(d.scene, std::move(more)));
         return read_image(d.folder.path / "shown.png");
     };
-    const Image close = image({}), far = image({{"width", 128}, {"height", 128}, {"zoom", 0.5}});
-    REQUIRE(far.width == 128);
+    const Image close = image({}), distant = image({{"width", 128}, {"height", 128}, {"zoom", 0.5}});
+    REQUIRE(distant.width == 128);
     int off = 0;
     for (size_t y = 0; y < 64; ++y)
-        for (size_t x = 0; x < 64; ++x) off = std::max(off, std::abs(close.pixels[y * 64 + x].r - far.pixels[(y + 32) * 128 + x + 32].r));
+        for (size_t x = 0; x < 64; ++x) off = std::max(off, std::abs(close.pixels[y * 64 + x].r - distant.pixels[(y + 32) * 128 + x + 32].r));
     CHECK(off <= 2);
 }
 

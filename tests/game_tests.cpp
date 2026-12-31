@@ -184,20 +184,20 @@ TEST_CASE("pieces of the texture do not overlap") {
     check_no_overlap(unwrap(sources, 3, kNever));
 
     // Most of this box has no voxel near it that could give it a color.
-    const std::array far{TextureSource{around(solid({14, 14, 14}, 1)), &one, every_color()}};
-    check_no_overlap(unwrap(far, 1, kNever));
+    const std::array distant{TextureSource{around(solid({14, 14, 14}, 1)), &one, every_color()}};
+    check_no_overlap(unwrap(distant, 1, kNever));
 }
 
-TEST_CASE("objects far from the middle of the world keep their shape") {
+TEST_CASE("objects distant from the middle of the world keep their shape") {
     const VoxelModel m = noise(6, 0.6, 4);
     const auto scene_of = [&](std::vector<Vec3i> places) {
         Document doc = remove_nodes(new_document({1, 1, 1}), std::vector<int>{2});
         for (const Vec3i at : places) doc = add_instance(doc, m, at).doc;
         return doc;
     };
-    const Document near = scene_of({{3, 3, 0}}), far = scene_of({{16777216, -16777213, 0}});
+    const Document close = scene_of({{3, 3, 0}}), distant = scene_of({{16777216, -16777213, 0}});
     for (const bool separate : {false, true}) {
-        const GameModel a = game_model(near, 0, {.separate = separate}, kNever), b = game_model(far, 0, {.separate = separate}, kNever);
+        const GameModel a = game_model(close, 0, {.separate = separate}, kNever), b = game_model(distant, 0, {.separate = separate}, kNever);
         CHECK(a.objects[0].levels[0].solid.points == b.objects[0].levels[0].solid.points);
         CHECK(a.colors == b.colors);
     }
@@ -263,10 +263,10 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
 
     // The scene shows the same, whatever the points are counted from.
     const auto lowest = [](const GameModel& model) {
-        Vec3f low{1e9f, 1e9f, 1e9f};
+        Vec3f lowest_point{1e9f, 1e9f, 1e9f};
         for (const GameObject::Place& place : model.objects[0].places)
-            for (const Vec3f p : model.objects[0].levels[0].solid.points) low = min(low, p + place.stands[0].at);
-        return low;
+            for (const Vec3f p : model.objects[0].levels[0].solid.points) lowest_point = min(lowest_point, p + place.stands[0].at);
+        return lowest_point;
     };
     const GameModel centered = with_pivot(apart, Pivot::Center), as_in_scene = with_pivot(apart, Pivot::Scene);
     CHECK(centered.objects[0].places[0].stands[0].at - apart.objects[0].places[0].stands[0].at == Vec3f{0.0f, 0.0f, 3.0f});
