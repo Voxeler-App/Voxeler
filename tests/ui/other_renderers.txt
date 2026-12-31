@@ -39,6 +39,7 @@ expect error no
 move 50% 20%
 frames 20
 expect resting yes
+expect drawing no
 shot shown.png
 dialog first.png
 press Save image...
@@ -46,6 +47,8 @@ expect exporting no
 exists first.png
 set Exposure = 0.5
 frames 2
+shot shown_darker.png
+different shown.png shown_darker.png
 dialog darker.png
 press Save image...
 expect exporting no

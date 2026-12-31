@@ -5,7 +5,7 @@
 //   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | fingers Y X (on a trackpad) | pinch SCALE | remember_view (for "expect moved": no, turned, aside, closer, away) | sign KEY TEXT (on the user's keyboard) | break_gpu (the next command fails, and all textures are damaged) | wait SECONDS | quit | setting NAME TEXT (for the next restart) | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
-//     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
+//     undo|mode|tool (its kind)|holding (its name)|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)|drawing (the last frame drew the view)
 // X and Y are window units, or percentages of the view ("50% 40%") or of the widget.
 // "@/" at the start of a path is the folder of the script.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
@@ -84,6 +84,8 @@ public:
             if (const gpu::TexturePtr texture = known.lock()) real_->upload_all(texture, std::vector(gpu::texture_bytes(texture->desc()), std::byte{0x3f}));
     }
 
+    int passes() const { return passes_; }
+
     gpu::TexturePtr create_texture(const gpu::TextureDesc& desc) override {
         gpu::TexturePtr texture = real_->create_texture(desc);
         textures_.push_back(texture);
@@ -95,6 +97,7 @@ public:
     void draw_fullscreen(std::span<const gpu::TexturePtr> targets, const gpu::Pipeline& pipeline, std::span<const gpu::TexturePtr> inputs,
                          std::span<const std::byte> uniforms, std::optional<gpu::Rows> rows) override {
         working().draw_fullscreen(targets, pipeline, inputs, uniforms, rows);
+        ++passes_;
     }
     void draw_ui(const gpu::TexturePtr& target, const gpu::Pipeline& pipeline, const gpu::UiDraw& draw) override { working().draw_ui(target, pipeline, draw); }
     gpu::WorkTime submit() override { return real_->submit(); }
@@ -115,6 +118,7 @@ private:
     std::unique_ptr<gpu::Device> real_ = gpu::create_offscreen_device();
     std::vector<std::weak_ptr<gpu::Texture>> textures_;
     bool broken_ = false;
+    int passes_ = 0;
 };
 
 class Replay {
@@ -351,7 +355,9 @@ private:
         target_ = device_.create_texture({{pixels(w), pixels(h), 1}, device_.backbuffer_format(), false, true});
     }
     void draw() {
+        const int before = device_.passes();
         wants_more_ = app_->frame(target_, info_);
+        drew_view_ = device_.passes() > before;
         ++frames_;
         device_.submit();
     }
@@ -449,6 +455,7 @@ private:
         }
         if (what == "alone") return e.alone() ? "yes" : "no";
         if (what == "resting") return wants_more_ ? "no" : "yes";
+        if (what == "drawing") return drew_view_ ? "yes" : "no";
         if (what == "exporting") return app_->exporting() ? "yes" : "no";
         if (what == "swatch") {
             const Rgba c = e.document().palette[e.brush.color];
@@ -465,7 +472,7 @@ private:
     platform::FrameInfo info_;
     CameraFrame before_{};
     int frames_ = 0;
-    bool wants_more_ = false;
+    bool wants_more_ = false, drew_view_ = false;
 };
 
 }  // namespace

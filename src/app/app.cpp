@@ -382,11 +382,7 @@ void App::draw_render() {
     if (exporting_) return continue_export(settings);
     Camera camera = picture_camera();
     camera.yaw += kTurn * static_cast<float>(turned_);
-    if (made_ && renderer_.still_shows(*made_, camera, settings)) {
-        live_.forget_shown();
-        renderer_.draw_picture(view_texture_, *made_, settings, denoise_, Transparency::Checkerboard);
-        return;
-    }
+    if (made_ && renderer_.still_shows(*made_, camera, settings)) return live_.show_finished(view_texture_, *made_, settings, denoise_);
     made_.reset();
     const Vec3i size{std::max(1, static_cast<int>(view_size_.x)), std::max(1, static_cast<int>(view_size_.y)), 1};
     refining_ = live_.show(view_texture_, size, camera, settings, max_samples_, denoise_);

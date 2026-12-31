@@ -39,6 +39,9 @@ public:
     // What a picture will take, going by the work so far.
     double seconds_for(Vec3i size, int samples) const;
 
+    // Shows a finished picture.
+    void show_finished(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, bool denoise) { draw(target, picture, settings, picture.samples(), denoise); }
+
     // Works on a picture to be saved, in longer steps, and shows how far it is.
     void advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, int samples, bool denoise);
     // Something else was drawn to the target.
