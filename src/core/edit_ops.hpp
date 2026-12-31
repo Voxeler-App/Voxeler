@@ -7,7 +7,7 @@
 
 namespace vxl {
 
-// Voxels lifted out of a model.
+// Voxels, and where they start in the cells of a model.
 struct Patch {
     Vec3i origin;
     VoxelModel voxels;
@@ -24,6 +24,8 @@ Rotation turn_from_up(Vec3i normal);
 Rotation turn_onto_face(Vec3i normal);
 VoxelModel shifted_wrapping(const VoxelModel& model, Vec3i delta);
 VoxelModel resized(const VoxelModel& model, Vec3i size, Vec3i content_offset);
+// Grown so that these cells fit as well, as far as a model can.
+Patch with_room(Patch patch, const Box& cells);
 VoxelModel fitted(const VoxelModel& model);
 VoxelModel hollowed(const VoxelModel& model);
 // Nearest voxel, any size.

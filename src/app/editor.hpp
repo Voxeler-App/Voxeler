@@ -72,6 +72,8 @@ public:
 
     Mode mode = Mode::Sculpt;
     BrushSettings brush;
+    // What a brush can build on where there are no voxels: the walls of the edited object, and the ground of the scene.
+    bool walls = true, ground = true;
     int frame() const { return frame_; }
     void set_frame(int frame);
 
@@ -162,7 +164,10 @@ public:
 private:
     struct Stroke {
         Tool tool;
+        // The object before the stroke. All cells below are its cells, also when it grows.
         ModelPtr base;
+        Instance placed;
+        ModelPtr selection;
         Vec3i start;
         Vec3i normal;
         // The last surface pointed at, for shapes that run from corner to corner.
@@ -171,14 +176,18 @@ private:
         std::optional<Boxes> surface{};  // for the face and region tools
         Boxes shape{};
         std::vector<Vec3i> trail{};  // where the pen or stamp has been
-        ModelPtr result{};
+        std::optional<Patch> result{};
         std::optional<VoxelModel> marks{};  // the cells a script may change
         Vec3i moved{};
+        Vec3i low{};  // of the object with the moved voxels, in the background
+        bool on_ground = false;
+        Box room{};
     };
     struct Floating {
         ModelPtr result;
         ModelPtr background;
         Patch patch;
+        Vec3i low{};  // where the result starts in the background
     };
 
     // What a ray meets first: a place to work in the edited model, or another object.
@@ -187,7 +196,15 @@ private:
         std::optional<int> other;
     };
     Aim aim(const VoxelModel& model, const Ray& ray) const;
-    Ray to_model(const Ray& ray) const { return model_ray(*active_, model().size(), ray); }
+    // Before the stroke, if there is one.
+    const Instance& placed() const { return stroke_ ? stroke_->placed : *active_; }
+    const VoxelModel& base() const { return stroke_ ? *stroke_->base : model(); }
+    Ray to_model(const Ray& ray) const { return model_ray(placed(), base().size(), ray); }
+    std::optional<VoxelHit> ground_under(const Ray& ray) const;
+    bool is_on_ground(const VoxelHit& hit) const;
+    Box room_around(const VoxelHit& hit) const;
+    // Whether the object gets larger where the brush or the moved voxels leave it.
+    bool grows() const { return growable_ && (brush.tool == Tool::Move || (is_brush(brush.tool) && brush.action == Action::Attach)); }
     Rotation scene_to_model() const { return active_->transform.rotation.transposed(); }
     Vec3i low_corner(Vec3i model_size) const;
     void replace_model(VoxelModel model, Vec3i old_cell, Vec3i new_cell);
@@ -195,7 +212,7 @@ private:
     void edit_as_seen(const std::function<VoxelModel(const VoxelModel&)>& edit);
     ModelPtr model_ptr() const { return document().models[static_cast<size_t>(active_model())]; }
     Vec3i brush_cell(const VoxelHit& hit) const;
-    // Where the ray crosses the layer of `through`, inside the model.
+    // Where the ray crosses the layer of `through`, inside the model unless that grows.
     Vec3i plane_cell(Vec3i through, Vec3i normal, const Ray& local) const;
     Boxes tip() const;
     bool grows_outward() const;
@@ -213,8 +230,10 @@ private:
     std::vector<Print> prints_at(std::span<const Vec3i> places, const Stroke& s) const;
     Print inked(Boxes boxes, Vec3i normal) const;
     Print stamped(Vec3i anchor, Vec3i normal) const;
-    VoxelModel brushed(Stroke& s, std::vector<Print> originals) const;
+    Patch brushed(Stroke& s, std::vector<Print> originals) const;
     void drag_selection(const Ray& ray);
+    // Shows the voxels where they are now, as a live edit. Returns where the object starts then, in the background.
+    Vec3i draft_floating(const Floating& f);
     void refresh_after_change();
     void find_active(int node);
     void follow_selection();
@@ -226,6 +245,7 @@ private:
     int frame_ = 0;
     std::optional<Instance> active_;
     std::vector<Instance> others_;
+    bool growable_ = false;
     bool alone_ = false;
     ModelPtr selection_;
     std::optional<Patch> clipboard_;

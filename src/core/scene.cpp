@@ -276,6 +276,14 @@ Document with_model(const Document& doc, int model, ModelPtr voxels) {
 }
 Document with_model(const Document& doc, int model, VoxelModel voxels) { return with_model(doc, model, std::make_shared<VoxelModel>(std::move(voxels))); }
 
+bool can_resize_in_place(const Document& doc, int model) {
+    return std::none_of(doc.nodes.begin(), doc.nodes.end(), [&](const auto& entry) {
+        const auto* shape = std::get_if<ShapeNode>(&entry.second);
+        const auto uses = [&](const ModelKey& k) { return k.model == model; };
+        return shape && std::any_of(shape->keys.begin(), shape->keys.end(), uses) && !std::all_of(shape->keys.begin(), shape->keys.end(), uses);
+    });
+}
+
 Document with_resized_model(const Document& doc, int model, VoxelModel voxels, Vec3i old_cell, Vec3i new_cell) {
     const Vec3i old_pivot = doc.models.at(static_cast<size_t>(model))->size() / 2;
     const Vec3i shift = (old_cell - old_pivot) - (new_cell - voxels.size() / 2);

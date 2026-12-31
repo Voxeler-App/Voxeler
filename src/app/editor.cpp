@@ -13,6 +13,9 @@ namespace {
 
 int axis_of(Vec3i normal) { return normal.x != 0 ? 0 : (normal.y != 0 ? 1 : 2); }
 
+// How steeply a ray must meet a surface to reach beyond the object on it.
+constexpr float kGrazing = 0.1f;
+
 bool leaves_trail(Tool tool) { return tool == Tool::Pen || tool == Tool::Stamp; }
 
 Boxes moved_boxes(Boxes boxes, Vec3i delta) {
@@ -69,6 +72,7 @@ void Editor::find_active(int node) {
             for (const Instance& i : instances)
                 if (i.visible && i.node != active_->node) others_.push_back(i);
     }
+    growable_ = active_ && can_resize_in_place(document(), active_model());
     if (active_node() != before) clear_selection();
 }
 
@@ -204,8 +208,8 @@ void Editor::nudge(Vec3i scene_delta) {
     if (!floating_) return;
     Floating next = *floating_;
     next.patch.origin = next.patch.origin + delta;
-    edit_model(pasted(*next.background, next.patch));
-    selection_ = std::make_shared<VoxelModel>(marks_under(next.patch, model().size()));
+    next.low = draft_floating(next);
+    commit_draft();
     next.result = model_ptr();
     floating_ = std::move(next);
 }
@@ -231,10 +235,20 @@ void Editor::cut() {
 
 void Editor::paste() {
     if (!clipboard_) return;
-    const ModelPtr background = model_ptr();
-    edit_model(pasted(*background, *clipboard_));
-    select(marks_under(*clipboard_, model().size()), Combine::Replace);
-    floating_ = Floating{model_ptr(), background, *clipboard_};
+    Floating next{nullptr, model_ptr(), *clipboard_};
+    next.low = draft_floating(next);
+    commit_draft();
+    next.result = model_ptr();
+    floating_ = std::move(next);
+}
+
+Vec3i Editor::draft_floating(const Floating& f) {
+    Patch room{{}, *f.background};
+    if (growable_) room = with_room(std::move(room), moved(f.patch.voxels.box(), f.patch.origin));
+    const Patch patch{f.patch.origin - room.origin, f.patch.voxels};
+    selection_ = std::make_shared<VoxelModel>(marks_under(patch, room.voxels.size()));
+    set_draft(with_resized_model(history_.current(), active_model(), pasted(room.voxels, patch), -f.low, -room.origin));
+    return room.origin;
 }
 
 // Sizes
@@ -317,11 +331,12 @@ Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
     if (editable) {
         const Ray local = to_model(ray);
         best.hit = raycast(m, local);
-        if (!best.hit && builds) {
+        if (!best.hit && builds && walls) {
             best.hit = raycast_far_wall(m.size(), local);
             // A wall hit is already the cell to fill. Step back so it reads like a hit on a voxel behind it.
             if (best.hit) best.hit->cell = best.hit->cell - best.hit->normal;
         }
+        if (!best.hit && builds && grows() && ground && (!stroke_ || stroke_->on_ground)) best.hit = ground_under(ray);
     }
     const auto near = pick_instance(document(), others_, ray);
     // The margin lets a floor win over a surface it rests on.
@@ -329,10 +344,41 @@ Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
     if (builds) {
         const Instance& i = near->instance;
         const Vec3i cell = world_cell(i, document().models[static_cast<size_t>(i.model)]->size(), near->voxel.cell);
-        const VoxelHit surface{model_cell(*active_, m.size(), cell), scene_to_model() * (i.transform.rotation * near->voxel.normal), near->voxel.distance};
+        const VoxelHit surface{model_cell(placed(), m.size(), cell), scene_to_model() * (i.transform.rotation * near->voxel.normal), near->voxel.distance};
         if (m.contains(surface.cell + surface.normal)) return {surface, std::nullopt};
     }
     return {std::nullopt, near->instance.node};
+}
+
+// Seen from above. Toward the horizon a pixel covers too much ground to aim.
+std::optional<VoxelHit> Editor::ground_under(const Ray& ray) const {
+    if (ray.origin.z <= 0.0f || ray.direction.z > -kGrazing) return std::nullopt;
+    const float t = -ray.origin.z / ray.direction.z;
+    Vec3i cell = floor_to_int(ray.origin + ray.direction * t);
+    cell.z = -1;
+    return VoxelHit{model_cell(placed(), base().size(), cell), scene_to_model() * Vec3i{0, 0, 1}, t};
+}
+
+bool Editor::is_on_ground(const VoxelHit& hit) const {
+    return active_->transform.rotation * hit.normal == Vec3i{0, 0, 1} && world_cell(*active_, model().size(), hit.cell).z == -1;
+}
+
+// As far as the object may grow in a stroke that starts here: not through the wall or ground it starts on, nor into the ground from above.
+Box Editor::room_around(const VoxelHit& hit) const {
+    const Vec3i size = model().size(), far = Vec3i{1, 1, 1} * (2 * kMaxModelSize);
+    Box room{-far, far};
+    const auto stop_at = [&](Vec3i cell, Vec3i away) {
+        const int axis = axis_of(away);
+        if (away[axis] > 0) room.lo[axis] = std::max(room.lo[axis], cell[axis] + 1);
+        else room.hi[axis] = std::min(room.hi[axis], cell[axis]);
+    };
+    if (!model().contains(hit.cell)) stop_at(hit.cell, hit.normal);
+    if (ground && instance_bounds(document(), *active_).lo.z >= 0) stop_at(model_cell(*active_, size, {0, 0, -1}), scene_to_model() * Vec3i{0, 0, 1});
+    const std::array<bool, 3> mirrored = mirror_axes();
+    const Box image{size - room.hi, size - room.lo};
+    for (int a = 0; a < 3; ++a)
+        if (mirrored[static_cast<size_t>(a)]) room.lo[a] = std::max(room.lo[a], image.lo[a]), room.hi[a] = std::min(room.hi[a], image.hi[a]);
+    return room;
 }
 
 std::optional<InstanceHit> Editor::pick(const Ray& ray) const {
@@ -356,9 +402,11 @@ Vec3i Editor::plane_cell(Vec3i through, Vec3i normal, const Ray& local) const {
     if (std::abs(local.direction[axis]) < 1e-4f) return through;
     const float t = (static_cast<float>(through[axis]) + 0.5f - local.origin[axis]) / local.direction[axis];
     if (t < 0.0f) return through;
-    Vec3i cell = clamp(floor_to_int(local.origin + local.direction * t), Vec3i{}, model().size() - Vec3i{1, 1, 1});
+    const Vec3i size = base().size();
+    Vec3i cell = floor_to_int(local.origin + local.direction * t);
     cell[axis] = through[axis];
-    return cell;
+    if (!grows()) return clamp(cell, Vec3i{}, size - Vec3i{1, 1, 1});
+    return base().contains(cell) || std::abs(local.direction[axis]) >= kGrazing ? cell : through;
 }
 
 // Around the origin. Even sizes are off center, so turn them with the object.
@@ -428,30 +476,39 @@ VoxelModel Editor::scripted(const VoxelModel& m, const VoxelModel* marks, int fr
 
 Print Editor::inked(Boxes boxes, Vec3i normal) const {
     const bool patterned = brush.fill == Fill::Pattern && (brush.action == Action::Attach || brush.action == Action::Paint);
-    return patterned ? Print{std::move(boxes), pattern(pattern_turn(normal))} : colored(std::move(boxes), brush.color);
+    if (!patterned) return colored(std::move(boxes), brush.color);
+    VoxelModel tile = pattern(pattern_turn(normal));
+    // Copies are counted from the origin of the scene, so they still line up once the object has grown.
+    const auto cell_at = [&](Vec3i scene_cell) { return model_cell(placed(), base().size(), scene_cell); };
+    const Vec3i corner = min(cell_at({}), cell_at(turned_size(tile.size(), placed().transform.rotation) - Vec3i{1, 1, 1}));
+    return {std::move(boxes), std::move(tile), corner};
 }
 
 Print Editor::stamped(Vec3i anchor, Vec3i normal) const {
     VoxelModel copy = pattern(pattern_turn(normal));
     const Vec3i corner = stamp_corner(anchor, normal, copy.size());
-    return {{moved(copy.box(), corner)}, std::move(copy), corner};
+    const auto drawn = content_bounds(copy);
+    return {drawn ? Boxes{moved(*drawn, corner)} : Boxes{}, std::move(copy), corner};
 }
 
 // Trails build on the result so far. Shapes start over.
-VoxelModel Editor::brushed(Stroke& s, std::vector<Print> originals) const {
+Patch Editor::brushed(Stroke& s, std::vector<Print> originals) const {
     const Vec3i size = s.base->size();
     std::vector<Print> prints;
     for (Print& p : originals)
         for (Print& image : with_mirrors(std::move(p), size, mirror_axes())) prints.push_back(std::move(image));
     const bool adds = leaves_trail(s.tool) && s.result;
-    const VoxelModel& onto = adds ? *s.result : *s.base;
+    Patch onto = adds ? *s.result : Patch{{}, *s.base};
     switch (brush.action) {
-        case Action::Attach: return attach(onto, prints);
-        case Action::Erase: return erase(onto, prints);
-        case Action::Paint: return paint(onto, prints);
+        case Action::Attach:
+            if (const auto reach = bounds_of(prints); reach && grows() && touches(*reach, s.room)) onto = with_room(std::move(onto), overlap(*reach, s.room));
+            for (Print& p : prints) p = moved(std::move(p), -onto.origin);
+            return {onto.origin, attach(onto.voxels, prints)};
+        case Action::Erase: return {{}, erase(onto.voxels, prints)};
+        case Action::Paint: return {{}, paint(onto.voxels, prints)};
         case Action::Script:
             s.marks = marked(adds ? *s.marks : VoxelModel(size), prints);
-            return scripted(*s.base, &*s.marks, frame_);
+            return {{}, scripted(*s.base, &*s.marks, frame_)};
     }
     throw InvalidArgument("unknown brush action");
 }
@@ -529,13 +586,15 @@ void Editor::begin_stroke(const Ray& ray) {
         if (!hit) return;
         if (!has_selection()) select_all();
         float_selection();
-        if (floating_) stroke_ = Stroke{brush.tool, model_ptr(), hit->cell, hit->normal, hit->cell, hit->normal};
+        if (floating_) stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, hit->cell, hit->normal, hit->cell, hit->normal};
         return;
     }
     const auto hit = aim(m, ray).hit;
     if (!hit) return;
     floating_.reset();
-    stroke_ = Stroke{brush.tool, model_ptr(), brush_cell(*hit), hit->normal, brush_cell(*hit), hit->normal};
+    stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, brush_cell(*hit), hit->normal, brush_cell(*hit), hit->normal};
+    stroke_->on_ground = is_on_ground(*hit);
+    stroke_->room = room_around(*hit);
     try {
         continue_stroke(ray);
     } catch (const std::exception&) {
@@ -545,13 +604,12 @@ void Editor::begin_stroke(const Ray& ray) {
 }
 
 void Editor::drag_selection(const Ray& ray) {
-    const Vec3i delta = plane_cell(stroke_->start, stroke_->normal, to_model(ray)) - stroke_->start;
+    const Vec3i delta = plane_cell(stroke_->start + stroke_->moved, stroke_->normal, to_model(ray)) - stroke_->start;
     if (delta == stroke_->moved) return;
     stroke_->moved = delta;
-    Patch patch = floating_->patch;
-    patch.origin = patch.origin + delta;
-    set_draft(with_model(history_.current(), active_model(), pasted(*floating_->background, patch)));
-    selection_ = std::make_shared<VoxelModel>(marks_under(patch, model().size()));
+    Floating next = *floating_;
+    next.patch.origin = next.patch.origin + delta;
+    stroke_->low = draft_floating(next);
 }
 
 void Editor::continue_stroke(const Ray& ray) { continue_stroke(std::span(&ray, 1)); }
@@ -564,7 +622,7 @@ void Editor::continue_stroke(std::span<const Ray> path) {
     if (leaves_trail(s.tool)) {
         const std::vector<Vec3i> places = follow(s, path);
         if (places.empty()) return;
-        s.result = std::make_shared<VoxelModel>(brushed(s, prints_at(places, s)));
+        s.result = brushed(s, prints_at(places, s));
     } else {
         if (s.tool == Tool::Box || s.tool == Tool::Line) {
             // Off the object, the end slides on along the surface it was on.
@@ -574,9 +632,11 @@ void Editor::continue_stroke(std::span<const Ray> path) {
         Boxes next = shape(s, ray);
         if (s.result && next == s.shape) return;
         s.shape = std::move(next);
-        s.result = std::make_shared<VoxelModel>(brushed(s, {inked(s.shape, s.normal)}));
+        s.result = brushed(s, {inked(s.shape, s.normal)});
     }
-    set_draft(with_model(history_.current(), active_model(), s.result));
+    const auto& [origin, voxels] = *s.result;
+    if (s.selection) selection_ = voxels.size() == s.base->size() ? s.selection : std::make_shared<VoxelModel>(resized(*s.selection, voxels.size(), -origin));
+    set_draft(with_resized_model(history_.current(), active_model(), voxels, {}, -origin));
 }
 
 void Editor::end_stroke() {
@@ -590,15 +650,15 @@ void Editor::end_stroke() {
     commit_draft();
     if (done.tool != Tool::Move) return;
     floating_->patch.origin = floating_->patch.origin + done.moved;
+    floating_->low = done.low;
     floating_->result = model_ptr();
 }
 
 void Editor::cancel_stroke() {
     if (!stroke_) return;
-    const bool moving = stroke_->tool == Tool::Move;
+    selection_ = stroke_->selection;
     stroke_.reset();
     cancel_draft();
-    if (moving) selection_ = std::make_shared<VoxelModel>(marks_under(floating_->patch, model().size()));
 }
 
 Editor::Hover Editor::hover(const Ray& ray) const {

@@ -114,6 +114,17 @@ VoxelModel resized(const VoxelModel& model, Vec3i size, Vec3i content_offset) {
     return out;
 }
 
+Patch with_room(Patch patch, const Box& cells) {
+    const Box now = moved(patch.voxels.box(), patch.origin);
+    Box grown = joined(now, cells);
+    for (int a = 0; a < 3; ++a) {
+        grown.lo[a] = std::max(grown.lo[a], now.hi[a] - kMaxModelSize);
+        grown.hi[a] = std::min(grown.hi[a], grown.lo[a] + kMaxModelSize);
+    }
+    if (grown == now) return patch;
+    return {grown.lo, resized(patch.voxels, grown.size(), now.lo - grown.lo)};
+}
+
 VoxelModel fitted(const VoxelModel& model) {
     const auto b = content_bounds(model);
     return b ? resized(model, b->size(), -b->lo) : model;

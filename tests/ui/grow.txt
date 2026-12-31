@@ -1,0 +1,24 @@
+# Drawing beyond the walls, on the ground of the scene, makes the object larger.
+size 1000 700
+expect size 32 32 32
+key B
+drag 0 45% 60% 80% 85%
+expect error no
+shot grown.png
+chord Command+Z
+expect size 32 32 32
+# With the walls and the ground hidden there is nothing to build on.
+press View
+press Walls
+press View
+press Ground
+frames 2
+shot bare.png
+drag 0 45% 60% 80% 85%
+expect size 32 32 32
+shot still_bare.png
+press View
+press Walls
+press View
+press Ground
+frames 2

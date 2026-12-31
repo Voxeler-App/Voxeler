@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -34,6 +35,8 @@ struct Print {
     Vec3i origin{};   // of one copy
 };
 Print colored(Boxes boxes, uint8_t color);
+Print moved(Print print, Vec3i delta);
+std::optional<Box> bounds_of(std::span<const Print> prints);
 // Adds the reflection across each enabled axis' mid-plane.
 std::vector<Print> with_mirrors(Print print, Vec3i model_size, std::array<bool, 3> axes);
 

@@ -138,6 +138,19 @@ Print colored(Boxes boxes, uint8_t color) {
     return print;
 }
 
+Print moved(Print print, Vec3i delta) {
+    for (Box& b : print.boxes) b = moved(b, delta);
+    print.origin = print.origin + delta;
+    return print;
+}
+
+std::optional<Box> bounds_of(std::span<const Print> prints) {
+    std::optional<Box> out;
+    for (const Print& p : prints)
+        for (const Box& b : p.boxes) out = joined(out, b);
+    return out;
+}
+
 std::vector<Print> with_mirrors(Print print, Vec3i model_size, std::array<bool, 3> axes) {
     std::vector<Print> out{std::move(print)};
     for (int a = 0; a < 3; ++a) {

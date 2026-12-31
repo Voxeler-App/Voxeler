@@ -598,10 +598,12 @@ TEST_CASE("a box runs from corner to corner") {
     stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f), down(8.5f, 12.5f)});
     spans({3, 9, 0}, {8, 12, 0});
     e.undo();
-    // Past the top of the wall it keeps its full height.
+    // Past the top of the wall the object grows. One that must not grow keeps its full height.
     stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 14.5f), along_y(8.5f, 40.5f)});
-    spans({3, 9, 0}, {8, 15, 15});
+    spans({3, 9, 0}, {8, 15, 40});
+    CHECK(e.model().size() == Vec3i{16, 16, 41});
     e.undo();
+    CHECK(e.model().size() == Vec3i{16, 16, 16});
     // More layers than the wall asks for, then fewer.
     e.brush.depth = 9;
     stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f)});
@@ -657,6 +659,134 @@ TEST_CASE("a failed stroke leaves nothing behind") {
     CHECK(count(e.model()) == 48);
     CHECK(e.hover(down(4.5f, 4.5f)).boxes.empty());
     CHECK(e.revision() >= revision);
+}
+
+TEST_CASE("drawing past the walls makes the object grow") {
+    Editor e = empty_editor();
+    e.brush.color = 5;
+    // On the ground beside it. Voxels keep their place in the scene.
+    stroke(e, {down(3.5f, 3.5f)});
+    stroke(e, {down(-4.5f, 20.5f)});
+    CHECK(scene_voxels(e) == Placed{{-5, -5, 0, 5}, {-13, 12, 0, 5}});
+    CHECK(e.model().size() == Vec3i{21, 21, 16});
+    e.undo();
+    CHECK(e.model().size() == Vec3i{16, 16, 16});
+    e.redo();
+    CHECK(scene_voxels(e) == Placed{{-5, -5, 0, 5}, {-13, 12, 0, 5}});
+    e.undo();
+
+    SUBCASE("in one stroke, that can be taken back") {
+        select_cells(e, {{3, 3, 0}});
+        const VoxelModel before = e.model();
+        e.brush.size = 3;
+        e.begin_stroke(down(8.5f, 8.5f));
+        for (const float x : {12.5f, 17.5f, 22.5f, -9.5f}) e.continue_stroke(down(x, 8.5f));
+        // Not into the ground.
+        CHECK(e.model().size() == Vec3i{24 + 11, 16, 16});
+        CHECK(count(e.model()) == 1 + 5 * 3 * 3 * 2);
+        CHECK(scene_voxels(e).contains({-5, -5, 0, 5}));
+        CHECK(e.selection_box() == box_between({-5, -5, 0}, {-5, -5, 0}));
+        e.cancel_stroke();
+        CHECK(e.model() == before);
+        CHECK(e.selection_box() == box_between({-5, -5, 0}, {-5, -5, 0}));
+    }
+    SUBCASE("mirrored on both sides alike") {
+        e.brush.mirror = {true, false, false};
+        stroke(e, {down(20.5f, 8.5f)});
+        CHECK(e.model().size() == Vec3i{26, 16, 16});
+        CHECK(scene_voxels(e) == Placed{{-5, -5, 0, 5}, {12, 0, 0, 5}, {-13, 0, 0, 5}});
+        stroke(e, {down(21.5f, 8.5f)});
+        CHECK(scene_voxels(e).size() == 5);
+        CHECK(scene_voxels(e).contains({-14, 0, 0, 5}));
+        // The mirror image does not go through a wall either.
+        e.brush.size = 3;
+        const Vec3i size = e.model().size();
+        stroke(e, {{{0.5f, 0.5f, 3.5f}, {1.0f, 0.0f, 0.0f}}});
+        CHECK(e.model().size() == size);
+    }
+    SUBCASE("turned, flipped and moved") {
+        e.turn_nodes(quarter_turn(2));
+        e.turn_nodes(reflection(0));
+        e.turn_nodes(quarter_turn(1));
+        e.move_nodes({3, 0, -e.selected_bounds()->lo.z});
+        Placed expected = scene_voxels(e);
+        e.brush.tool = Tool::Line;
+        stroke(e, {{{40.5f, 1.5f, 9.0f}, {0.0f, 0.0f, -1.0f}}, {{40.5f, -30.5f, 9.0f}, {0.0f, 0.0f, -1.0f}}});
+        for (int y = -31; y <= 1; ++y) expected.insert({40, y, 0, 5});
+        CHECK(scene_voxels(e) == expected);
+        CHECK(e.selected_bounds()->lo.z == 0);
+    }
+    SUBCASE("not where it was not meant to") {
+        // Toward the horizon, from below, with the ground hidden, or without adding voxels.
+        const Ray flat{{0.0f, 0.0f, 9.0f}, normalize(Vec3f{1.0f, 0.0f, -0.05f})}, below{{40.0f, 0.0f, -9.0f}, {0.0f, 0.0f, 1.0f}};
+        e.walls = false;
+        for (const Ray& r : {flat, below}) CHECK(e.hover(r).boxes.empty());
+        CHECK(e.hover(down(40.5f, 0.5f)).boxes == Boxes{box_between({32, -8, 0}, {32, -8, 0})});
+        e.ground = false;
+        CHECK(e.hover(down(40.5f, 0.5f)).boxes.empty());
+        CHECK(e.hover(down(10.5f, 0.5f)).boxes.empty());
+        e.walls = e.ground = true;
+        for (const Action a : {Action::Erase, Action::Paint, Action::Script}) {
+            e.brush.action = a;
+            CHECK(e.hover(down(40.5f, 0.5f)).boxes.empty());
+        }
+        // A stroke that starts up on voxels does not fall to the ground.
+        e.brush.action = Action::Attach;
+        stroke(e, {down(3.5f, 3.5f), down(40.5f, 0.5f)});
+        CHECK(count(e.model()) == 2);
+    }
+    SUBCASE("not with other voxels at other frames") {
+        e.apply(with_model_key(e.document(), e.active_node(), 5));
+        CHECK(e.hover(down(40.5f, 0.5f)).boxes.empty());
+        e.brush.tool = Tool::Box;
+        stroke(e, {down(8.5f, 8.5f), down(40.5f, 8.5f)});
+        CHECK(e.model().size() == Vec3i{16, 16, 16});
+        CHECK(count(e.model()) == 1 + 8);
+    }
+    SUBCASE("a linked copy grows along") {
+        e.duplicate_nodes(true);
+        stroke(e, {down(18.5f, -2.5f)});
+        CHECK(scene_voxels(e).size() == 4);
+        CHECK(scene_voxels(e).contains({10, -11, 0, 5}));
+        CHECK(scene_voxels(e).contains({-6, -11, 0, 5}));
+    }
+}
+
+TEST_CASE("moved and pasted voxels make the object grow, and shrink again on the way back") {
+    Editor e = slab_editor();
+    const VoxelModel slab = e.model();
+    const Placed before = scene_voxels(e);
+    select_cells(e, {{2, 2, 0}, {3, 2, 0}});
+    e.nudge({-5, 0, 0});
+    CHECK(e.model().size() == Vec3i{19, 16, 16});
+    CHECK(scene_voxels(e).contains({-11, -6, 0, 5}));
+    CHECK(e.selection_box() == box_between({-11, -6, 0}, {-10, -6, 0}));
+    e.nudge({0, -4, 0});
+    CHECK(e.model().size() == Vec3i{19, 18, 16});
+    CHECK(count(e.model()) == 48);
+    e.nudge({5, 4, 0});
+    CHECK(e.model() == slab);
+    CHECK(scene_voxels(e) == before);
+
+    // The same by dragging, in one step.
+    e.brush.tool = Tool::Move;
+    stroke(e, {down(2.5f, 2.5f), down(-3.5f, 2.5f), down(-1.5f, 0.5f)});
+    CHECK(e.model().size() == Vec3i{18, 16, 16});
+    CHECK(scene_voxels(e).contains({-10, -8, 0, 5}));
+    stroke(e, {down(-1.5f, 0.5f), down(2.5f, 2.5f)});
+    CHECK(e.model() == slab);
+    CHECK(scene_voxels(e) == before);
+    e.begin_stroke(down(2.5f, 2.5f));
+    e.continue_stroke(down(-3.5f, 2.5f));
+    e.cancel_stroke();
+    CHECK(scene_voxels(e) == before);
+    CHECK(e.selection_box() == box_between({-6, -6, 0}, {-5, -6, 0}));
+
+    e.copy();
+    e.add_model({1, 1, 1});
+    e.paste();
+    CHECK(e.model().size() == Vec3i{4, 3, 1});
+    CHECK(e.selected_count() == 2);
 }
 
 TEST_CASE("the cursor shows every mirror image") {
