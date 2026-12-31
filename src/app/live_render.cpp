@@ -23,47 +23,53 @@ void LiveRender::begin_frame(double seconds, double gpu_time) {
     clock_ += seconds;
     gpu_time_ = gpu_time;
     tracing_.update();
+    focused_.update();
     finishing_.update();
 }
 
 bool LiveRender::show(const gpu::TexturePtr& target, Vec3i size, const Camera& camera, const RenderSettings& settings, const Sampling& sampling) {
     const int samples = sampling.most;
-    if (still_.size() != size || still_.even() != sampling.even) {
-        still_ = renderer_.create_picture(size.x, size.y, sampling.even);
+    if (still_.size() != size || !still_.follows(sampling)) {
+        still_ = renderer_.create_picture(size.x, size.y, sampling);
         preview_ = {};
     }
     const double pixels = pixel_count(size);
     if (gpu_time_ == 0.0 || picture_cost(size) <= gpu_time_) {
         renderer_.aim(still_, camera, settings);
-        const double fits = gpu_time_ == 0.0 ? 1.0 : std::floor((gpu_time_ - finishing_.of(pixels)) / tracing_.of(pixels));
-        trace(still_, pixels * std::max(1.0, fits), samples);
+        const double fits = gpu_time_ == 0.0 ? 1.0 : std::floor((gpu_time_ - finishing_.of(pixels)) / cost_of(still_).of(pixels));
+        trace_pixels(still_, pixels * std::max(1.0, fits), settings, sampling);
         draw(target, still_, settings, sampling);
         return still_.samples() < samples;
     }
     if (preview_.samples() == 0 || renderer_.aim(preview_, camera, settings)) {
         moved_at_ = clock_;
-        if (const Vec3i fitting = preview_size(size); preview_.size() != fitting) preview_ = renderer_.create_picture(fitting.x, fitting.y, sampling.even);
+        if (const Vec3i fitting = preview_size(size); preview_.size() != fitting) preview_ = renderer_.create_picture(fitting.x, fitting.y, sampling);
         renderer_.aim(preview_, camera, settings);
     }
     if (clock_ - moved_at_ < kRest) {
-        trace(preview_, pixel_count(preview_.size()), preview_.samples() + 1);
+        trace_pixels(preview_, pixel_count(preview_.size()), settings, sampling);
         draw(target, preview_, settings, sampling);
         return true;
     }
     renderer_.aim(still_, camera, settings);
     const double spent = still_.samples() > 0 ? draw(target, still_, settings, sampling) : 0.0;
-    trace(still_, tracing_.pixels_in(gpu_time_ - spent), samples);
+    trace(still_, gpu_time_ - spent, settings, sampling);
     // The last sample is drawn in the next frame.
     return still_.samples() < samples || !shown_ || shown_->samples != still_.samples();
 }
 
 void LiveRender::advance(const gpu::TexturePtr& target, Picture& picture, const Camera& camera, const RenderSettings& settings, const Sampling& sampling) {
     renderer_.aim(picture, camera, settings);
-    trace(picture, gpu_time_ == 0.0 ? kUntimedPixels : tracing_.pixels_in(kSavingTime), sampling.most);
+    if (gpu_time_ == 0.0) trace_pixels(picture, kUntimedPixels, settings, sampling);
+    else trace(picture, kSavingTime, settings, sampling);
     if (picture.samples() > 0) draw(target, picture, settings, sampling, kSavingGain);
 }
 
-double LiveRender::seconds_for(Vec3i size, int samples) const { return tracing_.of(pixel_count(size)) * samples; }
+double LiveRender::seconds_for(Vec3i size, const Sampling& sampling) const {
+    const double pixels = pixel_count(size);
+    const int whole = sampling.adaptive ? std::min(sampling.most, Sampling::kLeast) : sampling.most;
+    return tracing_.of(pixels) * whole + std::min(focused_.of(pixels), tracing_.of(pixels)) * (sampling.most - whole);
+}
 
 double LiveRender::picture_cost(Vec3i size) const { return tracing_.of(pixel_count(size)) + finishing_.of(pixel_count(size)); }
 
@@ -78,19 +84,23 @@ Vec3i LiveRender::preview_size(Vec3i full) const {
     return scaled_size(full, kLeastScale);
 }
 
-void LiveRender::trace(Picture& picture, double pixels, int samples) {
+void LiveRender::trace(Picture& picture, double time, const RenderSettings& settings, const Sampling& sampling) { trace_pixels(picture, cost_of(picture).pixels_in(time), settings, sampling); }
+
+void LiveRender::trace_pixels(Picture& picture, double pixels, const RenderSettings& settings, const Sampling& sampling) {
     const int height = picture.size().y;
     const double width = picture.size().x;
     auto rows = static_cast<int64_t>(pixels / width);
     rows = std::max<int64_t>(rows - rows % height % kTileRows, kTileRows);
     device_.submit();
+    WorkCost& cost = cost_of(picture);
     double traced = 0.0;
-    while (rows > 0 && picture.samples() < samples) {
+    while (rows > 0 && picture.samples() < sampling.most) {
+        renderer_.find_noise(picture, settings, sampling);
         const int done = renderer_.trace(picture, static_cast<int>(std::min<int64_t>(rows, height)));
         traced += done * width;
         rows -= done;
     }
-    if (traced > 0.0) tracing_.add(traced, device_.submit());
+    if (traced > 0.0) cost.add(traced, device_.submit());
 }
 
 bool LiveRender::is_outdated(const Shown& next, int wanted, double gain) const {

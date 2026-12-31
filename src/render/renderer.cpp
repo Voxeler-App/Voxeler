@@ -1,6 +1,7 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <numeric>
@@ -16,6 +17,8 @@ namespace {
 constexpr int kEmitterRow = 2048;
 constexpr size_t kSkyTexelsAtOnce = size_t{1} << 17;
 constexpr int kSurfaceSamples = 16;
+constexpr int kUsualSamples = 64;
+constexpr float kAcceptedNoise = 0.006f;  // with that many. Tried out: twice as much costs quality, and less hardly saves any
 constexpr int kFilterPasses = 5;  // odd, see Picture::filtered_
 constexpr int kPixelsAtOnce = 1 << 19;  // more can take a graphics chip so long that it gives up
 
@@ -34,6 +37,9 @@ struct DenoiseUniforms {
 };
 struct PassUniforms {
     Vec4 values;
+};
+struct NoiseUniforms {
+    Vec4 noise, film;
 };
 struct FilmUniforms {
     Vec4 film, placement, shown;
@@ -91,7 +97,8 @@ std::vector<Vec4> emitter_list(const BrickMap& map, const LightColors& colors) {
 Renderer::Renderer(gpu::Device& device, gpu::Format output_format) : device_(device) {
     using gpu::Format;
     edit_view_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::edit_view_frag, {output_format}, 5});
-    path_trace_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::path_trace_frag, {Format::RGBA32F, Format::RGBA32F, Format::RGBA32F}, 11});
+    path_trace_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::path_trace_frag, {Format::RGBA32F, Format::RGBA32F, Format::RGBA32F}, 12});
+    noise_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::noise_frag, {Format::RGBA32F}, 2});
     denoise_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::denoise_frag, {Format::RGBA32F}, 3});
     resolve_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::resolve_frag, {Format::RGBA32F}, 2});
     bloom_down_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::bloom_down_frag, {Format::RGBA32F}, 1});
@@ -281,11 +288,12 @@ void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camer
     device_.draw_fullscreen(std::array{target}, *edit_view_, std::array{model_.index, model_.atlas, palette_, surroundings_.index, surroundings_.atlas}, gpu::bytes_of(u));
 }
 
-Picture Renderer::create_picture(int width, int height, bool even) {
+Picture Renderer::create_picture(int width, int height, const Sampling& sampling) {
     if (width < 1 || height < 1 || width > 16384 || height > 16384) throw InvalidArgument("render size out of range: " + std::to_string(width) + "x" + std::to_string(height));
     Picture p;
     p.size_ = {width, height, 1};
-    p.even_ = even;
+    p.even_ = sampling.even;
+    p.adaptive_ = sampling.adaptive;
     return p;
 }
 
@@ -341,9 +349,22 @@ bool Renderer::aim(Picture& picture, const Camera& camera, const RenderSettings&
     picture.scene_version_ = scene_version_;
     picture.shot_ = shot;
     picture.in_air_ = in_air;
-    picture.samples_ = picture.rows_ = 0;
+    picture.samples_ = picture.rows_ = picture.checked_at_ = 0;
     picture.take_ = ++takes_;
     return true;
+}
+
+void Renderer::find_noise(Picture& p, const RenderSettings& s, const Sampling& sampling) {
+    const bool due = p.samples_ >= Sampling::kLeast && std::has_single_bit(static_cast<unsigned>(p.samples_));
+    if (!p.adaptive_ || !due || p.rows_ > 0 || p.samples_ >= sampling.most || p.checked_at_ == p.samples_) return;
+    const Picture::Sums& sum = p.sums_[static_cast<size_t>(p.samples_ % 2)];
+    const gpu::TexturePtr light = sampling.denoise ? denoised(p) : sum.color;
+    // Who asks for four times the samples wants half the noise.
+    const float accepted = kAcceptedNoise * std::sqrt(static_cast<float>(kUsualSamples) / static_cast<float>(sampling.most));
+    const NoiseUniforms u{{static_cast<float>(p.samples_), sampling.denoise ? 1.0f : 0.0f, accepted, 0.0f}, {s.exposure, s.filmic ? 1.0f : 0.0f, s.gamma, 0.0f}};
+    const gpu::TexturePtr& to = target_in(p.noisy_, {(p.size_.x + 7) / 8, (p.size_.y + 7) / 8, 1});
+    device_.draw_fullscreen(std::array{to}, *noise_, std::array{light, sum.albedo}, gpu::bytes_of(u));
+    p.checked_at_ = p.samples_;
 }
 
 int Renderer::trace(Picture& picture, int rows) {
@@ -351,6 +372,7 @@ int Renderer::trace(Picture& picture, int rows) {
     if (rows < 1) throw InvalidArgument("rows to trace must be positive");
     TraceUniforms u = picture.shot_;
     u.counters[0] = picture.samples_;
+    if (picture.focused()) u.counters[3] |= 4;
     const Sky& sky = picture.in_air_ ? air_ : picture_;
     // The first sample adds to nothing.
     const Picture::Sums from = picture.samples_ == 0 ? Picture::Sums{black_, black_, black_} : picture.sums_[static_cast<size_t>(picture.samples_ % 2)];
@@ -359,7 +381,7 @@ int Renderer::trace(Picture& picture, int rows) {
     const gpu::Rows part{picture.rows_, std::min(rows, picture.size_.y - picture.rows_)};
     const bool whole = part.count == picture.size_.y;
     device_.draw_fullscreen(std::array{to.color, to.albedo, to.normal}, *path_trace_,
-                            std::array{scene_.index, scene_.atlas, palette_, materials_, emitters_, sky.image, sky.columns, from.color, from.albedo, from.normal, sky.rows},
+                            std::array{scene_.index, scene_.atlas, palette_, materials_, emitters_, sky.image, sky.columns, from.color, from.albedo, from.normal, sky.rows, picture.focused() ? picture.noisy_ : black_},
                             gpu::bytes_of(u), whole ? std::nullopt : std::optional(part));
     picture.rows_ += part.count;
     if (picture.rows_ == picture.size_.y) {
@@ -450,19 +472,23 @@ float Renderer::draw_bloom(Picture& p, const RenderSettings& s) {
     return s.bloom_mix / (levels == 1 ? 1.0f : total);
 }
 
+gpu::TexturePtr Renderer::denoised(Picture& p) {
+    const Picture::Sums& sum = p.sums_[static_cast<size_t>(p.samples_ % 2)];
+    gpu::TexturePtr light = sum.color;
+    for (int pass = 0; pass < kFilterPasses; ++pass) {
+        const DenoiseUniforms u{{1 << pass, p.samples_, pass == 0 ? 1 : 0, 0}};
+        const gpu::TexturePtr& to = target_in(p.filtered_[static_cast<size_t>(pass % 2)], p.size_);
+        device_.draw_fullscreen(std::array{to}, *denoise_, std::array{light, sum.albedo, sum.normal}, gpu::bytes_of(u));
+        light = to;
+    }
+    return light;
+}
+
 void Renderer::draw_picture(const gpu::TexturePtr& target, Picture& p, const RenderSettings& s, bool denoise, Transparency transparency) {
     if (p.samples_ == 0) throw InvalidArgument("nothing rendered yet");
     const Picture::Sums& sum = p.sums_[static_cast<size_t>(p.samples_ % 2)];
-    gpu::TexturePtr light = sum.color;
     denoise = denoise && !p.clean_;
-    if (denoise) {
-        for (int pass = 0; pass < kFilterPasses; ++pass) {
-            const DenoiseUniforms u{{1 << pass, p.samples_, pass == 0 ? 1 : 0, 0}};
-            const gpu::TexturePtr& to = target_in(p.filtered_[static_cast<size_t>(pass % 2)], p.size_);
-            device_.draw_fullscreen(std::array{to}, *denoise_, std::array{light, sum.albedo, sum.normal}, gpu::bytes_of(u));
-            light = to;
-        }
-    }
+    const gpu::TexturePtr light = denoise ? denoised(p) : sum.color;
     const PassUniforms resolve{{s.exposure, static_cast<float>(p.samples_), denoise ? 1.0f : 0.0f, 0.0f}};
     const gpu::TexturePtr& resolved = target_in(p.filtered_[1], p.size_);
     device_.draw_fullscreen(std::array{resolved}, *resolve_, std::array{light, sum.albedo}, gpu::bytes_of(resolve));

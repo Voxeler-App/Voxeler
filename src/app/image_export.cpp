@@ -50,7 +50,7 @@ bool ImageExport::advance(const gpu::TexturePtr& target) {
 }
 
 bool ImageExport::trace_shot(const gpu::TexturePtr& target) {
-    if (picture_.size() != Vec3i{order_.width, order_.height, 1}) picture_ = tools_.renderer.create_picture(order_.width, order_.height, order_.sampling.even);
+    if (picture_.size() != Vec3i{order_.width, order_.height, 1}) picture_ = tools_.renderer.create_picture(order_.width, order_.height, order_.sampling);
     tools_.live.advance(target, picture_, order_.shots[done_].camera, order_.settings, order_.sampling);
     return picture_.samples() >= order_.sampling.most;
 }

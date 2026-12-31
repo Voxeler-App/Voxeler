@@ -54,9 +54,11 @@ struct LightImage {
 
 // How a picture gets its light.
 struct Sampling {
-    int most = 64;  // samples for each pixel
+    static constexpr int kLeast = 16;  // before a part can be left out. Fewer can miss light that comes rarely
+    int most = 64;                     // samples for each pixel
     bool denoise = true;
-    bool even = true;  // spread evenly instead of at random
+    bool even = true;                  // spread evenly instead of at random
+    bool adaptive = true;              // no more for parts without visible noise
     friend bool operator==(const Sampling&, const Sampling&) = default;
 };
 
@@ -69,7 +71,10 @@ public:
 
     Vec3i size() const { return size_; }
     int samples() const { return samples_; }
-    bool even() const { return even_; }
+    // Whether it can go on like this.
+    bool follows(const Sampling& s) const { return even_ == s.even && adaptive_ == s.adaptive; }
+    // On its noisy parts only.
+    bool focused() const { return checked_at_ > 0; }
     // Differs between pictures and changes when the light starts over.
     int take() const { return take_; }
 
@@ -86,7 +91,9 @@ private:
     int scene_version_ = -1;
     bool in_air_ = false;  // lit by the computed atmosphere
     bool clean_ = false;   // never denoised
-    bool even_ = true;     // see Sampling
+    bool even_ = true, adaptive_ = true;  // see Sampling
+    int checked_at_ = 0;                  // the samples when noise was last looked for
+    gpu::TexturePtr noisy_;               // a texel for 8 x 8 pixels
     std::array<Sums, 2> sums_;
     std::array<gpu::TexturePtr, 2> filtered_;  // the last pass writes the first, which leaves the second for the picture in linear light
     std::vector<gpu::TexturePtr> bloom_levels_, bloom_sums_;
@@ -112,9 +119,11 @@ public:
     void set_sky_image(const SkyImage& image);
     void drop_sky_image();
     bool has_sky_image() const { return has_sky_image_; }
-    Picture create_picture(int width, int height, bool even = true);
+    Picture create_picture(int width, int height, const Sampling& sampling = {});
     // Sets what the picture shows. True when that is new, so the light starts over.
     bool aim(Picture& picture, const Camera& camera, const RenderSettings& settings);
+    // Looks for noise that shows, now and then when the picture has enough samples to tell. Only those parts are traced from then on.
+    void find_noise(Picture& picture, const RenderSettings& settings, const Sampling& sampling);
     // Traces the next rows, at most to the end of a sample. Returns how many.
     int trace(Picture& picture, int rows);
     void add_sample(Picture& picture, const Camera& camera, const RenderSettings& settings);
@@ -141,11 +150,12 @@ private:
     void upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t room);  // room for this many bricks
     void upload_sky(Sky& sky, const SkyImage& image);
     TraceUniforms uniforms_for(const Picture& picture, const Camera& camera, const RenderSettings& settings) const;
+    gpu::TexturePtr denoised(Picture& picture);  // mean light divided by surface color, with its variance
     float draw_bloom(Picture& picture, const RenderSettings& settings);  // returns its strength
     const gpu::TexturePtr& target_in(gpu::TexturePtr& place, Vec3i size);  // made when first used, as each takes 16 bytes per pixel
 
     gpu::Device& device_;
-    gpu::PipelinePtr edit_view_, path_trace_, denoise_, resolve_, bloom_down_, bloom_up_, film_;
+    gpu::PipelinePtr edit_view_, path_trace_, noise_, denoise_, resolve_, bloom_down_, bloom_up_, film_;
     gpu::TexturePtr palette_, materials_, emitters_, black_;
     int emitter_count_ = 0;
     LightColors light_colors_;  // of the scene

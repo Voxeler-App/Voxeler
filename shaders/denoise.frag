@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "mean_light.glsl"
 
 // One step of an edge-stopping filter with growing holes. Works on light divided by surface color.
 layout(set = 0, binding = 0) uniform sampler2D light;   // rgb mean, a: variance of the mean, negative where the image is empty. Sums on the first pass.
@@ -7,17 +9,9 @@ layout(set = 0, binding = 2) uniform sampler2D guide;   // sums: normal, distanc
 layout(set = 1, binding = 0, std140) uniform Step { ivec4 step_info; };  // x: spacing, y: samples, z: 1 on the first pass
 layout(location = 0) out vec4 result;
 
-float luminance_of(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
-
 vec4 light_at(ivec2 p) {
     vec4 v = texelFetch(light, p, 0);
-    if (step_info.z == 0) return v;
-    float n = float(step_info.y);
-    vec4 surface = texelFetch(albedo, p, 0);
-    if (surface.a < 1e-3 * n) return vec4(0.0, 0.0, 0.0, -1.0);
-    vec3 mean = v.rgb / max(surface.rgb, vec3(1e-4));
-    float luminance = luminance_of(mean);
-    return vec4(mean, max(v.a / surface.a - luminance * luminance, 0.0) / n);
+    return step_info.z == 0 ? v : mean_light(v, texelFetch(albedo, p, 0), float(step_info.y));
 }
 
 void main() {

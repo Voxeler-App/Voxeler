@@ -312,7 +312,7 @@ void RenderPage::result_estimate() {
     const int count = output_ == Output::Turntable ? turntable_shots() : (output_ == Output::Animation ? frames : (output_ == Output::Sprites ? frames * sprite_directions_ : 1));
     std::string text = count == 1 ? "1 image" : std::to_string(count) + " images";
     // Nobody knows how long another renderer takes before it has made one.
-    if (!engine_) text += ", about " + duration_text(live_.seconds_for(size, sampling_.most) * count);
+    if (!engine_) text += ", about " + duration_text(live_.seconds_for(size, sampling_) * count);
     ImGui::TextDisabled("%s", text.c_str());
 }
 
@@ -462,6 +462,8 @@ void RenderPage::look_controls() {
         ImGui::SetNextItemWidth(-kLabels);
         ImGui::SliderInt("Samples", &sampling_.most, 1, 8192, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("Denoise", &sampling_.denoise);
+        ImGui::Checkbox("Adaptive", &sampling_.adaptive);
+        ImGui::SetItemTooltip("Stops where no noise shows any more, and goes on with the rest. Samples is the most a pixel gets");
         ImGui::Checkbox("Even samples", &sampling_.even);
         ImGui::SetItemTooltip("Spreads the samples of a pixel evenly instead of at random, which leaves less noise");
     }

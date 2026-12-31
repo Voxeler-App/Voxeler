@@ -37,6 +37,7 @@ set Samples = 65
 break_gpu
 expect error yes
 key Escape
+press Sampling
 press Draft
 frames 2
 dialog resent.png

@@ -478,7 +478,7 @@ TEST_CASE("even samples show the same as random ones, with less noise") {
     r.set_palette(s.palette);
     r.set_scene(brickmap_of_model(s.model), s.materials);
     const auto light = [&](bool even, int samples) {
-        Picture picture = r.create_picture(64, 64, even);
+        Picture picture = r.create_picture(64, 64, {.even = even});
         for (int i = 0; i < samples; ++i) {
             r.add_sample(picture, s.camera, s.settings);
             device().submit();
@@ -497,6 +497,62 @@ TEST_CASE("even samples show the same as random ones, with less noise") {
     const std::vector<float> random = light(false, 2048), even = light(true, 2048);
     CHECK(difference(random, even).second < 0.002);
     CHECK(difference(light(true, 128), random).first < 0.8 * difference(light(false, 128), even).first);
+}
+
+TEST_CASE("only noisy parts get more samples, and the picture looks the same") {
+    Scene s = ground_scene({8.0f, 8.0f, 0.0f});
+    s.model = with_box(VoxelModel({16, 16, 8}), {5, 5, 0}, {9, 9, 5}, 1);
+    s.materials[1] = with_material({}, {MaterialKind::Metal, 0.4f, 0.7f, 0.0f, 1.5f, 0.0f, 0.0f, 0.0f});
+    s.settings.sky_intensity = 1.0f;
+    s.settings.sun_intensity = 1.0f;
+    s.camera = {{8.0f, 8.0f, 2.0f}, 0.5f, 0.1f, 40.0f, 45.0f};  // the sky fills the upper half
+    Renderer& r = renderer();
+    r.set_palette(s.palette);
+    r.set_scene(brickmap_of_model(s.model), s.materials);
+    constexpr int kSize = 128;
+    const auto traced = [&](const Sampling& sampling, int samples) {
+        Picture picture = r.create_picture(kSize, kSize, sampling);
+        r.aim(picture, s.camera, s.settings);
+        while (picture.samples() < samples) {
+            r.find_noise(picture, s.settings, sampling);
+            r.trace(picture, 20);
+            device().submit();
+        }
+        return picture;
+    };
+    const auto light = [&](const Sampling& sampling, int samples) { return r.read_mean_light(traced(sampling, samples)); };
+    const auto changed = [&](const Sampling& sampling, int samples) {
+        const std::vector<float> before = light(sampling, samples), after = light(sampling, samples + 1);
+        int pixels = 0;
+        for (size_t i = 0; i < before.size(); i += 4) pixels += std::abs(after[i] - before[i]) > 1e-5f * before[i];
+        return static_cast<double>(pixels) / (kSize * kSize);
+    };
+    for (const bool denoise : {false, true}) {
+        CAPTURE(denoise);
+        const Sampling adaptive{.denoise = denoise}, all{.denoise = denoise, .adaptive = false};
+        CHECK(changed(adaptive, 15) == changed(all, 15));
+        CHECK(changed(adaptive, 20) < 0.7 * changed(all, 20));
+        // Who wants more samples wants less noise.
+        CHECK(changed({.most = 1024, .denoise = denoise}, 20) > changed(adaptive, 20));
+
+        const auto target = device().create_texture({{kSize, kSize, 1}, gpu::Format::RGBA8, false, true});
+        const auto shown = [&](const Sampling& sampling, int samples) {
+            Picture picture = traced(sampling, samples);
+            r.draw_picture(target, picture, s.settings, denoise, Transparency::Keep);
+            return device().read_back(target);
+        };
+        const auto clean = shown({.most = 1024, .denoise = denoise, .adaptive = false}, 1024);
+        const auto error = [&](const std::vector<std::byte>& image) {
+            double sum = 0.0;
+            for (size_t i = 0; i < image.size(); ++i) {
+                const double d = std::to_integer<int>(image[i]) - std::to_integer<int>(clean[i]);
+                sum += d * d;
+            }
+            return std::sqrt(sum / static_cast<double>(image.size()));
+        };
+        // Of 255 levels.
+        CHECK(error(shown(adaptive, 64)) < error(shown(all, 64)) + 0.25);
+    }
 }
 
 TEST_CASE("bloom looks alike in small and large images") {

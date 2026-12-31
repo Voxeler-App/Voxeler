@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "film_curve.glsl"
 
 layout(set = 0, binding = 0) uniform sampler2D light;
 layout(set = 0, binding = 1) uniform sampler2D bloom;  // half the size of light, alpha 1
@@ -39,8 +41,7 @@ void main() {
     c /= max(alpha, 1e-4);
     vec2 from_center = position / vec2(size) * 2.0 - 1.0;
     c *= 1.0 / pow(1.0 + film.w * dot(from_center, from_center), 2.0);
-    if (film.y > 0.5) c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
-    c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / film.z));
+    c = on_film(c, film.y > 0.5, film.z);
     if (shown.x > 0.5) {
         ivec2 square = ivec2(gl_FragCoord.xy) / 16;
         result = vec4(mix(vec3((square.x + square.y) % 2 == 0 ? 0.22 : 0.28), c, alpha), 1.0);

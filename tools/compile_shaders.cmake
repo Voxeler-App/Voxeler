@@ -32,6 +32,8 @@ foreach(source ${sources})
   endif()
   file(READ "${spv}" hex HEX)
   string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\4\\3\\2\\1u," words "${hex}")
+  # C++ compilers have to take 64 kB in all, which indentation would exceed.
+  string(REGEX REPLACE "\n +" "\n" msl "${msl}")
   # MSVC limits a string literal to 16 kB, so split on lines.
   string(REPLACE "\n" ")msl\"\n    R\"msl(\n" msl "${msl}")
   string(APPEND text "inline constexpr uint32_t ${name}_spirv[] = {${words}};\ninline constexpr char ${name}_msl[] = R\"msl(${msl})msl\";\ninline constexpr gpu::ShaderCode ${name}{${name}_spirv, {${name}_msl, sizeof ${name}_msl - 1}};\n\n")

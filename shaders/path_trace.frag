@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "mean_light.glsl"
 #include "traverse.glsl"
 
 layout(set = 0, binding = 0) uniform usampler3D brick_index;
@@ -14,6 +15,7 @@ layout(set = 0, binding = 7) uniform sampler2D previous_color;
 layout(set = 0, binding = 8) uniform sampler2D previous_albedo;
 layout(set = 0, binding = 9) uniform sampler2D previous_normal;
 layout(set = 0, binding = 10) uniform usampler2D sky_rows;  // the same for whole rows, as a share of the sky
+layout(set = 0, binding = 11) uniform sampler2D noisy;  // see noise.frag
 layout(set = 1, binding = 0, std140) uniform Frame {
     vec4 eye;          // w: 0 perspective, 1 parallel, 2 panorama
     vec4 right;
@@ -21,7 +23,7 @@ layout(set = 1, binding = 0, std140) uniform Frame {
     vec4 forward;
     vec4 resolution;   // xy pixels, z: lens radius, w: focus distance
     ivec4 bricks;      // w: bounces
-    ivec4 counters;    // x: sample index, y: emitter count, z: 1 for a sky image, w: bits: 1 for ground, 2 for random samples
+    ivec4 counters;    // x: sample index, y: emitter count, z: 1 for a sky image, w: bits: 1 for ground, 2 for random samples, 4 to leave out what is not noisy
     vec4 sun;          // xyz direction, w: cosine of the angular radius
     vec4 sun_light;    // rgb irradiance
     vec4 sky_light;    // rgb, w: image rotation in turns
@@ -559,8 +561,23 @@ vec2 lens_point(vec2 u) {
     return sqrt(u.x) * mix(a, b, along);
 }
 
+// Goes on as if one more sample had shown the same, so that all pixels count alike. What is known of the noise stays as it is.
+void keep_light(ivec2 pixel) {
+    vec4 color = texelFetch(previous_color, pixel, 0), surface = texelFetch(previous_albedo, pixel, 0);
+    float n = float(counters.x), grown = (n + 1.0) / n;
+    vec4 known = mean_light(color, surface, n);
+    float luminance = luminance_of(known.rgb), square = known.a < 0.0 ? 0.0 : luminance * luminance + known.a * (n + 1.0);
+    sum_color = vec4(color.rgb, surface.a * square) * grown;
+    sum_albedo = surface * grown;
+    sum_normal = texelFetch(previous_normal, pixel, 0) * grown;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
+    if ((counters.w & 4) != 0 && texelFetch(noisy, pixel / 8, 0).r < 0.5) {
+        keep_light(pixel);
+        return;
+    }
     pixel_seed = mixed(uint(pixel.x) + mixed(uint(pixel.y)));
     sample_index = uint(counters.x);
     choices = 0u;
@@ -590,7 +607,7 @@ void main() {
     vec3 light = path_light(origin, direction, albedo, guide);
     guide.w += skipped;
     if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
-    float luminance = dot(light / max(albedo.rgb, vec3(1e-4)), vec3(0.2126, 0.7152, 0.0722));
+    float luminance = luminance_of(light / max(albedo.rgb, vec3(1e-4)));
     sum_color = vec4(light, luminance * luminance);
     sum_albedo = albedo;
     sum_normal = guide;

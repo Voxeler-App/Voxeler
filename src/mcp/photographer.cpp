@@ -25,12 +25,15 @@ class Tracer {
 public:
     Tracer(gpu::Device& device, Renderer& renderer) : device_(device), renderer_(renderer) {}
 
-    void trace_part(Picture& picture) {
+    void trace_part(Picture& picture, const RenderSettings& settings, const Sampling& sampling) {
+        renderer_.find_noise(picture, settings, sampling);
         cost_.update();
         const double width = picture.size().x, height = picture.size().y;
         const int rows = static_cast<int>(std::min(cost_.pixels_in(kPartTime) / width, height));
         const int done = renderer_.trace(picture, rows == picture.size().y ? rows : std::max(rows - rows % kTileRows, kTileRows));
-        cost_.add(done * width, device_.submit());
+        // Later parts can take a lot longer, as in the next picture, so those with less to do teach nothing.
+        const gpu::WorkTime time = device_.submit();
+        if (!picture.focused()) cost_.add(done * width, time);
     }
 
 private:
@@ -89,11 +92,12 @@ Photo Photographer::take(const Document& doc, const Shot& shot) {
             renderer.draw_edit_view(target, camera, {subject.box, {}}, options);
         } else {
             renderer.set_scene(map, *doc.materials);
-            Picture picture = renderer.create_picture(shot.width, shot.height);
+            const Sampling sampling{.most = shot.samples};
+            Picture picture = renderer.create_picture(shot.width, shot.height, sampling);
             renderer.aim(picture, camera, settings);
             Tracer tracer(device, renderer);
             const auto end = Clock::now() + kLongest;
-            while (picture.samples() < shot.samples && (picture.samples() == 0 || Clock::now() < end)) tracer.trace_part(picture);
+            while (picture.samples() < shot.samples && (picture.samples() == 0 || Clock::now() < end)) tracer.trace_part(picture, settings, sampling);
             samples = picture.samples();
             renderer.draw_picture(target, picture, settings, true, Transparency::Keep);
         }
@@ -113,7 +117,8 @@ void Photographer::go_around(const Document& doc, const Turn& turn, const StopFl
     in_studio([&](gpu::Device& device, Renderer& renderer) {
         const auto target = device.create_texture({{shot.width, shot.height, 1}, gpu::Format::RGBA8, false, true});
         renderer.set_palette(doc.palette);
-        Picture picture = renderer.create_picture(shot.width, shot.height);
+        const Sampling sampling{.most = shot.samples};
+        Picture picture = renderer.create_picture(shot.width, shot.height, sampling);
         Tracer tracer(device, renderer);
         std::optional<std::vector<Instance>> shown;
         for (size_t i = 0; i < pictures; ++i) {
@@ -126,7 +131,7 @@ void Photographer::go_around(const Document& doc, const Turn& turn, const StopFl
             renderer.aim(picture, camera, settings);
             while (picture.samples() < shot.samples) {
                 go_on_unless(stop);
-                tracer.trace_part(picture);
+                tracer.trace_part(picture, settings, sampling);
                 turn.on_progress((static_cast<double>(i) + static_cast<double>(picture.samples()) / shot.samples) / static_cast<double>(pictures));
             }
             renderer.draw_picture(target, picture, settings, true, Transparency::Keep);
