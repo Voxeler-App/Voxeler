@@ -2,7 +2,7 @@
 //   size W H [PIXELS PER UNIT] | open PATH | drop PATH | dialog PATH | renderers FOLDER (that came with the app) | own_renderers FOLDER | downloads SCRIPT (instead of the real one) | python SCRIPT (instead of the downloaded one) | move X Y | down B | up B | drag B X0 Y0 X1 Y1 | wheel Y [X (sideways)]
 //   press LABEL | row LABEL (its name in a list) | set LABEL = VALUE (sliders and number fields; labels as in the code, "Height##image")
 //   key NAME | chord NAME+NAME | hold NAME | release NAME | type TEXT | frames N | shot PATH | time_drag B X0 Y0 X1 Y1 | finish_export
-//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | restart (with the saved layout) | save_layout PATH | layout PATH (restart with that one)
+//   exists PATH | missing PATH | same PATH PATH | different PATH PATH | click X Y | click_in LABEL X Y | menu_in LABEL X Y (right click) | panel NAME (its tab) | move_panel NAME X Y | wait SECONDS | quit | restart (with the saved layout, as after a crash) | save_layout PATH | layout PATH (restart with that one)
 //   expect WHAT VALUE, where WHAT is
 //     voxels|size|bounds|name|tags|alone of the current object, selected (voxels), nodes (selected objects), models|instances|shown (instances)|frames of the scene
 //     undo|mode|tool|color|swatch|stamp|patterned|frame|view|title|samples|exporting|error|resting (nothing left to draw)
@@ -53,6 +53,7 @@ public:
     void set_cursor(platform::Cursor) override {}
     std::string load_setting(const std::string& name) override { return settings[name]; }
     void save_setting(const std::string& name, const std::string& text) override { settings[name] = text; }
+    std::filesystem::path own_folder() override { return "own"; }
     std::vector<std::filesystem::path> renderer_folders() override { return {own_renderers, bundled_renderers}; }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override {
         std::vector<std::string> real = arguments;
@@ -97,11 +98,15 @@ public:
             host_.fetch_script = read<std::string>(in);
         } else if (command == "python") {
             std::filesystem::copy_file(read<std::string>(in), host_.own_renderers / "python/bin/python3", std::filesystem::copy_options::overwrite_existing);
+        } else if (command == "quit") {
+            app_->handle(platform::QuitRequest{});
+        } else if (command == "wait") {
+            draw_after(read<double>(in));
         } else if (command == "restart") {
-            settle_layout();
+            draw_after(10.0);
             start();
         } else if (command == "save_layout") {
-            settle_layout();
+            draw_after(10.0);
             write_file(read<std::string>(in), std::as_bytes(std::span(host_.settings["layout"])));
         } else if (command == "layout") {
             const std::vector<std::byte> bytes = read_file(read<std::string>(in));
@@ -267,10 +272,9 @@ private:
         // Docked panels take a few frames to appear.
         for (int i = 0; i < 3; ++i) draw();
     }
-    // Long enough for the panel layout to be saved.
-    void settle_layout() {
+    void draw_after(double seconds) {
         platform::FrameInfo later = info_;
-        later.seconds = 10.0;
+        later.seconds = seconds;
         app_->frame(target_, later);
         device_->submit();
     }

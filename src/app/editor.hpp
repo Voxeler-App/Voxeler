@@ -58,6 +58,7 @@ public:
     int revision() const { return revision_; }
     void load(Document doc);
     void mark_saved() { history_.mark_saved(); }
+    void mark_unsaved() { history_.mark_unsaved(); }
     bool modified() const { return history_.modified(); }
     bool can_undo() const { return history_.can_undo(); }
     bool can_redo() const { return history_.can_redo(); }

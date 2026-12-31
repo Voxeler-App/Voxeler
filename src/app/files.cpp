@@ -95,8 +95,39 @@ void App::open(const std::filesystem::path& path) {
         stop_export();
         editor_.load(std::move(doc));
         path_ = path;
+        remember_file(path);
         frame_view();
     });
+}
+
+void App::load_backup(const std::filesystem::path& original) {
+    editor_.load(read_scene(backup_.file()));
+    editor_.mark_unsaved();
+    backup_.keep();
+    path_ = original;
+    frame_view();
+}
+
+void App::remember_file(const std::filesystem::path& path) {
+    constexpr size_t kMostRecent = 10;
+    const std::filesystem::path full = std::filesystem::absolute(path);
+    std::erase(recent_, full);
+    recent_.insert(recent_.begin(), full);
+    if (recent_.size() > kMostRecent) recent_.resize(kMostRecent);
+    keep_recent_files();
+}
+
+void App::keep_recent_files() {
+    std::string names;
+    for (const std::filesystem::path& p : recent_) names += to_utf8(p) + "\n";
+    host_.save_setting("recent_files", names);
+}
+
+void App::open_recent(const std::filesystem::path& path) {
+    if (std::filesystem::exists(path)) return confirm_discard([this, path] { open(path); });
+    std::erase(recent_, path);
+    keep_recent_files();
+    throw FileError(to_utf8(path) + " is no longer there");
 }
 
 void App::open_dialog() {
@@ -109,6 +140,7 @@ void App::write_document(const std::filesystem::path& path) {
     write_file(path, write_vox(editor_.document()));
     editor_.mark_saved();
     path_ = path;
+    remember_file(path);
 }
 
 bool App::save() {

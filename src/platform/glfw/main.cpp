@@ -94,12 +94,13 @@ public:
         std::filesystem::create_directories(path.parent_path());
         write_file(path, std::as_bytes(std::span(text)));
     }
-    std::vector<std::filesystem::path> renderer_folders() override { return {platform::settings_folder() / "Voxeler" / "renderers", platform::bundled_renderers()}; }
+    std::filesystem::path own_folder() override { return platform::settings_folder() / "Voxeler"; }
+    std::vector<std::filesystem::path> renderer_folders() override { return {own_folder() / "renderers", platform::bundled_renderers()}; }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
     std::unique_ptr<platform::Video> start_video(const std::filesystem::path& path, const platform::VideoFormat& format) override { return platform::create_video(path, format); }
 
 private:
-    static std::filesystem::path setting_path(const std::string& name) { return platform::settings_folder() / "Voxeler" / (name + ".ini"); }
+    std::filesystem::path setting_path(const std::string& name) { return own_folder() / (name + ".ini"); }
 
     GLFWwindow* window_;
     std::map<platform::Cursor, GLFWcursor*> cursors_;

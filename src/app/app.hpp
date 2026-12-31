@@ -9,6 +9,7 @@
 #include <string>
 #include <variant>
 
+#include "backup.hpp"
 #include "core/import.hpp"
 #include "editor.hpp"
 #include "game_window.hpp"
@@ -225,6 +226,13 @@ private:
     void stop_export();
     void update_title();
     void keep_layout();
+    void quit();
+    void keep_backup(double seconds);
+    void recovery_dialog();
+    void load_backup(const std::filesystem::path& original);
+    void remember_file(const std::filesystem::path& path);
+    void keep_recent_files();
+    void open_recent(const std::filesystem::path& path);
 
     gpu::Device& device_;
     platform::Host& host_;
@@ -232,6 +240,8 @@ private:
     Renderer renderer_;
     Editor editor_;
     std::filesystem::path path_;
+    Backup backup_;
+    std::vector<std::filesystem::path> recent_;  // the last one first
     std::string title_;
     int cursor_ = 0;
     bool finished_ = false;

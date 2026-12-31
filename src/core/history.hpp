@@ -19,6 +19,7 @@ public:
     void undo();
     void redo();
     void mark_saved() { saved_ = static_cast<long>(position_); }
+    void mark_unsaved() { saved_ = -1; }
     bool modified() const { return saved_ != static_cast<long>(position_); }
 
 private:

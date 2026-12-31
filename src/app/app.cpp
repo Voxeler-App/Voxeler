@@ -85,12 +85,15 @@ platform::Cursor cursor_for(ImGuiMouseCursor cursor) {
 }  // namespace
 
 App::App(gpu::Device& device, platform::Host& host)
-    : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()) {
+    : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()), backup_(host.own_folder() / "backup.vox") {
     apply_theme();
     guarded([&] {
         std::istringstream hidden(host_.load_setting("hidden_panels"));
         for (std::string name; std::getline(hidden, name);) hidden_panels_.insert(name);
         if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
+        std::istringstream recent(host_.load_setting("recent_files"));
+        for (std::string name; std::getline(recent, name);) recent_.push_back(from_utf8(name));
+        backup_.look_for_left_over();
     });
     editor_.brush.color = 82;
     use_script(script_library().front().name, script_library().front().source);
@@ -129,7 +132,13 @@ void App::handle(const platform::Event& event) {
         const std::filesystem::path path = drop->path;
         guarded([&] { load_file(path); });
     }
-    if (std::holds_alternative<platform::QuitRequest>(event)) confirm_discard([this] { finished_ = true; });
+    if (std::holds_alternative<platform::QuitRequest>(event)) confirm_discard([this] { quit(); });
+}
+
+void App::quit() {
+    finished_ = true;
+    // Without an answer about it, it is offered again next time.
+    if (!backup_.is_left_over()) guarded([&] { backup_.discard(); });
 }
 
 void App::confirm_discard(std::function<void()> action) {
@@ -218,12 +227,14 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& in
     if (!ImGui::GetIO().WantTextInput) guarded([&] { shortcuts(); });
     guarded_ui([&] { script_window(); });
     dialogs();
+    recovery_dialog();
     import_dialog();
     guarded_ui([&] { export_game(games_.draw(ui_)); });
     update_title();
     guarded([&] { draw_view(); });
     ui_.end_frame(backbuffer);
     guarded([&] { keep_layout(); });
+    guarded([&] { keep_backup(info.seconds); });
     if (const int cursor = ImGui::GetMouseCursor(); cursor != cursor_) {
         cursor_ = cursor;
         host_.set_cursor(cursor_for(cursor));
@@ -238,6 +249,12 @@ void App::keep_hidden_panels() {
     std::string names;
     for (const std::string& name : hidden_panels_) names += name + "\n";
     host_.save_setting("hidden_panels", names);
+}
+
+void App::keep_backup(double seconds) {
+    if (finished_ || !backup_.is_due(editor_, seconds)) return;
+    backup_.write(editor_);
+    host_.save_setting("backup_of", to_utf8(path_));
 }
 
 void App::keep_layout() {

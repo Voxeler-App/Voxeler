@@ -1,5 +1,7 @@
 #include "voxel_model.hpp"
 
+#include <atomic>
+
 namespace vxl {
 namespace {
 
@@ -19,10 +21,22 @@ VoxelModel::VoxelModel(Vec3i size) : size_(size) {
     chunks_.resize(static_cast<size_t>(volume(table_)));
 }
 
+namespace {
+
+template <typename T>
+bool is_shared(const std::shared_ptr<T>& p) {
+    if (p.use_count() > 1) return true;
+    // Another thread may just have let go of it, after reading.
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return false;
+}
+
+}  // namespace
+
 std::shared_ptr<Block>& VoxelModel::place_of(Vec3i b) {
     std::shared_ptr<Chunk>& chunk = chunks_[chunk_index(b)];
     if (!chunk) chunk = std::make_shared<Chunk>();
-    else if (chunk.use_count() > 1) chunk = std::make_shared<Chunk>(*chunk);
+    else if (is_shared(chunk)) chunk = std::make_shared<Chunk>(*chunk);
     return (*chunk)[slot(b)];
 }
 
@@ -32,7 +46,7 @@ Block& VoxelModel::edit_block(Vec3i b) {
         if (filled_ == kMaxBlocks) throw InvalidArgument("the object would have too many voxels");
         place = std::make_shared<Block>();
         ++filled_;
-    } else if (place.use_count() > 1) {
+    } else if (is_shared(place)) {
         place = std::make_shared<Block>(*place);
     }
     return *place;

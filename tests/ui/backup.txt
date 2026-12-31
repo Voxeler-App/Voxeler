@@ -1,0 +1,72 @@
+# Unsaved work is kept every minute, and offered again after a crash. Recent files.
+missing own/backup.vox
+key V
+click 49.0% 75.0%
+expect voxels 1
+wait 30
+missing own/backup.vox
+wait 40
+restart
+exists own/backup.vox
+expect voxels 0
+shot found.png
+press Open it
+expect voxels 1
+expect title untitled (edited) - Voxeler
+exists own/backup.vox
+
+# Saved work needs no copy.
+dialog first.vox
+chord Command+S
+frames 2
+missing own/backup.vox
+wait 70
+missing own/backup.vox
+
+# A copy of a named file goes back to that file.
+click 40.0% 75.0%
+expect voxels 2
+wait 70
+restart
+press Open it
+expect title first.vox (edited) - Voxeler
+expect voxels 2
+wait 70
+restart
+press Delete it
+frames 2
+missing own/backup.vox
+expect voxels 0
+expect title untitled - Voxeler
+
+# Closing the program without an answer keeps it.
+click 49.0% 75.0%
+wait 70
+restart
+quit
+exists own/backup.vox
+restart
+press Delete it
+frames 2
+missing own/backup.vox
+
+press File
+press Open recent
+shot recent.png
+press first.vox
+frames 2
+expect title first.vox - Voxeler
+expect voxels 1
+restart
+press File
+press Open recent
+press first.vox
+frames 2
+expect voxels 1
+dialog second.vox
+chord Command+LeftShift+S
+expect title second.vox - Voxeler
+press File
+press Open recent
+press Clear list
+expect error no

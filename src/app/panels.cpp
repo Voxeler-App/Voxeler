@@ -55,6 +55,20 @@ void App::menu_bar() {
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New", VOXELER_COMMAND "+N")) new_scene();
         if (ImGui::MenuItem("Open...", VOXELER_COMMAND "+O")) open_dialog();
+        if (ImGui::BeginMenu("Open recent", !recent_.empty())) {
+            for (const std::filesystem::path& path : std::vector(recent_)) {
+                ImGui::PushID(to_utf8(path).c_str());
+                if (ImGui::MenuItem(to_utf8(path.filename()).c_str())) open_recent(path);
+                ImGui::SetItemTooltip("%s", to_utf8(path).c_str());
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Clear list")) {
+                recent_.clear();
+                keep_recent_files();
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Save", VOXELER_COMMAND "+S")) save();
         if (ImGui::MenuItem("Save as...", VOXELER_COMMAND "+Shift+S")) save_as();
         ImGui::Separator();
@@ -88,7 +102,7 @@ void App::menu_bar() {
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit")) confirm_discard([this] { finished_ = true; });
+        if (ImGui::MenuItem("Quit")) confirm_discard([this] { quit(); });
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
@@ -334,7 +348,7 @@ void App::dialogs() {
         }
         ImGui::EndPopup();
     }
-    if (pending_ && error_.empty()) ImGui::OpenPopup("Unsaved changes");
+    if (pending_ && !backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Unsaved changes");
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
     if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Save the current scene first?");
@@ -355,8 +369,27 @@ void App::dialogs() {
     }
 }
 
+void App::recovery_dialog() {
+    if (backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Unsaved work found");
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Unsaved work found", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const std::filesystem::path original = from_utf8(host_.load_setting("backup_of"));
+    ImGui::TextUnformatted("Voxeler stopped before this was saved:");
+    ImGui::Text("%s, %s", original.empty() ? "untitled" : to_utf8(original.filename()).c_str(), backup_.age().c_str());
+    if (ImGui::Button("Open it", {150.0f, 0.0f})) {
+        ImGui::CloseCurrentPopup();
+        guarded([&] { load_backup(original); });
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Delete it", {150.0f, 0.0f})) {
+        ImGui::CloseCurrentPopup();
+        guarded([&] { backup_.discard(); });
+    }
+    ImGui::EndPopup();
+}
+
 void App::import_dialog() {
-    if (importing_ && !pending_ && error_.empty()) ImGui::OpenPopup("Add file");
+    if (importing_ && !pending_ && !backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Add file");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
     if (!ImGui::BeginPopupModal("Add file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const auto finish = [&](const std::function<void(const std::filesystem::path&)>& action) {
