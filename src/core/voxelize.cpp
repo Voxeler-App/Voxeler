@@ -6,6 +6,7 @@
 #include <optional>
 #include <sstream>
 
+#include "mesh.hpp"
 #include "parallel.hpp"
 
 namespace vxl {
@@ -257,6 +258,24 @@ private:
     }
 };
 
+struct Extent {
+    Point low{1e30, 1e30, 1e30}, high{-1e30, -1e30, -1e30};
+    double longest = 0.0;
+};
+
+Extent extent_of(const ColoredMesh& mesh) {
+    Extent e;
+    for (const ColoredMesh::Triangle& t : mesh.triangles)
+        for (const int i : t.points)
+            for (size_t a = 0; a < 3; ++a) {
+                const double at = static_cast<double>(mesh.points[static_cast<size_t>(i)][static_cast<int>(a)]);
+                e.low[a] = std::min(e.low[a], at), e.high[a] = std::max(e.high[a], at);
+            }
+    e.longest = std::max({e.high[0] - e.low[0], e.high[1] - e.low[1], e.high[2] - e.low[2]});
+    if (!(e.longest > 0.0)) throw ImportError("the mesh has no extent");
+    return e;
+}
+
 }  // namespace
 
 ColoredMesh read_obj(const std::string& text, bool y_is_up) {
@@ -339,17 +358,16 @@ ColoredMesh with_library(ColoredMesh mesh, const std::string& text) {
     return mesh;
 }
 
+int usual_mesh_size(const std::string& text) {
+    constexpr double kTiny = 8.0, kHuge = 1024.0;
+    const double units = extent_of(read_obj(text, true)).longest;
+    if (!text.starts_with(kVoxelUnits) && (units < kTiny || units > kHuge)) return 128;
+    return static_cast<int>(std::clamp(std::round(units), 1.0, static_cast<double>(kMaxMeshSide)));
+}
+
 std::vector<ColoredVoxel> voxels_from_mesh(const ColoredMesh& mesh, const std::map<std::string, Image>& pictures, int longest_side) {
     if (longest_side < 1 || longest_side > kMaxMeshSide) throw InvalidArgument("the longest side must be 1 to " + std::to_string(kMaxMeshSide));
-    Point low{1e30, 1e30, 1e30}, high{-1e30, -1e30, -1e30};
-    for (const ColoredMesh::Triangle& t : mesh.triangles)
-        for (const int i : t.points)
-            for (size_t a = 0; a < 3; ++a) {
-                const double at = static_cast<double>(mesh.points[static_cast<size_t>(i)][static_cast<int>(a)]);
-                low[a] = std::min(low[a], at), high[a] = std::max(high[a], at);
-            }
-    const double extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
-    if (!(extent > 0.0)) throw ImportError("the mesh has no extent");
+    const auto [low, high, extent] = extent_of(mesh);
     Voxelizer to_voxels{mesh, {}, low, longest_side / extent, {}};
     // A hair over a whole number of voxels is still that number.
     for (size_t a = 0; a < 3; ++a) to_voxels.size[a] = std::clamp(static_cast<int>(std::ceil((high[a] - low[a]) * to_voxels.scale - 1e-3)), 1, longest_side);

@@ -260,7 +260,7 @@ SmoothMesh smooth_mesh(const BrickMap& map) {
 }
 
 std::string obj_text(const SmoothMesh& mesh, const std::string& material_file) {
-    std::string out = "mtllib " + material_file + "\nusemtl palette\n" + palette_places();
+    std::string out = kVoxelUnits + "mtllib " + material_file + "\nusemtl palette\n" + palette_places();
     std::array<char, 96> line{};
     const auto add = [&](const char* format, Vec3f v) { out.append(line.data(), static_cast<size_t>(std::snprintf(line.data(), line.size(), format, static_cast<double>(v.x), static_cast<double>(v.z), static_cast<double>(-v.y)))); };
     for (const Vec3f p : mesh.points) add("v %.4f %.4f %.4f\n", p);
@@ -286,7 +286,7 @@ std::string obj_text(const std::vector<Quad>& quads, const std::string& material
         for (const Vec3i c : q.corners) faces += " " + std::to_string(vertices.id(c)) + "/" + std::to_string(q.color) + "/" + std::to_string(n);
         faces += "\n";
     }
-    std::string out = "mtllib " + material_file + "\nusemtl palette\n";
+    std::string out = kVoxelUnits + "mtllib " + material_file + "\nusemtl palette\n";
     for (const Vec3i p : vertices.points()) out += "v " + y_up(p) + "\n";
     out += palette_places();
     for (const Vec3i n : normals.points()) out += "vn " + y_up(n) + "\n";

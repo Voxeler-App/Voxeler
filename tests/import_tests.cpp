@@ -397,17 +397,18 @@ TEST_CASE("an exported model comes back the same as a mesh") {
     CHECK(shell == hollowed(m));
 }
 
+static SmoothMesh mesh_of(const VoxelModel& model) {
+    ModelBricks bricks;
+    bricks.show(std::make_shared<VoxelModel>(model), nullptr);
+    return smooth_mesh(bricks.map());
+}
+
 TEST_CASE("a smooth mesh follows the voxels without their steps") {
     // A flat slab, a slope of one to one on it, and a pole one voxel thick.
     VoxelModel m({40, 12, 40});
     m = with_box(m, {0, 0, 0}, {39, 11, 2}, 3);
     for (int i = 0; i < 12; ++i) m = with_box(m, {4 + i, 0, 3}, {4 + i, 11, 3 + i}, 4);
     m = with_box(m, {30, 6, 3}, {30, 6, 30}, 5);
-    const auto mesh_of = [](const VoxelModel& model) {
-        ModelBricks bricks;
-        bricks.show(std::make_shared<VoxelModel>(model), nullptr);
-        return smooth_mesh(bricks.map());
-    };
     const SmoothMesh mesh = mesh_of(m);
     std::map<std::pair<int, int>, int> edges;
     float inside = 0.0f;
@@ -450,6 +451,21 @@ TEST_CASE("a smooth mesh follows the voxels without their steps") {
     const Palette palette = starter_palette();
     for (const ColoredVoxel& v : voxels_from_mesh(back, {{"colors.png", palette_image(palette)}}, 40)) CHECK((v.color == palette[3] || v.color == palette[4] || v.color == palette[5]));
     CHECK(mesh_of(VoxelModel({3, 3, 3})).faces.empty());
+}
+
+TEST_CASE("meshes from Voxeler come back at their own size") {
+    for (const Vec3i size : {Vec3i{3, 2, 1}, Vec3i{13, 40, 6}, Vec3i{2000, 3, 3}}) {
+        const VoxelModel m = with_box(VoxelModel(size), {0, 0, 0}, size - Vec3i{1, 1, 1}, 4);
+        const std::string text = obj_text(greedy_mesh(m), "m.mtl");
+        CHECK(usual_mesh_size(text) == std::max({size.x, size.y, size.z}));
+        CHECK(document_from_voxels(voxels_from_mesh(read_obj(text, true), {}, usual_mesh_size(text))).models.front()->size() == size);
+    }
+    CHECK(usual_mesh_size(obj_text(mesh_of(with_box(VoxelModel({20, 20, 20}), {2, 2, 2}, {13, 9, 9}, 4)), "m.mtl")) == 12);
+    // From elsewhere: a unit is often a meter, or a millimeter.
+    const auto triangle = [](const std::string& side) { return "v 0 0 0\nv " + side + " 0 0\nv 0 1 0\nf 1 2 3\n"; };
+    CHECK(usual_mesh_size(triangle("2")) == 128);
+    CHECK(usual_mesh_size(triangle("180.2")) == 180);
+    CHECK(usual_mesh_size(triangle("90000")) == 128);
 }
 
 TEST_CASE("meshes become thin, closed voxels of the right color") {

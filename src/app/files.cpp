@@ -169,7 +169,10 @@ void App::load_file(const std::filesystem::path& path) {
     if (e == ".vox") confirm_discard([this, path] { open(path); });
     else if (e == ".hdr") use_sky_image(path);
     else if (e == ".qb") import_voxels(read_qubicle(read_file(path)), path);
-    else if (e == ".png" || e == ".xyz" || e == ".ply" || e == ".obj") importing_ = path;
+    else if (e == ".png" || e == ".xyz" || e == ".ply" || e == ".obj") {
+        if (e == ".obj") mesh_size_ = usual_mesh_size(read_text(path));
+        importing_ = path;
+    }
     else if (e == ".gpl" || e == ".pal" || e == ".hex") apply_palette(palette_from_text(editor_.document().palette, read_small_text(path)));
     else if (e == ".vxscript") {
         use_script(to_utf8(path.stem()), read_small_text(path));

@@ -8,6 +8,7 @@
 
 #include "app.hpp"
 #include "core/paths.hpp"
+#include "core/voxelize.hpp"
 #include "render/image_io.hpp"
 #include "widgets.hpp"
 #include "workspace.hpp"
@@ -165,8 +166,8 @@ void App::panel_choices() {
         if (!ImGui::MenuItem((std::string(name) + "##panel").c_str(), nullptr, shown)) continue;
         if (shown) hidden_panels_.insert(name);
         else hidden_panels_.erase(name);
-        keep_hidden_panels();
         if (name == panels::kColor) color_first_ = !shown;
+        keep_hidden_panels();
     }
     ImGui::PopItemFlag();
 }
@@ -473,7 +474,7 @@ void App::import_dialog() {
         else if (ImGui::Button("Palette", wide)) finish([&](const auto& path) { use_picture_palette(read_image(path)); });
         else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});
     } else if (extension_of(*importing_) == ".obj") {
-        ImGui::SliderInt("##mesh", &mesh_size_, 8, 1024, "Longest side %d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderInt("##mesh", &mesh_size_, 1, kMaxMeshSide, "Longest side %d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("Fill the inside", &mesh_solid_);
         ImGui::SetItemTooltip("Otherwise only its surface becomes voxels. A mesh with holes is not filled");
         const float half = (wide.x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;

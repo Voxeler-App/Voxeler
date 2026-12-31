@@ -7,12 +7,22 @@ press File
 press Export
 press OBJ...
 expect error no
+press Fit
+expect size 17 5 1
+# It comes back at the size it had.
 dialog ball.obj
 press File
 press Add
 press Mesh OBJ...
 frames 2
 shot mesh_dialog.png
+press Add mesh
+expect size 17 5 1
+dialog ball.obj
+press File
+press Add
+press Mesh OBJ...
+frames 2
 set ##mesh = 60
 press Add mesh
 expect error no
