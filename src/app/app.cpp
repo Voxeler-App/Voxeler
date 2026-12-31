@@ -214,12 +214,10 @@ void App::recall_view(int slot) {
     if (!view) return;
     camera_ = *view;
     if (editor_.mode != Mode::Render) return;
-    Document doc = editor_.document();
-    RenderSettings settings = render_settings_from(doc.render_objects);
+    RenderSettings settings = render_settings();
     if (std::abs(settings.field_of_view - view->field_of_view) < 0.01f) return;
     settings.field_of_view = view->field_of_view;
-    doc.render_objects = with_render_settings(doc.render_objects, settings);
-    editor_.apply(std::move(doc));
+    editor_.apply(document_with(settings));
 }
 
 void App::toggle_projection() { camera_.projection = camera_.projection == Projection::Perspective ? Projection::Orthographic : Projection::Perspective; }
@@ -414,7 +412,7 @@ void App::sync_scene(const Document& doc, int frame) {
 
 void App::draw_render() {
     shown_.reset();
-    const RenderSettings settings = render_settings_from(editor_.document().render_objects);
+    const RenderSettings settings = render_settings();
     Camera camera = picture_camera();
     camera.yaw += kTurn * static_cast<float>(turned_);
     if (made_ && renderer_.still_shows(*made_, camera, settings)) return live_.show_finished(view_texture_, *made_, settings, denoise_);
@@ -535,7 +533,7 @@ void App::set_mode(Mode mode) {
 
 Camera App::picture_camera() const {
     Camera camera = camera_;
-    camera.field_of_view = render_settings_from(editor_.document().render_objects).field_of_view;
+    camera.field_of_view = render_settings().field_of_view;
     return camera;
 }
 
@@ -552,7 +550,7 @@ Document App::document_with(const RenderSettings& s) const {
 
 void App::drag_sun(float dx, float dy) {
     constexpr float kDegreesPerUnit = 0.35f;
-    RenderSettings s = render_settings_from(editor_.document().render_objects);
+    RenderSettings s = render_settings();
     s.sun_azimuth = std::fmod(s.sun_azimuth + dx * kDegreesPerUnit + 360.0f, 360.0f);
     s.sun_elevation = std::clamp(s.sun_elevation - dy * kDegreesPerUnit, kLowestSun, 90.0f);
     editor_.set_draft(document_with(s));

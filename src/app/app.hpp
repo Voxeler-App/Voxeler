@@ -135,6 +135,7 @@ private:
     void result_actions();
     void result_estimate();
     void look_controls();
+    RenderSettings render_settings() const { return render_settings_from(editor_.document().render_objects); }
     Document document_with(const RenderSettings& s) const;
     void camera_controls();
     void download_controls();
@@ -284,6 +285,7 @@ private:
     void remove_renderer(const OfflineEngine& engine);
     void start_export(ImageExport job);
     void finish_shot();
+    std::vector<std::byte> pixels_of(Picture& picture, const RenderSettings& settings, bool denoise);
     void stop_export();
     void update_title();
     void keep_layout();

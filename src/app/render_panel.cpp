@@ -197,7 +197,7 @@ void App::result_estimate() {
 }
 
 void App::look_controls() {
-    RenderSettings s = render_settings_from(editor_.document().render_objects);
+    RenderSettings s = render_settings();
     const auto track = [&](bool changed) {
         if (changed) editor_.set_draft(document_with(s));
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();

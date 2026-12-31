@@ -74,11 +74,9 @@ void App::use_sky_image(const std::filesystem::path& path) {
     if (exporting_) throw InvalidArgument("The sky image cannot be changed while images are being made.");
     renderer_.set_sky_image(read_hdr(path));
     sky_path_ = path;
-    Document doc = editor_.document();
-    RenderSettings settings = render_settings_from(doc.render_objects);
+    RenderSettings settings = render_settings();
     settings.sky = SkyKind::Image;
-    doc.render_objects = with_render_settings(doc.render_objects, settings);
-    editor_.apply(std::move(doc));
+    editor_.apply(document_with(settings));
 }
 
 void App::new_scene() {
@@ -419,6 +417,12 @@ void App::stop_export() {
     scene_revision_ = -1;
 }
 
+std::vector<std::byte> App::pixels_of(Picture& picture, const RenderSettings& settings, bool denoise) {
+    const auto target = device_.create_texture({picture.size(), gpu::Format::RGBA8, false, true});
+    renderer_.draw_picture(target, picture, settings, denoise, Transparency::Keep);
+    return device_.read_back(target);
+}
+
 void App::finish_shot() {
     ImageExport& job = *exporting_;
     if (job.path.empty()) {
@@ -427,9 +431,7 @@ void App::finish_shot() {
         made_ = std::move(picture);
         return;
     }
-    const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
-    renderer_.draw_picture(target, job.picture, job.settings, job.denoise, Transparency::Keep);
-    const std::vector<std::byte> pixels = device_.read_back(target);
+    const std::vector<std::byte> pixels = pixels_of(job.picture, job.settings, job.denoise);
     if (job.video) {
         job.video->add(pixels);
     } else if (job.columns > 0) {
@@ -494,16 +496,13 @@ void App::export_image() {
     if (made_) {
         // What is on screen, with the film as it is now.
         const Vec3i size = made_->size();
-        const auto target = device_.create_texture({size, gpu::Format::RGBA8, false, true});
-        renderer_.draw_picture(target, *made_, render_settings_from(editor_.document().render_objects), denoise_, Transparency::Keep);
-        write_file(*path, png_bytes(size.x, size.y, device_.read_back(target)));
-        return;
+        return write_file(*path, png_bytes(size.x, size.y, pixels_of(*made_, render_settings(), denoise_)));
     }
     start_export({*path, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}});
 }
 
 void App::export_turntable() {
-    const bool transparent = render_settings_from(editor_.document().render_objects).backdrop == Backdrop::Transparent;
+    const bool transparent = render_settings().backdrop == Backdrop::Transparent;
     if (turntable_video_ && transparent) throw InvalidArgument("A video cannot be transparent. Choose another backdrop, or save the turntable as images.");
     if (turntable_video_ && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
     const auto path = choose_target(turntable_video_ ? platform::FileType{"MP4 video", "mp4"} : platform::FileType{"Image folder", "png"}, "scene", "_turntable");

@@ -36,6 +36,9 @@ bool node_exists(const Document& doc, int id) {
     return it != doc.nodes.end() && std::holds_alternative<TransformNode>(it->second);
 }
 
+ScreenArea sorted(const ScreenArea& a) { return {std::min(a.x0, a.x1), std::min(a.y0, a.y1), std::max(a.x0, a.x1), std::max(a.y0, a.y1)}; }
+bool holds(const ScreenArea& a, const ScreenPoint& p) { return p.in_front && p.x >= a.x0 && p.x <= a.x1 && p.y >= a.y0 && p.y <= a.y1; }
+
 }  // namespace
 
 Editor::Editor(Document doc) : history_(std::move(doc)) { refresh_after_change(); }
@@ -189,14 +192,14 @@ void Editor::invert_selection() {
     select(has_selection() ? without_marked(model(), *selection_) : model(), Combine::Replace);
 }
 
-void Editor::select_area(const CameraFrame& view, const ScreenArea& a, Combine combine) {
-    const float x0 = std::min(a.x0, a.x1), x1 = std::max(a.x0, a.x1), y0 = std::min(a.y0, a.y1), y1 = std::max(a.y0, a.y1);
+void Editor::select_area(const CameraFrame& view, const ScreenArea& corners, Combine combine) {
+    const ScreenArea area = sorted(corners);
     if (!active_) return;
     const Vec3i size = model().size();
     VoxelModel marks(size);
     for_each_voxel(model(), [&](Vec3i p, uint8_t) {
         const ScreenPoint s = project(view, to_float(world_cell(*active_, size, p)) + Vec3f{0.5f, 0.5f, 0.5f});
-        if (s.in_front && s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1) marks.set(p, 1);
+        if (holds(area, s)) marks.set(p, 1);
     });
     select(marks, combine);
 }
@@ -794,8 +797,8 @@ void Editor::select_tagged(const std::string& tag) {
     set_selected_nodes(std::move(top));
 }
 
-void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& a, Combine combine) {
-    const float x0 = std::min(a.x0, a.x1), x1 = std::max(a.x0, a.x1), y0 = std::min(a.y0, a.y1), y1 = std::max(a.y0, a.y1);
+void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& corners, Combine combine) {
+    const ScreenArea area = sorted(corners);
     std::map<int, bool> inside;
     for (const Instance& i : flatten(document(), frame_)) {
         if (!i.visible) continue;
@@ -805,8 +808,7 @@ void Editor::select_nodes_in(const CameraFrame& view, const ScreenArea& a, Combi
         for (const int x : {b.lo.x, b.hi.x})
             for (const int y : {b.lo.y, b.hi.y})
                 for (const int z : {b.lo.z, b.hi.z}) {
-                    const ScreenPoint s = project(view, to_float({x, y, z}));
-                    whole = whole && s.in_front && s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1;
+                    whole = whole && holds(area, project(view, to_float({x, y, z})));
                 }
         bool& all = inside.try_emplace(top_level_node(document(), i.node), true).first->second;
         all = all && whole;
