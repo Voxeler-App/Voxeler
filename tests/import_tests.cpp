@@ -3,6 +3,8 @@
 
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <functional>
 #include <random>
 
 #include "core/edit_ops.hpp"
@@ -673,34 +675,53 @@ TEST_CASE("a face with thousands of corners is cut in no time") {
 }
 
 TEST_CASE("damaged imports fail cleanly") {
-    std::vector<std::vector<std::byte>> seeds{qubicle_file(false), qubicle_file(true)};
-    const auto add_text = [&](const std::string& s) { const auto b = bytes_of(s); seeds.emplace_back(b.begin(), b.end()); };
-    add_text("ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n5 1 2\n");
-    add_text("ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty uchar x\nproperty short y\nproperty float z\nend_header\nabcdefghijklmnop");
-    add_text("1 2 3 4 5 6\n7 8 9\n");
-    add_text("GIMP Palette\nName: a\n#\n1 2 3 a\n4 5 6\n");
-    add_text("mtllib a\nv 0 0 0 1 0 0\nv 3 0 1\nv 1 2 0\nv 0 1 5\nvt 0 1\nusemtl a\nf 1/1 2//1 -2/1/1 4\nnewmtl a\nKd 1 0 1\nmap_Kd -s 1 b.png\n");
-    for (const NamedScript& s : script_library()) add_text(s.source);
+    struct Case {
+        std::string file;
+        bool is_text;
+        std::function<void(const std::string&)> read;
+    };
+    const auto plain = [](const std::vector<std::byte>& bytes) { return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()); };
+    const auto as_qubicle = [](const std::string& file) { document_from_voxels(read_qubicle(bytes_of(file))); };
+    const auto as_palette = [](const std::string& file) { palette_from_text(starter_palette(), file); };
+    const auto as_points = [](const std::string& file, int longest_side) { document_from_voxels(file.starts_with("p") ? read_ply(bytes_of(file), longest_side, true) : read_xyz(file, longest_side, false)); };
+    const std::string corners = "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n5 1 2\n";
+    const std::string packed = "ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty uchar x\nproperty short y\nproperty float z\nend_header\nabcdefghijklmnop";
+    // The first bytes say how large the picture is, the others are its pixels.
+    const auto as_picture = [](const std::string& file) {
+        const auto byte = [&](size_t i) { return static_cast<uint8_t>(file[i % file.size()]); };
+        Image out{1 + byte(0) % 20, 1 + byte(1) % 20, {}};
+        for (size_t i = 0; i < static_cast<size_t>(out.width) * static_cast<size_t>(out.height); ++i) out.pixels.push_back({byte(i), byte(i + 1), byte(i + 2), byte(i + 3)});
+        return out;
+    };
+    const Image picture = as_picture("some picture");
+    std::vector<Case> cases{
+        {plain(qubicle_file(false)), false, as_qubicle},
+        {plain(qubicle_file(true)), false, as_qubicle},
+        {"GIMP Palette\nName: a\n#\n1 2 3 a\n4 5 6\n", true, as_palette},
+        {"JASC-PAL\n0100\n3\n1 2 3\n4 5 6\n255 0 9\n", true, as_palette},
+        {"ff0010\n#00ff00\nA0b1C2\n", true, as_palette},
+        {"mtllib a\nv 0 0 0 1 0 0\nv 3 0 1\nv 1 2 0\nv 0 1 5\nvt 0 1\nvt 1 0.5\nvt -3 9\nusemtl a\nf 1/1 2//1 -2/1/1 4\nf 1/1 2/2 3/3\nnewmtl a\nKd 1 0 1\nmap_Kd -s 1 b.png\n", true,
+         [&](const std::string& file) { voxels_from_mesh(with_library(read_obj(file), file), {{"b.png", picture}}, 40); }},
+        {"a picture of some height", false, [&](const std::string& file) { voxels_from_heights(as_picture(file), 1 + static_cast<uint8_t>(file.back())); }},
+        {"a picture that stands", false, [&](const std::string& file) { voxels_from_picture(as_picture(file)); }},
+    };
+    for (const std::string& file : {corners, packed, std::string{"1 2 3 4 5 6\n7 8 9\n"}})
+        for (const int longest_side : {0, 50}) cases.push_back({file, true, [=](const std::string& f) { as_points(f, longest_side); }});
+    const VoxelModel small({5, 4, 3});
+    for (const NamedScript& s : script_library()) cases.push_back({s.source, true, [&](const std::string& file) { run(file, small); }});
     std::mt19937 rng(11);
     int rejected = 0, accepted = 0;
-    const VoxelModel small({5, 4, 3});
-    for (int round = 0; round < 20000; ++round) {
-        const size_t kind = rng() % seeds.size();
-        std::vector<std::byte> bytes = seeds[kind];
+    for (int round = 0; round < 25000; ++round) {
+        const Case& one = cases[rng() % cases.size()];
+        std::string file = one.file;
         for (unsigned e = 0; e <= rng() % 4; ++e) {
-            const size_t at = rng() % bytes.size();
-            const auto value = kind < 2 ? static_cast<std::byte>(rng()) : static_cast<std::byte>("()[]+-*/%<>=!?:,.;#\nxyz0159e a"[rng() % 31]);
-            if (rng() % 3 == 0) bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(at), value);
-            else bytes[at] = value;
+            const size_t at = rng() % file.size();
+            const char value = one.is_text ? "()[]+-*/%<>=!?:,.;#\nxyz0159e a"[rng() % 31] : static_cast<char>(rng());
+            if (rng() % 3 == 0) file.insert(at, 1, value);
+            else file[at] = value;
         }
-        const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         try {
-            if (kind < 2) document_from_voxels(read_qubicle(bytes));
-            else if (kind < 4) read_ply(bytes, 0, false);
-            else if (kind == 4) read_xyz(text, 0, false);
-            else if (kind == 5) palette_from_text(starter_palette(), text);
-            else if (kind == 6) voxels_from_mesh(with_library(read_obj(text), text), {}, 40);
-            else run(text, small);
+            one.read(file);
             ++accepted;
         } catch (const ImportError&) {
             ++rejected;
@@ -709,5 +730,6 @@ TEST_CASE("damaged imports fail cleanly") {
         }
     }
     MESSAGE(accepted, " accepted, ", rejected, " rejected");
-    CHECK(rejected > 0);
+    CHECK(accepted > 1000);
+    CHECK(rejected > 1000);
 }

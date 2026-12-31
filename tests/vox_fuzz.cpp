@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include <random>
 
+#include "core/brickmap.hpp"
+#include "core/errors.hpp"
 #include "core/scene.hpp"
 #include "core/vox_io.hpp"
 
@@ -37,7 +39,12 @@ int main(int argc, char** argv) {
         }
         try {
             const vxl::Document parsed = vxl::read_vox(bytes);
-            vxl::flatten(parsed, 0);
+            const std::vector<vxl::Instance> shown = vxl::flatten(parsed, 0);
+            try {
+                vxl::brickmap_of_instances(parsed, shown);
+            } catch (const vxl::InvalidArgument&) {
+                // Too far apart to be shown.
+            }
             if (!vxl::same_content(parsed, vxl::read_vox(vxl::write_vox(parsed)))) {
                 std::printf("round %d: accepted file does not round-trip\n", round);
                 return 1;
