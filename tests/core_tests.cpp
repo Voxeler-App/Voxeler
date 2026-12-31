@@ -749,6 +749,16 @@ TEST_CASE("an object only grows as far as it can") {
     CHECK(grown({4096, 4096, 2000}, {{0, -4, 0}, {4099, 1, 3000}}) == Box{{0, -4, 0}, {4099, 4096, 2044}});
 }
 
+TEST_CASE("blank tags in a file are ignored") {
+    Added g = group_nodes(new_document({2, 2, 2}), std::array{2});
+    std::get<TransformNode>(g.doc.nodes.at(g.node)).attributes["_vxl_tags"] = "  \n garden \n\n";
+    const Document d = read_vox(write_vox(g.doc));
+    using Tags = std::vector<std::string>;
+    CHECK(tags_of(d, g.node) == Tags{"garden"});
+    CHECK(tags_of(ungroup(d, g.node), 2) == Tags{"garden"});
+    CHECK(all_tags(without_tag(d, std::array{g.node}, "garden")).empty());
+}
+
 TEST_CASE("filling closes exactly what cannot be reached from outside") {
     std::mt19937 rng(3);
     const Vec3i size{70, 40, 55}, one{1, 1, 1};

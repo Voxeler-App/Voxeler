@@ -14,6 +14,11 @@ using Tags = std::set<std::string>;
 constexpr const char* kKey = "_vxl_tags";
 constexpr char kBetween = '\n';
 
+std::string trimmed(const std::string& text) {
+    const size_t first = text.find_first_not_of(' ');
+    return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(' ') - first + 1);
+}
+
 Tags read_tags(const Dict& attributes) {
     Tags out;
     const auto it = attributes.find(kKey);
@@ -21,7 +26,7 @@ Tags read_tags(const Dict& attributes) {
     const std::string& text = it->second;
     for (size_t at = 0; at <= text.size();) {
         const size_t end = std::min(text.find(kBetween, at), text.size());
-        if (end > at) out.insert(text.substr(at, end - at));
+        if (std::string tag = trimmed(text.substr(at, end - at)); !tag.empty()) out.insert(std::move(tag));
         at = end + 1;
     }
     return out;
@@ -39,10 +44,10 @@ void write_tags(Document& doc, int node, const Tags& tags) {
 }
 
 std::string checked(const std::string& tag) {
-    const size_t first = tag.find_first_not_of(' ');
-    if (first == std::string::npos) throw InvalidArgument("a tag needs a name");
-    if (tag.find(kBetween) != std::string::npos) throw InvalidArgument("a tag must fit on one line");
-    return tag.substr(first, tag.find_last_not_of(' ') - first + 1);
+    std::string name = trimmed(tag);
+    if (name.empty()) throw InvalidArgument("a tag needs a name");
+    if (name.find(kBetween) != std::string::npos) throw InvalidArgument("a tag must fit on one line");
+    return name;
 }
 
 }  // namespace
