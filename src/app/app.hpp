@@ -194,7 +194,10 @@ private:
     void use_picture_palette(const Image& picture);
     void save_palette_image();
     void save_palette_text();
-    void export_obj();
+    // `text` gets the name of the material file.
+    void export_obj(const std::function<std::string(const std::string&)>& text);
+    void export_voxel_obj();
+    void export_smooth_obj();
     void export_ply();
     void export_gltf();
     void export_slices();

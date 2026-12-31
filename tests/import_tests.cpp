@@ -397,6 +397,61 @@ TEST_CASE("an exported model comes back the same as a mesh") {
     CHECK(shell == hollowed(m));
 }
 
+TEST_CASE("a smooth mesh follows the voxels without their steps") {
+    // A flat slab, a slope of one to one on it, and a pole one voxel thick.
+    VoxelModel m({40, 12, 40});
+    m = with_box(m, {0, 0, 0}, {39, 11, 2}, 3);
+    for (int i = 0; i < 12; ++i) m = with_box(m, {4 + i, 0, 3}, {4 + i, 11, 3 + i}, 4);
+    m = with_box(m, {30, 6, 3}, {30, 6, 30}, 5);
+    const auto mesh_of = [](const VoxelModel& model) {
+        ModelBricks bricks;
+        bricks.show(std::make_shared<VoxelModel>(model), nullptr);
+        return smooth_mesh(bricks.map());
+    };
+    const SmoothMesh mesh = mesh_of(m);
+    std::map<std::pair<int, int>, int> edges;
+    float inside = 0.0f;
+    for (const SmoothMesh::Face& f : mesh.faces) {
+        const auto at = [&](size_t i) { return mesh.points[static_cast<size_t>(f.points[i])]; };
+        for (size_t i = 0; i < 4; ++i) {
+            const int a = f.points[i], b = f.points[(i + 1) % 4];
+            edges[std::minmax(a, b)] += a < b ? 1 : -1;
+        }
+        inside += dot(at(0), cross(at(1), at(2)) + cross(at(2), at(3))) / 6.0f;
+    }
+    CHECK(std::all_of(edges.begin(), edges.end(), [](const auto& e) { return e.second == 0; }));
+    CHECK(inside == doctest::Approx(count(m)).epsilon(0.05));
+    int slope = 0, top = 0, pole = 0;
+    for (size_t i = 0; i < mesh.points.size(); ++i) {
+        const Vec3f p = mesh.points[i], n = mesh.normals[i];
+        CHECK(length(n) == doctest::Approx(1.0f));
+        if (p.y > 3.0f && p.y < 9.0f && p.x > 7.0f && p.x < 13.0f && p.z > 4.0f) {
+            // In one plane, where the steps were.
+            CHECK(p.z - p.x == doctest::Approx(-0.5f).epsilon(0.1));
+            CHECK(n.x == doctest::Approx(-0.7071f).epsilon(0.05));
+            ++slope;
+        }
+        if (p.x > 20.0f && p.x < 26.0f && p.y > 3.0f && p.y < 9.0f && p.z > 2.0f) {
+            CHECK(std::abs(p.z - 3.0f) < 0.1f);
+            ++top;
+        }
+        if (p.z > 10.0f && p.z < 25.0f && p.x > 25.0f) {
+            CHECK(length(Vec3f{p.x - 30.5f, p.y - 6.5f, 0.0f}) > 0.2f);
+            ++pole;
+        }
+    }
+    CHECK(slope > 20);
+    CHECK(top > 20);
+    CHECK(pole > 40);
+
+    // The file holds the same shape and colors.
+    const ColoredMesh back = with_library(read_obj(obj_text(mesh, "m.mtl"), true), mtl_text("colors.png"));
+    CHECK(back.points.size() == mesh.points.size());
+    const Palette palette = starter_palette();
+    for (const ColoredVoxel& v : voxels_from_mesh(back, {{"colors.png", palette_image(palette)}}, 40)) CHECK((v.color == palette[3] || v.color == palette[4] || v.color == palette[5]));
+    CHECK(mesh_of(VoxelModel({3, 3, 3})).faces.empty());
+}
+
 TEST_CASE("meshes become thin, closed voxels of the right color") {
     // A ball of flat pieces, some of them tiny.
     std::string ball;

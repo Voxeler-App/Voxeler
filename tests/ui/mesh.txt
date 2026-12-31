@@ -20,3 +20,11 @@ frames 2
 shot mesh_added.png
 # As large as asked for along its longest side.
 expect size 60 18 4
+# The same with its steps rounded off.
+dialog smooth.obj
+press File
+press Export
+press Smooth OBJ...
+exists smooth.obj
+exists smooth_palette.png
+expect error no

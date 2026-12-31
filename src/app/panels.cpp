@@ -69,7 +69,9 @@ void App::menu_bar() {
         if (ImGui::BeginMenu("Export")) {
             if (ImGui::MenuItem("For games...")) games_.open(editor_.document(), editor_.frame());
             ImGui::Separator();
-            if (ImGui::MenuItem("OBJ...")) export_obj();
+            if (ImGui::MenuItem("OBJ...")) export_voxel_obj();
+            if (ImGui::MenuItem("Smooth OBJ...")) export_smooth_obj();
+            ImGui::SetItemTooltip("Rounds off the steps between voxels");
             if (ImGui::MenuItem("PLY...")) export_ply();
             if (ImGui::MenuItem("glTF...")) export_gltf();
             if (ImGui::MenuItem("Slice image...")) export_slices();

@@ -236,16 +236,24 @@ void App::save_palette_text() {
     if (const auto path = choose_target({"GIMP palette", "gpl"}, "palette")) write_text(*path, gpl_text(editor_.document().palette));
 }
 
-void App::export_obj() {
+void App::export_obj(const std::function<std::string(const std::string&)>& text) {
     const auto path = choose_target({"Wavefront model", "obj"}, "untitled");
     if (!path) return;
     std::filesystem::path material = *path, image = *path;
     material.replace_extension(".mtl");
     // Not "<name>.png", which could be a render the user saved next to it.
     image.replace_filename(from_utf8(to_utf8(path->stem()) + "_palette.png"));
-    write_text(*path, obj_text(visible_faces(editor_), to_utf8(material.filename())));
+    write_text(*path, text(to_utf8(material.filename())));
     write_text(material, mtl_text(to_utf8(image.filename())));
     write_image(image, palette_image(editor_.document().palette));
+}
+
+void App::export_voxel_obj() {
+    export_obj([&](const std::string& material) { return obj_text(visible_faces(editor_), material); });
+}
+
+void App::export_smooth_obj() {
+    export_obj([&](const std::string& material) { return obj_text(smooth_mesh(brickmap_of_instances(editor_.document(), flatten(editor_.document(), editor_.frame()))), material); });
 }
 
 void App::export_ply() {

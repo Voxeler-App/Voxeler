@@ -1,9 +1,11 @@
 #include "mesh.hpp"
 
+#include <cstdio>
 #include <map>
 #include <span>
 #include <unordered_map>
 
+#include "parallel.hpp"
 #include "scene.hpp"
 
 namespace vxl {
@@ -98,6 +100,15 @@ private:
     std::vector<Vec3i> points_;
 };
 
+constexpr size_t kMaxSmoothFaces = size_t{1} << 24;
+
+// The place of every color on the palette picture, from 1.
+std::string palette_places() {
+    std::string out;
+    for (int i = 1; i < 256; ++i) out += "vt " + std::to_string((static_cast<double>(i) - 0.5) / 256.0) + " 0.5\n";
+    return out;
+}
+
 std::string y_up(Vec3i p) { return std::to_string(p.x) + " " + std::to_string(p.z) + " " + std::to_string(-p.y); }
 
 }  // namespace
@@ -171,6 +182,100 @@ std::vector<Quad> outline(const BrickMap& map, const std::array<bool, 256>& insi
     return faces_where(map, [&](uint8_t color, uint8_t next) { return static_cast<uint8_t>(inside[color] && !inside[next] ? 1 : 0); });
 }
 
+SmoothMesh smooth_mesh(const BrickMap& map) {
+    constexpr float kFar = 0.9f;
+    std::array<Body, 256> bodies{};
+    SmoothMesh out;
+    VertexTable corners;
+    std::vector<std::array<int, 6>> beside;  // the neighbors of a point along the edges, -1 for none
+    std::vector<Vec3f> room;                 // how far a point may move
+    const auto point = [&](Vec3i p) {
+        const int id = static_cast<int>(corners.id(p)) - 1;
+        if (static_cast<size_t>(id) == beside.size()) beside.push_back({-1, -1, -1, -1, -1, -1}), room.push_back({kFar, kFar, kFar});
+        return id;
+    };
+    const auto link = [&](int from, int to, Vec3i step) {
+        const int axis = step.x != 0 ? 0 : (step.y != 0 ? 1 : 2);
+        beside[static_cast<size_t>(from)][static_cast<size_t>(2 * axis + (step[axis] > 0 ? 1 : 0))] = to;
+    };
+    // Two sides that face each other never meet, whether the body or a gap is between them.
+    const auto room_at = [&](Vec3i cell, Vec3i normal) {
+        const auto same = [&](Vec3i from, Vec3i step, bool filled) {
+            int run = 1;
+            while (run < 3 && (color_at(map, from + step * run) != 0) == filled) ++run;
+            return run;
+        };
+        return 0.3f * static_cast<float>(std::min(same(cell, -normal, true), same(cell + normal, normal, false)));
+    };
+    for (const Quad& q : faces_of(map, bodies).open) {
+        const int axis = q.normal.x != 0 ? 0 : (q.normal.y != 0 ? 1 : 2);
+        const Vec3i u = q.corners[1] - q.corners[0], v = q.corners[3] - q.corners[0];
+        const int wide = std::abs(u.x + u.y + u.z), high = std::abs(v.x + v.y + v.z);
+        const Vec3i du = u / wide, dv = v / high;
+        for (int j = 0; j < high; ++j)
+            for (int i = 0; i < wide; ++i) {
+                const Vec3i low = q.corners[0] + du * i + dv * j;
+                const std::array<int, 4> p{point(low), point(low + du), point(low + du + dv), point(low + dv)};
+                Vec3i cell = min(low, low + du + dv) - map.origin;
+                if (q.normal[axis] > 0) --cell[axis];
+                const float most = room_at(cell, q.normal);
+                for (const int corner : p) room[static_cast<size_t>(corner)][axis] = std::min(room[static_cast<size_t>(corner)][axis], most);
+                link(p[0], p[1], du), link(p[1], p[0], -du), link(p[3], p[2], du), link(p[2], p[3], -du);
+                link(p[0], p[3], dv), link(p[3], p[0], -dv), link(p[1], p[2], dv), link(p[2], p[1], -dv);
+                if (out.faces.size() == kMaxSmoothFaces) throw InvalidArgument("the scene has too much surface for a smooth mesh");
+                out.faces.push_back({p, q.color});
+            }
+    }
+
+    for (const Vec3i p : corners.points()) out.points.push_back(to_float(p));
+    const std::vector<Vec3f> start = out.points;
+    std::vector<Vec3f> next = start;
+    constexpr int kRounds = 80, kTogether = 4096;
+    for (int round = 0; round < kRounds; ++round) {
+        // Every other round goes back a little further, or everything round would shrink.
+        const float toward = round % 2 == 0 ? 0.5f : -0.53f;
+        parallel_for(static_cast<int>(start.size() + kTogether - 1) / kTogether, [&](int batch) {
+            const size_t first = static_cast<size_t>(batch) * kTogether;
+            for (size_t i = first; i < std::min(first + kTogether, start.size()); ++i) {
+                Vec3f sum{};
+                float count = 0.0f;
+                for (const int n : beside[i])
+                    if (n >= 0) sum = sum + out.points[static_cast<size_t>(n)], count += 1.0f;
+                const Vec3f moved = out.points[i] + (sum * (1.0f / count) - out.points[i]) * toward;
+                for (int a = 0; a < 3; ++a) next[i][a] = std::clamp(moved[a], start[i][a] - room[i][a], start[i][a] + room[i][a]);
+            }
+        });
+        std::swap(out.points, next);
+    }
+
+    out.normals.assign(out.points.size(), {});
+    for (const SmoothMesh::Face& f : out.faces) {
+        const auto at = [&](size_t i) { return out.points[static_cast<size_t>(f.points[i])]; };
+        const Vec3f facing = cross(at(2) - at(0), at(3) - at(1));
+        for (const int p : f.points) out.normals[static_cast<size_t>(p)] = out.normals[static_cast<size_t>(p)] + facing;
+    }
+    // Where voxels only touch at an edge, both sides may cancel out.
+    for (Vec3f& n : out.normals) n = length(n) > 1e-6f ? normalize(n) : Vec3f{0.0f, 0.0f, 1.0f};
+    return out;
+}
+
+std::string obj_text(const SmoothMesh& mesh, const std::string& material_file) {
+    std::string out = "mtllib " + material_file + "\nusemtl palette\n" + palette_places();
+    std::array<char, 96> line{};
+    const auto add = [&](const char* format, Vec3f v) { out.append(line.data(), static_cast<size_t>(std::snprintf(line.data(), line.size(), format, static_cast<double>(v.x), static_cast<double>(v.z), static_cast<double>(-v.y)))); };
+    for (const Vec3f p : mesh.points) add("v %.4f %.4f %.4f\n", p);
+    for (const Vec3f n : mesh.normals) add("vn %.4f %.4f %.4f\n", n);
+    for (const SmoothMesh::Face& f : mesh.faces) {
+        out += "f";
+        for (const int p : f.points) {
+            const std::string id = std::to_string(p + 1);
+            out += " " + id + "/" + std::to_string(f.color) + "/" + id;
+        }
+        out += "\n";
+    }
+    return out;
+}
+
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file) {
     VertexTable vertices;
     VertexTable normals;
@@ -183,7 +288,7 @@ std::string obj_text(const std::vector<Quad>& quads, const std::string& material
     }
     std::string out = "mtllib " + material_file + "\nusemtl palette\n";
     for (const Vec3i p : vertices.points()) out += "v " + y_up(p) + "\n";
-    for (int i = 1; i < 256; ++i) out += "vt " + std::to_string((static_cast<double>(i) - 0.5) / 256.0) + " 0.5\n";
+    out += palette_places();
     for (const Vec3i n : normals.points()) out += "vn " + y_up(n) + "\n";
     return out + faces;
 }

@@ -29,8 +29,20 @@ SceneFaces faces_of(const BrickMap& map, const std::array<Body, 256>& bodies);
 // Rectangles all around the voxels of these colors. Colors do not split them, so theirs are meaningless.
 std::vector<Quad> outline(const BrickMap& map, const std::array<bool, 256>& inside);
 
+// The surface of the voxels with its steps relaxed. Points move by less than a voxel, and by less still where the body or a gap is thin.
+struct SmoothMesh {
+    struct Face {
+        std::array<int, 4> points{};
+        uint8_t color = 0;
+    };
+    std::vector<Vec3f> points, normals;
+    std::vector<Face> faces;
+};
+SmoothMesh smooth_mesh(const BrickMap& map);
+
 // Z-up voxel space becomes Y-up. Colors come from a 256x1 palette image referenced by the material.
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file);
+std::string obj_text(const SmoothMesh& mesh, const std::string& material_file);
 std::string mtl_text(const std::string& palette_image);
 std::string ply_text(const std::vector<Quad>& quads, const Palette& palette);
 
