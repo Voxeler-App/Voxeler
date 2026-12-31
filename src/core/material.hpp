@@ -19,7 +19,7 @@ struct Material {
 };
 
 float number_or(const Dict& d, const std::string& key, float missing);
-std::string number_text(float value);
+std::string number_text(float value);  // reads back as exactly the same number
 
 Material material_from(const Dict& d);
 // Keeps keys Voxeler does not use.

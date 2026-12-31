@@ -1,6 +1,8 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+#include <bit>
+#include <cstring>
 #include <map>
 #include <random>
 #include <set>
@@ -225,6 +227,32 @@ TEST_CASE("game models: objects, copies, pivots, glass and glow") {
 
     CHECK_THROWS_AS(game_model(new_document({4, 4, 4}), 0, {}), InvalidArgument);
     CHECK_THROWS_AS(game_model(doc, 0, {.levels = 0}), InvalidArgument);
+}
+
+TEST_CASE("numbers in files are exact") {
+    CHECK(number_text(0.1f) == "0.1");
+    CHECK(number_text(1024.0f) == "1024");
+    CHECK(number_text(-2.5f) == "-2.5");
+    std::mt19937 random(1);
+    for (int i = 0; i < 10000; ++i) {
+        const float v = std::bit_cast<float>(static_cast<uint32_t>(random()));
+        if (std::isfinite(v)) CHECK(std::strtof(number_text(v).c_str(), nullptr) == v);
+    }
+
+    // glTF wants the bounds of the points to be those of the points, to the last bit.
+    const std::array points{Vec3f{-1.7213357f, 0.1f, 3.4448243f}, Vec3f{1.0f / 3.0f, 2.0f / 3.0f, 1e-7f}};
+    GlbWriter glb;
+    glb.add_primitive(points, points, {}, std::array<uint32_t, 3>{0, 1, 0}, 0);
+    const std::vector<std::byte> file = glb.file("\"scene\":0", {});
+    const std::string text(reinterpret_cast<const char*>(file.data()), file.size());
+    for (const char* bounds : {"\"min\":", "\"max\":"}) {
+        const char* at = text.c_str() + text.find(bounds) + 7;
+        for (int axis = 0; axis < 3; ++axis) {
+            const float written = std::strtof(at, const_cast<char**>(&at));
+            ++at;
+            CHECK(written == (bounds[2] == 'i' ? std::min(points[0][axis], points[1][axis]) : std::max(points[0][axis], points[1][axis])));
+        }
+    }
 }
 
 TEST_CASE("quotes in names do not break the file") { CHECK(json_text("a \"b\" \\ \n") == "\"a \\\"b\\\" \\\\ \\u000a\""); }

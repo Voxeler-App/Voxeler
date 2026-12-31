@@ -17,9 +17,12 @@ float number_or(const Dict& d, const std::string& key, float missing) {
 }
 
 std::string number_text(float value) {
-    char text[32];
-    std::snprintf(text, sizeof text, "%g", static_cast<double>(value));
-    return text;
+    std::array<char, 32> text{};
+    for (const int digits : {6, 9}) {
+        std::snprintf(text.data(), text.size(), "%.*g", digits, static_cast<double>(value));
+        if (std::strtof(text.data(), nullptr) == value) break;
+    }
+    return text.data();
 }
 
 Material material_from(const Dict& d) {
