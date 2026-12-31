@@ -117,7 +117,7 @@ bool LiveRender::is_outdated(const Shown& next, int wanted) const {
     return gained > 0 && (gained > shown_->samples / 8 || next.samples >= wanted);
 }
 
-double LiveRender::draw(const gpu::TexturePtr& target, const Picture& picture, const RenderSettings& settings, int wanted, bool denoise) {
+double LiveRender::draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, int wanted, bool denoise) {
     const Shown next{target.get(), picture.take(), picture.samples(), settings, denoise};
     if (!is_outdated(next, wanted)) return 0.0;
     shown_ = next;

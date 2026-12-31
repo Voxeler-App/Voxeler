@@ -78,8 +78,7 @@ private:
     bool in_air_ = false;  // lit by the computed atmosphere
     bool clean_ = false;   // never denoised
     std::array<Sums, 2> sums_;
-    std::array<gpu::TexturePtr, 2> filtered_;
-    gpu::TexturePtr resolved_;
+    std::array<gpu::TexturePtr, 2> filtered_;  // the last pass writes the first, which leaves the second for the picture in linear light
     std::vector<gpu::TexturePtr> bloom_levels_, bloom_sums_;
 };
 
@@ -112,7 +111,7 @@ public:
     Picture picture_of(const LightImage& light, const Camera& camera, const RenderSettings& settings);
     // False once the view, scene or lighting are no longer those of the picture.
     bool still_shows(const Picture& picture, const Camera& camera, const RenderSettings& settings) const;
-    void draw_picture(const gpu::TexturePtr& target, const Picture& picture, const RenderSettings& settings, bool denoise, Transparency transparency);
+    void draw_picture(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, bool denoise, Transparency transparency);
     std::vector<float> read_mean_light(const Picture& picture);
 
 private:
@@ -130,11 +129,12 @@ private:
     void upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t room);  // room for this many bricks
     void upload_sky(Sky& sky, const SkyImage& image);
     TraceUniforms uniforms_for(const Picture& picture, const Camera& camera, const RenderSettings& settings) const;
-    float draw_bloom(const Picture& picture, const RenderSettings& settings);  // returns its strength
+    float draw_bloom(Picture& picture, const RenderSettings& settings);  // returns its strength
+    const gpu::TexturePtr& target_in(gpu::TexturePtr& place, Vec3i size);  // made when first used, as each takes 16 bytes per pixel
 
     gpu::Device& device_;
     gpu::PipelinePtr edit_view_, path_trace_, denoise_, resolve_, bloom_down_, bloom_up_, film_;
-    gpu::TexturePtr palette_, materials_, emitters_, no_bloom_;
+    gpu::TexturePtr palette_, materials_, emitters_, black_;
     int emitter_count_ = 0;
     LightColors light_colors_;  // of the scene
     ModelBricks model_bricks_;

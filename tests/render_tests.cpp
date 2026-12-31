@@ -780,7 +780,7 @@ TEST_CASE("a noisy picture from elsewhere is cleaned, a clean one is left alone"
     renderer().set_scene(brickmap_of_model(s.model), s.materials);
     const auto drawn = [&](const LightImage& light, bool denoise) {
         const auto target = device().create_texture({{kSize, kSize, 1}, gpu::Format::RGBA8, false, true});
-        const Picture p = renderer().picture_of(light, s.camera, s.settings);
+        Picture p = renderer().picture_of(light, s.camera, s.settings);
         CHECK(renderer().still_shows(p, s.camera, s.settings));
         renderer().draw_picture(target, p, s.settings, denoise, Transparency::Keep);
         return device().read_back(target);

@@ -96,14 +96,14 @@ Renderer::Renderer(gpu::Device& device, gpu::Format output_format) : device_(dev
     bloom_down_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::bloom_down_frag, {Format::RGBA32F}, 1});
     bloom_up_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::bloom_up_frag, {Format::RGBA32F}, 2});
     film_ = device.create_fullscreen_pipeline({shaders::fullscreen_vert, shaders::film_frag, {output_format}, 2});
-    no_bloom_ = device.create_texture({{1, 1, 1}, Format::RGBA32F});
+    black_ = device.create_texture({{1, 1, 1}, Format::RGBA32F});
     palette_ = device.create_texture({{256, 1, 1}, Format::RGBA8});
     materials_ = device.create_texture({{256, 2, 1}, Format::RGBA32F});
     forget_all();
 }
 
 void Renderer::forget_all() {
-    device_.upload_all(no_bloom_, bytes(std::vector<Vec4>(1)));
+    device_.upload_all(black_, bytes(std::vector<Vec4>(1)));
     upload_sky(picture_, {1, 1, {0.0f, 0.0f, 0.0f}});
     has_sky_image_ = false;
     baked_air_.reset();
@@ -267,16 +267,12 @@ Picture Renderer::create_picture(int width, int height) {
     if (width < 1 || height < 1 || width > 16384 || height > 16384) throw InvalidArgument("render size out of range: " + std::to_string(width) + "x" + std::to_string(height));
     Picture p;
     p.size_ = {width, height, 1};
-    const auto target = [&](Vec3i size) { return device_.create_texture({size, gpu::Format::RGBA32F, false, true}); };
-    for (Picture::Sums& s : p.sums_) s = {target(p.size_), target(p.size_), target(p.size_)};
-    for (gpu::TexturePtr& t : p.filtered_) t = target(p.size_);
-    p.resolved_ = target(p.size_);
-    for (Vec3i level{(width + 1) / 2, (height + 1) / 2, 1};; level = {(level.x + 1) / 2, (level.y + 1) / 2, 1}) {
-        p.bloom_levels_.push_back(target(level));
-        p.bloom_sums_.push_back(target(level));
-        if (std::min(level.x, level.y) <= 4) break;
-    }
     return p;
+}
+
+const gpu::TexturePtr& Renderer::target_in(gpu::TexturePtr& place, Vec3i size) {
+    if (!place) place = device_.create_texture({size, gpu::Format::RGBA32F, false, true});
+    return place;
 }
 
 // Everything the traced light depends on, but for the voxels and colors.
@@ -336,8 +332,10 @@ int Renderer::trace(Picture& picture, int rows) {
     TraceUniforms u = picture.shot_;
     u.counters[0] = picture.samples_;
     const Sky& sky = picture.in_air_ ? air_ : picture_;
-    const Picture::Sums& from = picture.sums_[static_cast<size_t>(picture.samples_ % 2)];
-    const Picture::Sums& to = picture.sums_[static_cast<size_t>((picture.samples_ + 1) % 2)];
+    // The first sample adds to nothing.
+    const Picture::Sums from = picture.samples_ == 0 ? Picture::Sums{black_, black_, black_} : picture.sums_[static_cast<size_t>(picture.samples_ % 2)];
+    Picture::Sums& to = picture.sums_[static_cast<size_t>((picture.samples_ + 1) % 2)];
+    for (gpu::TexturePtr* sum : {&to.color, &to.albedo, &to.normal}) target_in(*sum, picture.size_);
     const gpu::Rows part{picture.rows_, std::min(rows, picture.size_.y - picture.rows_)};
     const bool whole = part.count == picture.size_.y;
     device_.draw_fullscreen(std::array{to.color, to.albedo, to.normal}, *path_trace_,
@@ -384,9 +382,10 @@ Picture Renderer::picture_of(const LightImage& light, const Camera& camera, cons
         const float shown = brightness({from[0], from[1], from[2], 0.0f}), mean = brightness(bare), scale = shown > 0.0f ? mean / shown : 0.0f;
         color[i][3] = surface[i][3] * (mean * mean + light.noise[i] * scale * scale * samples);
     }
-    const Picture::Sums& sums = p.sums_[static_cast<size_t>(p.samples_ % 2)];
-    device_.upload_all(sums.color, bytes(color));
-    device_.upload_all(sums.albedo, bytes(surface));
+    p.sums_[static_cast<size_t>((p.samples_ + 1) % 2)] = {};
+    Picture::Sums& sums = p.sums_[static_cast<size_t>(p.samples_ % 2)];
+    device_.upload_all(target_in(sums.color, p.size_), bytes(color));
+    device_.upload_all(target_in(sums.albedo, p.size_), bytes(surface));
     return p;
 }
 
@@ -397,12 +396,22 @@ void Renderer::add_sample(Picture& picture, const Camera& camera, const RenderSe
     trace(picture, picture.size_.y);
 }
 
-float Renderer::draw_bloom(const Picture& p, const RenderSettings& s) {
+float Renderer::draw_bloom(Picture& p, const RenderSettings& s) {
     if (s.bloom_size <= 0.0f || s.bloom_mix <= 0.0f) return 0.0f;
+    if (p.bloom_levels_.empty()) {
+        std::vector<gpu::TexturePtr> made, sums;
+        for (Vec3i size = p.size_; made.empty() || std::min(size.x, size.y) > 4;) {
+            size = {(size.x + 1) / 2, (size.y + 1) / 2, 1};
+            target_in(made.emplace_back(), size);
+            target_in(sums.emplace_back(), size);
+        }
+        p.bloom_levels_ = std::move(made);
+        p.bloom_sums_ = std::move(sums);
+    }
     const size_t levels = p.bloom_levels_.size();
     for (size_t i = 0; i < levels; ++i) {
         const PassUniforms u{{i == 0 ? s.bloom_threshold : 0.0f, s.bloom_stretch, 0.0f, 0.0f}};
-        device_.draw_fullscreen(std::array{p.bloom_levels_[i]}, *bloom_down_, std::array{i == 0 ? p.resolved_ : p.bloom_levels_[i - 1]}, gpu::bytes_of(u));
+        device_.draw_fullscreen(std::array{p.bloom_levels_[i]}, *bloom_down_, std::array{i == 0 ? p.filtered_[1] : p.bloom_levels_[i - 1]}, gpu::bytes_of(u));
     }
     // Each level blurs over a known share of the image height, so previews and large exports glow alike.
     const auto weight = [&](size_t i) {
@@ -421,30 +430,31 @@ float Renderer::draw_bloom(const Picture& p, const RenderSettings& s) {
     return s.bloom_mix / (levels == 1 ? 1.0f : total);
 }
 
-void Renderer::draw_picture(const gpu::TexturePtr& target, const Picture& p, const RenderSettings& s, bool denoise, Transparency transparency) {
+void Renderer::draw_picture(const gpu::TexturePtr& target, Picture& p, const RenderSettings& s, bool denoise, Transparency transparency) {
     if (p.samples_ == 0) throw InvalidArgument("nothing rendered yet");
     const Picture::Sums& sum = p.sums_[static_cast<size_t>(p.samples_ % 2)];
     gpu::TexturePtr light = sum.color;
     denoise = denoise && !p.clean_;
     if (denoise) {
-        for (int pass = 0; pass < 5; ++pass) {
+        for (int pass = 0; pass < kFilterPasses; ++pass) {
             const DenoiseUniforms u{{1 << pass, p.samples_, pass == 0 ? 1 : 0, 0}};
-            const gpu::TexturePtr& to = p.filtered_[static_cast<size_t>(pass % 2)];
+            const gpu::TexturePtr& to = target_in(p.filtered_[static_cast<size_t>(pass % 2)], p.size_);
             device_.draw_fullscreen(std::array{to}, *denoise_, std::array{light, sum.albedo, sum.normal}, gpu::bytes_of(u));
             light = to;
         }
     }
     const PassUniforms resolve{{s.exposure, static_cast<float>(p.samples_), denoise ? 1.0f : 0.0f, 0.0f}};
-    device_.draw_fullscreen(std::array{p.resolved_}, *resolve_, std::array{light, sum.albedo}, gpu::bytes_of(resolve));
+    const gpu::TexturePtr& resolved = target_in(p.filtered_[1], p.size_);
+    device_.draw_fullscreen(std::array{resolved}, *resolve_, std::array{light, sum.albedo}, gpu::bytes_of(resolve));
     const float glow = draw_bloom(p, s);
-    const gpu::TexturePtr& bloom = glow <= 0.0f ? no_bloom_ : (p.bloom_levels_.size() == 1 ? p.bloom_levels_.front() : p.bloom_sums_.front());
+    const gpu::TexturePtr& bloom = glow <= 0.0f ? black_ : (p.bloom_levels_.size() == 1 ? p.bloom_levels_.front() : p.bloom_sums_.front());
 
     const Vec3f out = to_float(target->desc().size), in = to_float(p.size_);
     const float scale = std::min(out.x / in.x, out.y / in.y);
     const FilmUniforms u{{glow, s.filmic ? 1.0f : 0.0f, s.gamma, s.vignette},
                          {std::floor((out.x - in.x * scale) * 0.5f), std::floor((out.y - in.y * scale) * 0.5f), scale, scale},
                          {transparency == Transparency::Checkerboard ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
-    device_.draw_fullscreen(std::array{target}, *film_, std::array{p.resolved_, bloom}, gpu::bytes_of(u));
+    device_.draw_fullscreen(std::array{target}, *film_, std::array{resolved, bloom}, gpu::bytes_of(u));
 }
 
 std::vector<float> Renderer::read_mean_light(const Picture& p) {

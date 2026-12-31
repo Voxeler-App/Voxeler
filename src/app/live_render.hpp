@@ -58,7 +58,7 @@ private:
     void trace(Picture& picture, double pixels, int samples);
     bool is_outdated(const Shown& next, int wanted) const;
     // Skips pictures that would look the same. Returns the GPU time it takes.
-    double draw(const gpu::TexturePtr& target, const Picture& picture, const RenderSettings& settings, int wanted, bool denoise);
+    double draw(const gpu::TexturePtr& target, Picture& picture, const RenderSettings& settings, int wanted, bool denoise);
 
     gpu::Device& device_;
     Renderer& renderer_;
