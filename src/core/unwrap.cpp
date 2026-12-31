@@ -181,6 +181,16 @@ public:
         return {flat(p[a], sides_[t]), flat(p[b], sides_[t]), flat(p[c], sides_[t])};
     }
 
+    // In texels.
+    double area() const {
+        double sum = 0.0;
+        for (uint32_t t = 0; t < sides_.size(); ++t) {
+            const auto [a, b, c] = flat(t);
+            sum += left_of(a, b, c) / 2.0;
+        }
+        return sum;
+    }
+
     // Connected triangles facing the same way. Where a piece would cover itself, another one begins.
     std::vector<Piece> pieces(size_t source, const StopFlag& stop) const {
         std::vector<Piece> out;
@@ -495,16 +505,12 @@ void paint(const std::vector<Shape>& shapes, std::vector<Piece>& pieces, const S
 Unwrapped unwrap(std::span<const TextureSource> sources, int texels_per_voxel, const StopFlag& stop) {
     if (texels_per_voxel < 1) throw InvalidArgument("a voxel needs at least one texel");
     std::vector<Shape> shapes;
+    double area = 0.0;
+    for (const TextureSource& source : sources) area += shapes.emplace_back(source, texels_per_voxel).area();
+    if (area > double{kLargest} * kLargest) throw too_large();
     std::vector<Piece> pieces;
-    size_t covered = 0;
-    for (size_t i = 0; i < sources.size(); ++i) {
-        shapes.emplace_back(sources[i], texels_per_voxel);
-        for (Piece& p : shapes[i].pieces(i, stop)) {
-            covered += p.covered.count();
-            if (covered > size_t{kLargest} * kLargest) throw too_large();
-            pieces.push_back(std::move(p));
-        }
-    }
+    for (size_t i = 0; i < shapes.size(); ++i)
+        for (Piece& p : shapes[i].pieces(i, stop)) pieces.push_back(std::move(p));
     paint(shapes, pieces, stop);
     go_on_unless(stop);
     std::vector<Piece*> order;

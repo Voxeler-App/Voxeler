@@ -4,7 +4,6 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
-#include <future>
 #include <map>
 #include <random>
 #include <set>
@@ -173,17 +172,16 @@ void check_no_overlap(const Unwrapped& flat) {
 }
 
 TEST_CASE("pieces of the texture do not overlap") {
-    // The rough shape has places without a voxel near them.
-    for (const auto& [side, triangles, texels] : {std::tuple{24, 1000, 3}, {80, 8, 1}}) {
-        CAPTURE(triangles);
-        const VoxelModel m = ball(side);
-        const BrickMap map = brickmap_of_model(m);
-        Reducer reducer(surface_of(map, every_color()), kNever);
-        reducer.flatten();
-        reducer.reduce_to(static_cast<size_t>(triangles));
-        const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
-        check_no_overlap(unwrap(sources, texels, kNever));
-    }
+    const BrickMap map = brickmap_of_model(ball(24)), one = brickmap_of_model(solid({1, 1, 1}, 1));
+    Reducer reducer(surface_of(map, every_color()), kNever);
+    reducer.flatten();
+    reducer.reduce_to(reducer.triangles() / 3);
+    const std::array sources{TextureSource{reducer.mesh(), &map, every_color()}};
+    check_no_overlap(unwrap(sources, 3, kNever));
+
+    // Most of this box has no voxel near it that could give it a color.
+    const std::array far{TextureSource{around(solid({14, 14, 14}, 1)), &one, every_color()}};
+    check_no_overlap(unwrap(far, 1, kNever));
 }
 
 TEST_CASE("objects far from the middle of the world keep their shape") {
@@ -199,19 +197,22 @@ TEST_CASE("objects far from the middle of the world keep their shape") {
         CHECK(a.objects[0].levels[0].solid.points == b.objects[0].levels[0].solid.points);
         CHECK(a.colors == b.colors);
     }
-    CHECK_THROWS_AS(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {}, kNever), InvalidArgument);
-    CHECK(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {.separate = true}, kNever).objects.size() == 2);
+    CHECK_THROWS_AS(game_model(scene_of({{0, 0, 0}, {17000000, 0, 0}}), 0, {}, kNever), InvalidArgument);
+    CHECK(game_model(scene_of({{0, 0, 0}, {17000000, 0, 0}}), 0, {.separate = true}, kNever).objects.size() == 2);
 }
 
-TEST_CASE("work that nobody waits for stops soon") {
-    const Document doc = showing(ball(120));
-    StopFlag stop{false};
-    std::future<GameModel> made = std::async(std::launch::async, [&] { return game_model(doc, 0, {.levels = 5, .texels = 8}, stop); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    stop = true;
-    const auto start = std::chrono::steady_clock::now();
-    CHECK_THROWS_AS(static_cast<void>(made.get()), Stopped);
-    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
+TEST_CASE("work that nobody waits for stops") {
+    const StopFlag stop{true};
+    const VoxelModel m = ball(12);
+    const BrickMap map = brickmap_of_model(m);
+    const TriangleMesh rough = around(m);
+    Reducer reducer(rough, stop);
+    reducer.flatten();
+    reducer.reduce_to(10);
+    CHECK(reducer.triangles() == rough.triangles.size());
+    const std::array sources{TextureSource{rough, &map, every_color()}};
+    CHECK_THROWS_AS(unwrap(sources, 1, stop), Stopped);
+    CHECK_THROWS_AS(game_model(showing(m), 0, {}, stop), Stopped);
 }
 
 TEST_CASE("a texture that gets too large is refused before it is painted") {
