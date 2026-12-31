@@ -110,6 +110,7 @@ public:
 
     virtual std::optional<std::filesystem::path> choose_open(const FileType& type) = 0;
     virtual std::optional<std::filesystem::path> choose_save(const FileType& type, const std::string& suggested_name) = 0;
+    virtual std::optional<std::filesystem::path> choose_folder() = 0;
     virtual void set_title(const std::string& title) = 0;
     virtual void set_clipboard(const std::string& text) = 0;
     virtual std::string clipboard() = 0;
@@ -123,6 +124,8 @@ public:
     virtual std::filesystem::path own_folder() = 0;
     // Folders that may have the other renderers. The first is the user's own, for downloads.
     virtual std::vector<std::filesystem::path> renderer_folders() = 0;
+    // The program voxeler_mcp, which assistants start.
+    virtual std::filesystem::path assistant_server() = 0;
     // See start_program. A new frame follows whenever the program has news.
     virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;
     // An MP4 file.

@@ -35,17 +35,11 @@ struct ComSession {
     ~ComSession() { CoUninitialize(); }
 };
 
-std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type, std::span<const std::string> extensions, const std::string& suggested_name) {
-    const ComSession session;
-    ComPointer<IFileDialog> dialog;
+void create(ComPointer<IFileDialog>& dialog, const CLSID& kind) {
     if (FAILED(CoCreateInstance(kind, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.out())))) throw FileError("cannot open the file dialog");
-    const std::wstring label = from_utf8(type.label).wstring(), extension = from_utf8(type.extension).wstring();
-    std::wstring pattern;
-    for (const std::string& e : extensions) pattern += (pattern.empty() ? L"*." : L";*.") + from_utf8(e).wstring();
-    const COMDLG_FILTERSPEC filter{label.c_str(), pattern.c_str()};
-    dialog->SetFileTypes(1, &filter);
-    dialog->SetDefaultExtension(extension.c_str());
-    if (!suggested_name.empty()) dialog->SetFileName(from_utf8(suggested_name).wstring().c_str());
+}
+
+std::optional<std::filesystem::path> answer_of(ComPointer<IFileDialog>& dialog) {
     if (FAILED(dialog->Show(GetActiveWindow()))) return std::nullopt;
     ComPointer<IShellItem> item;
     PWSTR text = nullptr;
@@ -55,10 +49,32 @@ std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type
     return path;
 }
 
+std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type, std::span<const std::string> extensions, const std::string& suggested_name) {
+    const ComSession session;
+    ComPointer<IFileDialog> dialog;
+    create(dialog, kind);
+    const std::wstring label = from_utf8(type.label).wstring(), extension = from_utf8(type.extension).wstring();
+    std::wstring pattern;
+    for (const std::string& e : extensions) pattern += (pattern.empty() ? L"*." : L";*.") + from_utf8(e).wstring();
+    const COMDLG_FILTERSPEC filter{label.c_str(), pattern.c_str()};
+    dialog->SetFileTypes(1, &filter);
+    dialog->SetDefaultExtension(extension.c_str());
+    if (!suggested_name.empty()) dialog->SetFileName(from_utf8(suggested_name).wstring().c_str());
+    return answer_of(dialog);
+}
+
 }  // namespace
 
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run(CLSID_FileOpenDialog, type, extensions_of(type), {}); }
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) { return run(CLSID_FileSaveDialog, type, {&type.extension, 1}, suggested_name); }
+
+std::optional<std::filesystem::path> show_folder_dialog() {
+    const ComSession session;
+    ComPointer<IFileDialog> dialog;
+    create(dialog, CLSID_FileOpenDialog);
+    dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    return answer_of(dialog);
+}
 
 std::filesystem::path settings_folder() {
     PWSTR text = nullptr;
@@ -69,10 +85,11 @@ std::filesystem::path settings_folder() {
     return folder;
 }
 
-std::filesystem::path bundled_renderers() {
+std::filesystem::path program_folder() {
     std::wstring file(32768, L'\0');
     file.resize(GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size())));
-    return std::filesystem::path(file).parent_path() / "renderers";
+    return std::filesystem::path(file).parent_path();
 }
+std::filesystem::path bundled_renderers() { return program_folder() / "renderers"; }
 
 }  // namespace vxl::platform

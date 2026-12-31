@@ -88,7 +88,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 # Lets scripted runs find widgets by label. See src/app/ui_names.cpp.
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
-add_library(voxeler_app STATIC src/app/app.cpp src/app/backup.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/navigation.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/renderer_store.cpp src/app/panels.cpp src/app/script_panel.cpp src/app/stamp_panel.cpp src/app/color_panel.cpp
+add_library(voxeler_app STATIC src/app/app.cpp src/app/assistant_dialog.cpp src/app/backup.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/navigation.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/renderer_store.cpp src/app/panels.cpp src/app/script_panel.cpp src/app/stamp_panel.cpp src/app/color_panel.cpp
   src/app/object_list.cpp src/app/objects_panel.cpp src/app/properties_panel.cpp src/app/render_page.cpp src/app/shortcuts.cpp src/app/shown_scene.cpp src/app/icons.cpp src/app/image_export.cpp src/app/keys_dialog.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
@@ -160,6 +160,13 @@ target_compile_definitions(voxeler_mcp_server PRIVATE VOXELER_VERSION="${PROJECT
 target_link_libraries(voxeler_mcp_server PUBLIC voxeler_editor PRIVATE voxeler_options)
 add_executable(voxeler_mcp src/mcp/main.cpp)
 target_link_libraries(voxeler_mcp PRIVATE voxeler_mcp_server voxeler_options)
+if(VOXELER_DESKTOP AND APPLE)
+  # Goes along with the app, which tells assistants where it is.
+  add_custom_command(TARGET voxeler_mcp POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/MacOS
+    COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/MacOS/voxeler_mcp
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:voxeler_mcp> $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/MacOS/voxeler_mcp VERBATIM)
+  add_dependencies(voxeler voxeler_mcp)
+endif()
 
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)

@@ -1,0 +1,39 @@
+# Copies what connects an assistant to the server beside the app, for a folder with any name.
+size 1280 800
+press File
+press Connect an assistant...
+expect error yes
+press Close
+copy @/helpers/sky.hdr voxeler_mcp
+press File
+press Connect an assistant...
+expect error no
+frames 2
+shot no_folder.png
+press Copy command for Claude Code
+expect clipboard
+
+make_folder it's
+dialog it's
+press Choose folder...
+press Copy command for Claude Code
+expect clipboard claude mcp add -s user voxeler -- 'voxeler_mcp' 'it'\''s'
+frames 2
+shot copied.png
+press Copy settings for other assistants
+expect clipboard {"mcpServers": {"voxeler": {"command": "voxeler_mcp", "args": ["it's"]}}}
+press Close
+
+# The folder is known the next time, until it is gone.
+restart
+press File
+press Connect an assistant...
+press Copy command for Claude Code
+expect clipboard claude mcp add -s user voxeler -- 'voxeler_mcp' 'it'\''s'
+key Escape
+remove it's
+press File
+press Connect an assistant...
+frames 2
+shot forgotten.png
+same forgotten.png no_folder.png

@@ -142,9 +142,10 @@ Levels are nodes named `_LOD0`, `_LOD1` and so on. How they are grouped depends 
 ## Assistants
 
 `voxeler_mcp` lets an AI assistant build and change scenes, over the Model Context Protocol. It needs no window, and works on files, not on
-what is open in the app. The assistant starts it by itself. Name the folders it may use:
+what is open in the app. The assistant starts it by itself. File > Connect an assistant asks for the folder it may use, and copies the command
+for Claude Code or the settings for others. By hand, with one folder or more:
 
-    claude mcp add voxeler -- /path/to/build/voxeler_mcp ~/models
+    claude mcp add -s user voxeler -- /path/to/build/voxeler_mcp ~/models
 
 Other assistants take the same in their settings, with full paths:
 

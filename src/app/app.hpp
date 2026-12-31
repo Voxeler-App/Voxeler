@@ -12,6 +12,7 @@
 #include <string>
 #include <variant>
 
+#include "assistant_dialog.hpp"
 #include "backup.hpp"
 #include "core/import.hpp"
 #include "core/voxelize.hpp"
@@ -91,6 +92,7 @@ private:
     void question_dialog();
     void import_dialog();
     void games_dialog();
+    void assistant_dialog();
     void shortcuts();
     bool reaches(Reach reach) const;
     void run(Command command);
@@ -193,6 +195,7 @@ private:
     float interface_size_ = 1.0f;
     Shortcuts keys_;
     KeysDialog keys_dialog_;
+    AssistantDialog assistants_;
     bool color_first_ = true;  // before the animation, at the start and when shown again
     int cursor_ = 0;
     bool finished_ = false;

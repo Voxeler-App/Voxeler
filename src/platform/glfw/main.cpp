@@ -72,6 +72,7 @@ public:
     explicit DesktopHost(GLFWwindow* window) : window_(window) {}
     std::optional<std::filesystem::path> choose_open(const platform::FileType& type) override { return platform::show_open_dialog(type); }
     std::optional<std::filesystem::path> choose_save(const platform::FileType& type, const std::string& name) override { return platform::show_save_dialog(type, name); }
+    std::optional<std::filesystem::path> choose_folder() override { return platform::show_folder_dialog(); }
     void set_title(const std::string& title) override { glfwSetWindowTitle(window_, title.c_str()); }
     void set_clipboard(const std::string& text) override { glfwSetClipboardString(window_, text.c_str()); }
     std::string clipboard() override {
@@ -104,6 +105,13 @@ public:
     }
     std::filesystem::path own_folder() override { return platform::settings_folder() / "Voxeler"; }
     std::vector<std::filesystem::path> renderer_folders() override { return {own_folder() / "renderers", platform::bundled_renderers()}; }
+    std::filesystem::path assistant_server() override {
+#ifdef _WIN32
+        return platform::program_folder() / "voxeler_mcp.exe";
+#else
+        return platform::program_folder() / "voxeler_mcp";
+#endif
+    }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
     std::unique_ptr<platform::Video> start_video(const std::filesystem::path& path, const platform::VideoFormat& format) override { return platform::create_video(path, format); }
 

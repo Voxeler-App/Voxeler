@@ -105,6 +105,9 @@ void App::menu_bar() {
             ImGui::EndMenu();
         }
         ImGui::Separator();
+        if (ImGui::MenuItem("Connect an assistant...")) assistants_.open(host_);
+        ImGui::SetItemTooltip("Lets Claude or another assistant build scenes with Voxeler");
+        ImGui::Separator();
         if (ImGui::MenuItem("Quit")) confirm_discard([this] { quit(); });
         ImGui::EndMenu();
     }
@@ -359,6 +362,7 @@ std::optional<App::Dialog> App::due_dialog() const {
     if (question_) return Dialog{question_->title, &App::question_dialog};
     if (importing_) return Dialog{"Add file", &App::import_dialog};
     if (keys_dialog_.is_open()) return Dialog{"Shortcuts", &App::keys_dialog};
+    if (assistants_.is_open()) return Dialog{"Connect an assistant", &App::assistant_dialog};
     if (games_.is_open()) return Dialog{"For games", &App::games_dialog};
     return std::nullopt;
 }
@@ -411,6 +415,7 @@ void App::question_dialog() {
 }
 
 void App::keys_dialog() { keys_dialog_.draw(keys_, host_); }
+void App::assistant_dialog() { assistants_.draw(host_); }
 void App::games_dialog() { export_game(games_.draw(ui_)); }
 
 void App::recovery_dialog() {

@@ -49,6 +49,7 @@ class ScriptedHost final : public platform::Host {
 public:
     std::optional<std::filesystem::path> choose_open(const platform::FileType&) override { return std::exchange(next_path, std::nullopt); }
     std::optional<std::filesystem::path> choose_save(const platform::FileType&, const std::string&) override { return std::exchange(next_path, std::nullopt); }
+    std::optional<std::filesystem::path> choose_folder() override { return std::exchange(next_path, std::nullopt); }
     void set_title(const std::string& t) override { title = t; }
     void set_clipboard(const std::string& text) override { clipboard_text = text; }
     std::string clipboard() override { return clipboard_text; }
@@ -61,6 +62,7 @@ public:
     void save_setting(const std::string& name, const std::string& text) override { settings[name] = text; }
     std::filesystem::path own_folder() override { return "own"; }
     std::vector<std::filesystem::path> renderer_folders() override { return {own_renderers, bundled_renderers}; }
+    std::filesystem::path assistant_server() override { return "voxeler_mcp"; }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override {
         std::vector<std::string> real = arguments;
         // Scripts must not depend on the network.
@@ -434,6 +436,7 @@ private:
         if (what == "nodes") return std::to_string(e.selected_nodes().size());
         if (what == "undo") return e.can_undo() ? "yes" : "no";
         if (what == "tool") return e.brush.tool == Tool::Object ? "object" : (is_brush(e.brush.tool) ? "brush" : "selector");
+        if (what == "clipboard") return host_.clipboard_text;
         if (what == "holding") {
             constexpr std::array kNames{"voxel", "box", "line", "face", "region", "stamp", "area", "linked", "same_color", "move", "pick", "object"};
             return kNames.at(static_cast<size_t>(e.brush.tool));

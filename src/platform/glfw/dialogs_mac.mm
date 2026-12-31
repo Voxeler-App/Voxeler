@@ -37,11 +37,21 @@ std::optional<std::filesystem::path> show_save_dialog(const FileType& type, cons
     return run(panel);
 }
 
+std::optional<std::filesystem::path> show_folder_dialog() {
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.canCreateDirectories = YES;
+    return run(panel);
+}
+
 std::filesystem::path settings_folder() {
     NSURL* folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     if (!folder) throw FileError("cannot find the settings folder");
     return folder.fileSystemRepresentation;
 }
+
+std::filesystem::path program_folder() { return std::filesystem::path(NSBundle.mainBundle.executableURL.fileSystemRepresentation).parent_path(); }
 
 std::filesystem::path bundled_renderers() { return std::filesystem::path(NSBundle.mainBundle.resourceURL.fileSystemRepresentation) / "renderers"; }
 
