@@ -11,7 +11,8 @@
 namespace vxl::gpu {
 namespace {
 
-constexpr int kSubmissionsInFlight = 4;
+// Of every Mac, and of iPhones and iPads since 2015.
+constexpr int kLongestFlat = 16384, kLongestVolume = 2048;
 constexpr NSUInteger kVertexBufferSlot = 1;
 
 MTLPixelFormat pixel_format(Format f) {
@@ -66,6 +67,7 @@ public:
     }
 
     TexturePtr create_texture(const TextureDesc& d) override {
+        require_fitting(d, kLongestFlat, kLongestVolume);
         MTLTextureDescriptor* t = [MTLTextureDescriptor new];
         t.textureType = d.volume ? MTLTextureType3D : MTLTextureType2D;
         t.pixelFormat = pixel_format(d.format);
@@ -159,7 +161,6 @@ public:
             [e setVertexBuffer:vertices offset:0 atIndex:kVertexBufferSlot];
             [e setFragmentSamplerState:linear_ atIndex:0];
             for (const UiCommand& c : d.commands) {
-                if (c.clip_w <= 0 || c.clip_h <= 0) continue;
                 [e setScissorRect:MTLScissorRect{static_cast<NSUInteger>(c.clip_x), static_cast<NSUInteger>(c.clip_y), static_cast<NSUInteger>(c.clip_w), static_cast<NSUInteger>(c.clip_h)}];
                 [e setFragmentTexture:handle_of(c.texture) atIndex:0];
                 [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:c.index_count indexType:MTLIndexTypeUInt16 indexBuffer:indices
@@ -194,13 +195,12 @@ public:
         @autoreleasepool {
             const TextureDesc& d = t->desc();
             const size_t row = static_cast<size_t>(d.size.x) * bytes_per_texel(d.format);
-            const size_t image = row * static_cast<size_t>(d.size.y);
-            std::vector<std::byte> out(image * static_cast<size_t>(d.size.z));
+            std::vector<std::byte> out(texture_bytes(d));
             id<MTLBuffer> buffer = [device_ newBufferWithLength:out.size() options:MTLResourceStorageModeShared];
             if (!buffer) throw GpuError("cannot allocate a readback buffer");
             id<MTLBlitCommandEncoder> blit = [commands() blitCommandEncoder];
             [blit copyFromTexture:handle_of(t) sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:metal_size(d.size)
-                         toBuffer:buffer destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:image];
+                         toBuffer:buffer destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * static_cast<size_t>(d.size.y)];
             [blit endEncoding];
             submit();
             [last_ waitUntilCompleted];

@@ -155,6 +155,7 @@ void UiBackend::end_frame(const gpu::TexturePtr& target) {
             if (c.ElemCount == 0) continue;
             const int x0 = std::clamp(static_cast<int>(c.ClipRect.x * scale_), 0, size.x), y0 = std::clamp(static_cast<int>(c.ClipRect.y * scale_), 0, size.y);
             const int x1 = std::clamp(static_cast<int>(c.ClipRect.z * scale_), 0, size.x), y1 = std::clamp(static_cast<int>(c.ClipRect.w * scale_), 0, size.y);
+            if (x1 <= x0 || y1 <= y0) continue;
             const ImTextureID id = c.GetTexID();
             const auto atlas = atlases_.find(id);
             draw.commands.push_back({atlas != atlases_.end() ? atlas->second : shown_.at(id), x0, y0, x1 - x0, y1 - y0,

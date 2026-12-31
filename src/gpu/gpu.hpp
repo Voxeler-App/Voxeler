@@ -19,6 +19,8 @@ namespace vxl::gpu {
 enum class Format { R32Uint, RG8Uint, RGBA8, BGRA8, RGBA32F };
 size_t bytes_per_texel(Format f);
 
+inline constexpr int kSubmissionsInFlight = 4;
+
 struct TextureDesc {
     Vec3i size{1, 1, 1};
     Format format = Format::RGBA8;
@@ -63,7 +65,7 @@ struct UiVertex {
 };
 struct UiCommand {
     TexturePtr texture;
-    int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
+    int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;  // inside the target, and not empty
     uint32_t first_index = 0, index_count = 0;
     int32_t vertex_offset = 0;
 };
@@ -81,6 +83,9 @@ struct TexelBlock {
 };
 // Total bytes. Throws when a block does not match its texels.
 size_t upload_size(const TextureDesc& desc, std::span<const TexelBlock> blocks);
+size_t texture_bytes(const TextureDesc& desc);
+// Throws when the texture is empty or longer on a side than the GPU can take.
+void require_fitting(const TextureDesc& desc, int longest_flat, int longest_volume);
 struct Rows {
     int first = 0, count = 0;
 };

@@ -12,7 +12,6 @@
 namespace vxl::gpu {
 namespace {
 
-constexpr uint32_t kSubmissionsInFlight = 4;
 constexpr VkDeviceSize kUniformBytes = 2 << 20;
 constexpr VkDeviceSize kUniformRange = 1024;  // more than any pass uses
 constexpr VkDeviceSize kScratchBytes = 2 << 20;
@@ -150,6 +149,7 @@ public:
     }
 
     TexturePtr create_texture(const TextureDesc& d) override {
+        require_fitting(d, longest_flat_, longest_volume_);
         auto t = std::make_shared<VulkanTexture>(d, device_);
         auto info = tagged<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         info.imageType = d.volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
@@ -215,7 +215,6 @@ public:
         bind_uniforms(f, p, bytes_of(std::array<float, 4>{d.width, d.height, 0.0f, 0.0f}));
         const Texture* bound = nullptr;
         for (const UiCommand& c : d.commands) {
-            if (c.clip_w <= 0 || c.clip_h <= 0) continue;
             if (std::exchange(bound, c.texture.get()) != c.texture.get()) bind_textures(f, p, std::span(&c.texture, 1), linear_);
             const VkRect2D scissor{{c.clip_x, c.clip_y}, {static_cast<uint32_t>(c.clip_w), static_cast<uint32_t>(c.clip_h)}};
             vkCmdSetScissor(f.commands, 0, 1, &scissor);
@@ -227,7 +226,7 @@ public:
     WorkTime submit() override { return submit_slot(false); }
 
     std::vector<std::byte> read_back(const TexturePtr& t) override {
-        std::vector<std::byte> out(static_cast<size_t>(volume(t->desc().size)) * bytes_per_texel(t->desc().format));
+        std::vector<std::byte> out(texture_bytes(t->desc()));
         const BufferPtr buffer = create_buffer(out.size(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
         Slot& f = slot();
         use(f, t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -327,6 +326,8 @@ private:
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(physical_, &p);
         uniform_alignment_ = std::max<VkDeviceSize>(p.limits.minUniformBufferOffsetAlignment, 16);
+        longest_flat_ = static_cast<int>(p.limits.maxImageDimension2D);
+        longest_volume_ = static_cast<int>(p.limits.maxImageDimension3D);
     }
 
     void create_device() {
@@ -737,13 +738,14 @@ private:
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memory_{};
     VkDeviceSize uniform_alignment_ = 256;
+    int longest_flat_ = 0, longest_volume_ = 0;
     uint32_t family_ = 0;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     VkSampler nearest_ = VK_NULL_HANDLE, linear_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout uniform_layout_ = VK_NULL_HANDLE;
     std::array<Slot, kSubmissionsInFlight> slots_;
-    uint32_t slot_index_ = 0;
+    size_t slot_index_ = 0;
     bool recording_ = false;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     Vec3i swapchain_size_{};

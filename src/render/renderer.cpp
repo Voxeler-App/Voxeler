@@ -101,7 +101,9 @@ Renderer::Renderer(gpu::Device& device, gpu::Format output_format) : device_(dev
     palette_ = device.create_texture({{256, 1, 1}, Format::RGBA8});
     materials_ = device.create_texture({{256, 2, 1}, Format::RGBA32F});
     set_model(nullptr, nullptr);
-    set_surroundings(brickmap_of_instances({}, {}));
+    const BrickMap nothing = brickmap_of_instances({}, {});
+    set_surroundings(nothing);
+    set_scene(nothing, {});
 }
 
 void Renderer::ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc) {
@@ -109,7 +111,6 @@ void Renderer::ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc) {
 }
 
 void Renderer::upload_index(VoxelTextures& voxels, const BrickMap& map, const Box& changed) {
-    ensure(voxels.index, {map.bricks, gpu::Format::R32Uint, true});
     voxels.origin = map.origin;
     voxels.bricks = map.bricks;
     if (changed == Box{{}, map.bricks}) return device_.upload_all(voxels.index, bytes(map.index));
@@ -138,7 +139,11 @@ void Renderer::upload_bricks(const gpu::TexturePtr& atlas, const BrickMap& map, 
 }
 
 void Renderer::upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t room) {
-    ensure(voxels.atlas, {atlas_size(room), gpu::Format::RG8Uint, true});
+    // Both or none, so that one that does not fit leaves what was there.
+    VoxelTextures fitting = voxels;
+    ensure(fitting.index, {map.bricks, gpu::Format::R32Uint, true});
+    ensure(fitting.atlas, {atlas_size(room), gpu::Format::RG8Uint, true});
+    voxels = fitting;
     std::vector<uint32_t> all(map.atlas.size());
     std::iota(all.begin(), all.end(), 0u);
     upload_index(voxels, map, {{}, map.bricks});

@@ -699,6 +699,28 @@ int main(int argc, char** argv) {
     return doctest::Context(argc, argv).run();
 }
 
+TEST_CASE("textures the graphics chip cannot take are refused, and the scene stays") {
+    CHECK_THROWS_AS(device().create_texture({{1 << 16, 1, 1}, gpu::Format::R32Uint, true}), GpuError);
+    CHECK_THROWS_AS(device().create_texture({{1 << 20, 1, 1}, gpu::Format::RGBA8}), GpuError);
+    CHECK_THROWS_AS(device().create_texture({{0, 1, 1}, gpu::Format::RGBA8}), GpuError);
+    const Scene s = white_cube({});
+    Renderer r(device(), gpu::Format::RGBA8);
+    r.set_palette(s.palette);
+    const auto light = [&] {
+        Picture picture = r.create_picture(32, 32);
+        r.add_sample(picture, s.camera, s.settings);
+        return r.read_mean_light(picture);
+    };
+    const BrickMap wide{{}, {1 << 16, 1, 1}, std::vector<uint32_t>(size_t{1} << 16, 1u), {}};
+    CHECK_THROWS_AS(r.set_scene(wide, s.materials), GpuError);
+    const std::vector<float> empty = light();
+    r.set_scene(brickmap_of_model(s.model), s.materials);
+    const std::vector<float> before = light();
+    CHECK(before != empty);
+    CHECK_THROWS_AS(r.set_scene(wide, s.materials), GpuError);
+    CHECK(light() == before);
+}
+
 TEST_CASE("a noisy picture from elsewhere is cleaned, a clean one is left alone") {
     Scene s = ground_scene({4.0f, 4.0f, 0.0f});
     s.model = with_box(s.model, {2, 2, 0}, {5, 5, 3}, 1);
