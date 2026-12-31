@@ -7,9 +7,11 @@
 namespace vxl::platform {
 namespace {
 
-NSArray<UTType*>* content_types(const FileType& type) {
-    UTType* t = [UTType typeWithFilenameExtension:@(type.extension.c_str())];
-    return t ? @[ t ] : @[];
+NSArray<UTType*>* content_types(std::span<const std::string> extensions) {
+    NSMutableArray<UTType*>* types = [NSMutableArray array];
+    for (const std::string& e : extensions)
+        if (UTType* t = [UTType typeWithFilenameExtension:@(e.c_str())]) [types addObject:t];
+    return types;
 }
 
 std::optional<std::filesystem::path> run(NSSavePanel* panel) {
@@ -24,13 +26,13 @@ std::optional<std::filesystem::path> run(NSSavePanel* panel) {
 
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type) {
     NSOpenPanel* panel = [NSOpenPanel openPanel];
-    panel.allowedContentTypes = content_types(type);
+    panel.allowedContentTypes = content_types(extensions_of(type));
     return run(panel);
 }
 
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) {
     NSSavePanel* panel = [NSSavePanel savePanel];
-    panel.allowedContentTypes = content_types(type);
+    panel.allowedContentTypes = content_types({&type.extension, 1});
     panel.nameFieldStringValue = @(suggested_name.c_str());
     return run(panel);
 }

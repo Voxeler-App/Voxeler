@@ -44,15 +44,19 @@ std::optional<std::filesystem::path> run_zenity(std::vector<std::string> argumen
     return std::filesystem::path(output);
 }
 
-std::string filter(const FileType& type) { return "--file-filter=" + type.label + " | *." + type.extension; }
+std::string filter(const FileType& type, std::span<const std::string> extensions) {
+    std::string text = "--file-filter=" + type.label + " |";
+    for (const std::string& e : extensions) text += " *." + e;
+    return text;
+}
 
 }  // namespace
 
-std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run_zenity({"zenity", "--file-selection", filter(type)}); }
+std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run_zenity({"zenity", "--file-selection", filter(type, extensions_of(type))}); }
 
 
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) {
-    auto path = run_zenity({"zenity", "--file-selection", "--save", "--confirm-overwrite", "--filename=" + suggested_name, filter(type)});
+    auto path = run_zenity({"zenity", "--file-selection", "--save", "--confirm-overwrite", "--filename=" + suggested_name, filter(type, {&type.extension, 1})});
     if (path && !path->has_extension()) path->replace_extension(type.extension);
     return path;
 }

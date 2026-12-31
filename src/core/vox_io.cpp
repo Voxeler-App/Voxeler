@@ -242,7 +242,7 @@ Rotation decode_rotation(uint8_t bits) {
 
 Document read_vox(std::span<const std::byte> bytes) {
     SceneReader file(bytes);
-    if (bytes.size() < 8 || file.text(4, "magic") != "VOX ") throw VoxFormatError("not a .vox file");
+    if (bytes.size() < 8 || file.text(4, "magic") != "VOX ") throw VoxFormatError("not a voxel scene");
     Document doc;
     doc.version = file.i32("version");
     const Chunk main = next_chunk(file);

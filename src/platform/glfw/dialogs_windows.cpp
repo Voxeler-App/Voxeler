@@ -35,11 +35,13 @@ struct ComSession {
     ~ComSession() { CoUninitialize(); }
 };
 
-std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type, const std::string& suggested_name) {
+std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type, std::span<const std::string> extensions, const std::string& suggested_name) {
     const ComSession session;
     ComPointer<IFileDialog> dialog;
     if (FAILED(CoCreateInstance(kind, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.out())))) throw FileError("cannot open the file dialog");
-    const std::wstring label = from_utf8(type.label).wstring(), extension = from_utf8(type.extension).wstring(), pattern = L"*." + extension;
+    const std::wstring label = from_utf8(type.label).wstring(), extension = from_utf8(type.extension).wstring();
+    std::wstring pattern;
+    for (const std::string& e : extensions) pattern += (pattern.empty() ? L"*." : L";*.") + from_utf8(e).wstring();
     const COMDLG_FILTERSPEC filter{label.c_str(), pattern.c_str()};
     dialog->SetFileTypes(1, &filter);
     dialog->SetDefaultExtension(extension.c_str());
@@ -55,8 +57,8 @@ std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type
 
 }  // namespace
 
-std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run(CLSID_FileOpenDialog, type, {}); }
-std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) { return run(CLSID_FileSaveDialog, type, suggested_name); }
+std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run(CLSID_FileOpenDialog, type, extensions_of(type), {}); }
+std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name) { return run(CLSID_FileSaveDialog, type, {&type.extension, 1}, suggested_name); }
 
 std::filesystem::path settings_folder() {
     PWSTR text = nullptr;

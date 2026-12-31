@@ -85,7 +85,7 @@ platform::Cursor cursor_for(ImGuiMouseCursor cursor) {
 }  // namespace
 
 App::App(gpu::Device& device, platform::Host& host)
-    : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()), backup_(host.own_folder() / "backup.vox") {
+    : device_(device), host_(host), ui_(device, host), renderer_(device, gpu::Format::RGBA8), editor_(App::fresh_document()), backup_(host.own_folder() / "backup.vxlr") {
     apply_theme();
     guarded([&] { backup_.look_for_left_over(); });
     guarded([&] { load_interface_size(); });

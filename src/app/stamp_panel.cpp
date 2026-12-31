@@ -7,6 +7,8 @@
 #include "core/colors.hpp"
 #include "core/edit_ops.hpp"
 #include "core/vox_io.hpp"
+#include "core/vxlr_io.hpp"
+#include "save_target.hpp"
 #include "widgets.hpp"
 
 namespace vxl {
@@ -66,7 +68,7 @@ void draw_faces(std::span<const StampPanel::Face> faces, ImVec2 area) {
 
 // The first model of a file, in the closest colors of the current palette.
 void open_stamp(Editor& editor, const std::filesystem::path& path) {
-    const Document other = read_vox(read_file(path));
+    const Document other = read_scene(read_file(path));
     std::array<uint8_t, 256> map{};
     const std::array<bool, 256> used = used_colors(other);
     for (size_t i = 1; i < 256; ++i)
@@ -148,7 +150,7 @@ void StampPanel::solid_controls(Editor& editor, platform::Host& host) {
         const Vec3i s = b.solid->size();
         ImGui::TextDisabled("%d x %d x %d", s.x, s.y, s.z);
     } else {
-        ImGui::TextWrapped("Take one from the scene, or open a .vox file.");
+        ImGui::TextWrapped("Take one from the scene, or open a file.");
     }
     const float half = column_width(2);
     ImGui::BeginDisabled(editor.active_node() < 0);
@@ -157,7 +159,7 @@ void StampPanel::solid_controls(Editor& editor, platform::Host& host) {
     ImGui::SetItemTooltip("Use the selected voxels, or the whole object");
     ImGui::SameLine();
     if (ImGui::Button("Open...##solid", {half, 0.0f}))
-        if (const auto path = host.choose_open({"Voxel model", "vox"})) open_stamp(editor, *path);
+        if (const auto path = host.choose_open(kSceneFile)) open_stamp(editor, *path);
     if (b.tool == Tool::Stamp) {
         ImGui::Checkbox("Follow surface", &b.turn_stamp);
         ImGui::SetItemTooltip("Stand it on the side you click");

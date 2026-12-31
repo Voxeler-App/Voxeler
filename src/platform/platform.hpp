@@ -62,8 +62,9 @@ struct QuitRequest {};
 using Event = std::variant<PointerMove, PointerButton, PointerLeave, Wheel, Pinch, KeyChange, TextInput, FocusChange, FileDrop, QuitRequest>;
 
 struct FileType {
-    std::string label;      // "Voxel model"
-    std::string extension;  // "vox"
+    std::string label;      // "Voxel scene"
+    std::string extension;  // "vxlr"
+    std::vector<std::string> others{};  // can be opened too
 };
 
 enum class Cursor { Arrow, Text, Hand, Move, ResizeVertical, ResizeHorizontal, ResizeRising, ResizeFalling };

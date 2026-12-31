@@ -152,7 +152,7 @@ private:
     void import_points(const std::filesystem::path& path);
     void import_mesh(const std::filesystem::path& path);
     void add_document(const Document& doc, const std::filesystem::path& path);
-    void add_vox_dialog();
+    void add_scene_dialog();
     void open_palette(const platform::FileType& type);
     void apply_palette(const Palette& palette);
     void use_picture_palette(const Image& picture);
@@ -163,6 +163,7 @@ private:
     void export_voxel_obj();
     void export_smooth_obj();
     void export_ply();
+    void export_vox();
     void export_gltf();
     void export_slices();
     void export_game(GameWindow::Save format);

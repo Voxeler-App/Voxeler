@@ -11,6 +11,7 @@
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
 #include "core/voxelize.hpp"
+#include "core/vxlr_io.hpp"
 #include "render/image_io.hpp"
 #include "save_target.hpp"
 
@@ -30,8 +31,8 @@ std::string read_small_text(const std::filesystem::path& path) {
     return text;
 }
 
-Document read_scene(const std::filesystem::path& path) {
-    Document doc = read_vox(read_file(path));
+Document checked_scene(const std::filesystem::path& path) {
+    Document doc = read_scene(read_file(path));
     // Unreadable values fail here, not on every frame later.
     render_settings_from(doc.render_objects);
     for (const Dict& d : *doc.materials) material_from(d);
@@ -60,7 +61,7 @@ void App::new_scene() {
 
 void App::open(const std::filesystem::path& path) {
     guarded([&] {
-        Document doc = read_scene(path);
+        Document doc = checked_scene(path);
         page_.stop_export();
         editor_.load(std::move(doc));
         path_ = path;
@@ -70,7 +71,7 @@ void App::open(const std::filesystem::path& path) {
 }
 
 void App::load_backup(const std::filesystem::path& original) {
-    editor_.load(read_scene(backup_.file()));
+    editor_.load(checked_scene(backup_.file()));
     editor_.mark_unsaved();
     backup_.keep();
     path_ = original;
@@ -101,12 +102,12 @@ void App::open_recent(const std::filesystem::path& path) {
 
 void App::open_dialog() {
     guarded([&] {
-        if (const auto path = host_.choose_open({"Voxel model", "vox"})) confirm_discard([this, path] { open(*path); });
+        if (const auto path = host_.choose_open(kSceneFile)) confirm_discard([this, path] { open(*path); });
     });
 }
 
 void App::write_document(const std::filesystem::path& path) {
-    write_file(path, write_vox(editor_.document()));
+    write_file(path, extension_of(path) == ".vox" ? write_vox(editor_.document()) : write_vxlr(editor_.document()));
     editor_.mark_saved();
     path_ = path;
     remember_file(path);
@@ -120,7 +121,7 @@ bool App::save() {
 
 bool App::save_as() {
     guarded([&] {
-        if (const auto path = choose_target(host_, path_, {"Voxel model", "vox"}, "untitled")) write_document(*path);
+        if (const auto path = choose_target(host_, path_, kSceneFile, "untitled")) write_document(*path);
     });
     return !editor_.modified();
 }
@@ -139,7 +140,7 @@ void App::take_dropped() {
 
 void App::load_file(const std::filesystem::path& path) {
     const std::string e = extension_of(path);
-    if (e == ".vox") confirm_discard([this, path] { open(path); });
+    if (e == ".vxlr" || e == ".vox") confirm_discard([this, path] { open(path); });
     else if (e == ".hdr") page_.use_sky_image(path);
     else if (e == ".qb") import_voxels(read_qubicle(read_file(path)), path);
     else if (e == ".png" || e == ".xyz" || e == ".ply" || e == ".obj") {
@@ -213,8 +214,8 @@ void App::import_mesh(const std::filesystem::path& path) {
     throw ImportError("The mesh was added, but parts of it may have a plain color. These files are not beside it, or not PNG or JPEG:" + names);
 }
 
-void App::add_vox_dialog() {
-    if (const auto path = host_.choose_open({"Voxel model", "vox"})) add_document(read_scene(*path), *path);
+void App::add_scene_dialog() {
+    if (const auto path = host_.choose_open(kSceneFile)) add_document(checked_scene(*path), *path);
 }
 
 void App::open_palette(const platform::FileType& type) {
@@ -273,6 +274,10 @@ void App::export_voxel_obj() {
 
 void App::export_smooth_obj() {
     export_obj([&](const std::string& material) { return obj_text(smooth_mesh(brickmap_of_instances(editor_.document(), flatten(editor_.document(), editor_.frame()))), material); });
+}
+
+void App::export_vox() {
+    if (const auto path = choose_target(host_, path_, {"MagicaVoxel scene", "vox"}, "untitled")) write_file(*path, write_vox(editor_.document()));
 }
 
 void App::export_ply() {

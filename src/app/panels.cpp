@@ -78,12 +78,14 @@ void App::menu_bar() {
                                               std::pair{"Points PLY...", platform::FileType{"Point cloud", "ply"}}, std::pair{"Mesh OBJ...", platform::FileType{"Wavefront model", "obj"}},
                                               std::pair{"Picture...", platform::FileType{"PNG image", "png"}}})
                 if (ImGui::MenuItem(label)) load_dialog(type);
-            if (ImGui::MenuItem("Voxel scene...")) add_vox_dialog();
+            if (ImGui::MenuItem("Voxel scene...")) add_scene_dialog();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Export")) {
             if (ImGui::MenuItem("For games...")) games_.open(editor_.document(), editor_.frame());
             ImGui::Separator();
+            if (ImGui::MenuItem("VOX...")) export_vox();
+            ImGui::SetItemTooltip("For MagicaVoxel and other voxel programs");
             if (ImGui::MenuItem("OBJ...")) export_voxel_obj();
             if (ImGui::MenuItem("Smooth OBJ...")) export_smooth_obj();
             ImGui::SetItemTooltip("Rounds off the steps between voxels");

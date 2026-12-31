@@ -373,7 +373,7 @@ std::vector<std::byte> write_vxlr(const Document& scene) {
 
 Document read_vxlr(std::span<const std::byte> bytes) {
     SceneReader file(bytes);
-    if (bytes.size() < 8 || file.text(4, "magic") != kMagic) throw VoxFormatError("not a .vxlr file");
+    if (bytes.size() < 8 || file.text(4, "magic") != kMagic) throw VoxFormatError("not a voxel scene");
     if (file.i32("version") != kVersion) throw VoxFormatError("the file was made by a newer version of Voxeler");
     Document doc;
     std::vector<PackedModel> models;

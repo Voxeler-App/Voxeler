@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "core/vox_io.hpp"
+#include "core/vxlr_io.hpp"
 
 namespace vxl {
 namespace {
@@ -67,7 +68,7 @@ void Backup::write(const Editor& editor) {
     written_ = true;
     writing_ = std::async(std::launch::async, [doc = editor.committed(), file = file_] {
         std::filesystem::create_directories(file.parent_path());
-        write_file(file, write_vox(doc));
+        write_file(file, write_vxlr(doc));
     });
 }
 

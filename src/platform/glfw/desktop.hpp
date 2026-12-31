@@ -12,6 +12,12 @@ namespace vxl::platform {
 
 std::unique_ptr<gpu::Device> create_window_device(GLFWwindow* window);
 
+// All that can be opened as this type.
+inline std::vector<std::string> extensions_of(const FileType& type) {
+    std::vector<std::string> all{type.extension};
+    all.insert(all.end(), type.others.begin(), type.others.end());
+    return all;
+}
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type);
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name);
 
