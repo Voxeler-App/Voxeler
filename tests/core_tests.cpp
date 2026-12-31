@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include "core/brickmap.hpp"
+#include "core/edges.hpp"
 #include "core/edit_ops.hpp"
 #include "core/history.hpp"
 #include "core/material.hpp"
@@ -414,6 +415,51 @@ TEST_CASE("tags are added, renamed, joined and removed") {
     CHECK(transform_node(without_tag(d, both, "garden"), 4).attributes.empty());
     CHECK_THROWS_AS(with_tag(d, both, "  "), InvalidArgument);
     CHECK_THROWS_AS(with_renamed_tag(d, "garden", ""), InvalidArgument);
+}
+
+TEST_CASE("edges move by round distances") {
+    const auto within = [](const VoxelModel& m, Vec3i p, int reach, const auto& counts) {
+        for (int z = -reach; z <= reach; ++z)
+            for (int y = -reach; y <= reach; ++y)
+                for (int x = -reach; x <= reach; ++x)
+                    if (const Vec3i d{x, y, z}; dot(d, d) <= reach * reach && counts(m.get(p + d), p + d)) return true;
+        return false;
+    };
+    for (const int reach : {1, 2, 3, 5}) {
+        CAPTURE(reach);
+        const VoxelModel sparse = random_model({9, 7, 11}, 5, 2), dense = random_model({13, 12, 10}, 6, 97), marks = random_model({13, 12, 10}, 7, 30);
+        const Patch grown = dilated(sparse, reach);
+        const VoxelModel shrunk = eroded(dense, reach), thin = feathered(dense, reach);
+        const VoxelModel chosen = [&] { VoxelModel m(dense.size()); for_each_voxel(marks, [&](Vec3i p, uint8_t) { if (dense.at(p)) m.set(p, 1); }); return m; }();
+        const VoxelModel more = dilated_marks(dense, chosen, reach), fewer = eroded_marks(dense, chosen, reach);
+        int wrong = 0;
+        for_each_cell(grown.voxels.size(), [&](Vec3i p) { wrong += (grown.voxels.at(p) != 0) != within(sparse, p + grown.origin, reach, [](uint8_t c, Vec3i) { return c != 0; }); });
+        for_each_voxel(sparse, [&](Vec3i p, uint8_t c) { wrong += grown.voxels.get(p - grown.origin) != c; });
+        for_each_voxel(dense, [&](Vec3i p, uint8_t c) {
+            const bool near_air = within(dense, p, reach, [](uint8_t n, Vec3i) { return n == 0; });
+            wrong += shrunk.at(p) != (near_air ? 0 : c);
+            wrong += thin.at(p) != c && !near_air;
+            wrong += (more.at(p) != 0) != within(chosen, p, reach, [](uint8_t n, Vec3i) { return n != 0; });
+            const bool near_rest = within(chosen, p, reach, [&](uint8_t n, Vec3i q) { return n == 0 && dense.get(q) != 0; });
+            wrong += (fewer.at(p) != 0) != (chosen.at(p) != 0 && !near_rest);
+        });
+        CHECK(wrong == 0);
+    }
+    // The space grows only as far as it can, and only where it must.
+    CHECK(dilated(solid({4, 4, 4}, 3), 2).voxels.size() == Vec3i{8, 8, 8});
+    CHECK(dilated(solid({4, 4, 4}, 3), 2).origin == Vec3i{-2, -2, -2});
+    CHECK(dilated(with_box(VoxelModel({9, 9, 9}), {4, 4, 4}, {4, 4, 4}, 3), 2).voxels.size() == Vec3i{9, 9, 9});
+    CHECK(dilated(solid({256, 1, 255}, 3), 2).voxels.size() == Vec3i{256, 5, 256});
+    // Everything selected has no edge.
+    const VoxelModel block = solid({5, 5, 5}, 2), all = solid({5, 5, 5}, 1);
+    CHECK(eroded_marks(block, all, 3) == all);
+    CHECK(feathered_marks(block, all, 3) == all);
+    CHECK_THROWS_AS(eroded(block, 0), InvalidArgument);
+    CHECK_THROWS_AS(dilated(block, kMaxReach + 1), InvalidArgument);
+
+    const VoxelModel large = solid({40, 40, 40}, 2), soft = feathered(large, 4);
+    const auto kept = [&](int depth) { int n = 0; for (int x = 8; x < 32; ++x) for (int y = 8; y < 32; ++y) n += soft.at({x, y, depth}) != 0; return static_cast<double>(n) / (24.0 * 24.0); };
+    for (int depth = 0; depth < 6; ++depth) CHECK(kept(depth) == doctest::Approx(std::min(1.0, 0.2 * (depth + 1))).epsilon(0.12));
 }
 
 TEST_CASE("objects combine like shapes") {

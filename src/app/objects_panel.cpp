@@ -4,6 +4,7 @@
 #include <tuple>
 
 #include "app.hpp"
+#include "core/edges.hpp"
 #include "core/tags.hpp"
 #include "widgets.hpp"
 
@@ -56,6 +57,7 @@ void App::properties_panel() {
     if (parts_of(editor_.document(), editor_.selected_nodes()).size() > 1) group("Combine", true, &App::combine_controls);
     if (several) group("Align", true, &App::align_controls);
     else group("Voxels", true, &App::voxel_controls);
+    if (!several) group("Edges", true, &App::edge_controls);
     end_groups();
 }
 
@@ -274,6 +276,31 @@ void App::voxel_controls() {
     ImGui::SameLine();
     if (ImGui::Button("Clear", {column, 0.0f})) editor_.edit_model(VoxelModel(editor_.model().size()));
     explain("Removes all voxels");
+}
+
+void App::edge_controls() {
+    struct Entry {
+        Icon icon;
+        const char *label, *selection_help, *object_help;
+        void (Editor::*apply)(int);
+    };
+    constexpr std::array<Entry, 3> kEntries{{
+        {Icon::Dilate, "Dilate", "Selects the voxels around the selection too", "Adds voxels all around, in the color of the nearest one", &Editor::dilate},
+        {Icon::Erode, "Erode", "Deselects the voxels next to those that are not selected", "Takes voxels away all around", &Editor::erode},
+        {Icon::Feather, "Feather", "Thins out the edge of the selection at random. Then paint, delete or move it", "Thins out the surface at random", &Editor::feather},
+    }};
+    const bool selection = editor_.has_selection();
+    ImGui::TextDisabled(selection ? "Of the selection" : "Of the whole object");
+    ImGui::SetItemTooltip("With voxels selected, these change the selection. Otherwise they change the object");
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SliderInt("##reach", &reach_, 1, kMaxReach, "Distance %d", ImGuiSliderFlags_AlwaysClamp);
+    const float width = column_width(3);
+    for (size_t i = 0; i < kEntries.size(); ++i) {
+        const Entry& e = kEntries[i];
+        if (i > 0) ImGui::SameLine();
+        if (tool_tile(e.icon, e.label, false, width)) (editor_.*e.apply)(reach_);
+        explain(selection ? e.selection_help : e.object_help);
+    }
 }
 
 void App::combine_controls() {

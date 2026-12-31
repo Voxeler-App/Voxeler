@@ -381,6 +381,19 @@ void draw_icon(ImDrawList& draw, Icon icon, ImVec2 center, float size, ImVec4 co
             c.frame({11.0f, 8.5f}, {16.0f, 15.5f}, t.half, 1.6f);
             c.frame({18.0f, 8.5f}, {22.5f, 15.5f}, t.low, 1.6f);
             break;
+        case Icon::Dilate:
+        case Icon::Erode: {
+            const bool out = icon == Icon::Dilate;
+            const float half = out ? 4.5f : 3.0f, tip = out ? 11.5f : 5.0f, tail = out ? 7.5f : 10.5f;
+            c.box({12.0f - half, 12.0f - half}, {12.0f + half, 12.0f + half}, t.full, 0.0f);
+            for (const ImVec2 d : {ImVec2{1.0f, 0.0f}, ImVec2{-1.0f, 0.0f}, ImVec2{0.0f, 1.0f}, ImVec2{0.0f, -1.0f}}) {
+                const float sign = out ? 1.0f : -1.0f;
+                if (!out) c.line({{12.0f + d.x * tail, 12.0f + d.y * tail}, {12.0f + d.x * 8.0f, 12.0f + d.y * 8.0f}}, t.accent, 2.0f);
+                arrow_head(c, {12.0f + d.x * tip, 12.0f + d.y * tip}, {d.x * sign, d.y * sign}, t.accent);
+            }
+            break;
+        }
+        case Icon::Feather: cells(c, {"##.#", "###.", "##.#", "###."}, t.full, tone(0.12f)); break;
         case Icon::KeyPosition: c.fill({{12.0f, 3.0f}, {21.0f, 12.0f}, {12.0f, 21.0f}, {3.0f, 12.0f}}, t.accent); break;
         case Icon::KeyVoxels: c.box({5.0f, 5.0f}, {19.0f, 19.0f}, t.full); break;
         case Icon::Ground:

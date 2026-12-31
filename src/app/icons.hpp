@@ -14,7 +14,8 @@ enum class Icon {
     Matte, Plastic, Metal, Glass, Wax, Light,
     Picture, Turntable, Film, Sprites, Save,
     Studio, Sunset, Night,
-    Size, Turn, Flip, Shift, Repeat, Ground, KeyPosition, KeyVoxels
+    Size, Turn, Flip, Shift, Repeat, Ground, KeyPosition, KeyVoxels,
+    Dilate, Erode, Feather
 };
 
 // What a button does along one axis of the scene.

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "core/edges.hpp"
 #include "core/import.hpp"
 #include "core/tags.hpp"
 
@@ -273,6 +274,20 @@ void Editor::repeat(Vec3i counts) {
 void Editor::fit() {
     if (const auto content = content_bounds(model())) replace_model(fitted(model()), content->lo, {});
 }
+
+void Editor::dilate(int reach) {
+    if (has_selection()) return select(dilated_marks(model(), *selection_, reach), Combine::Replace);
+    Patch grown = dilated(model(), reach);
+    replace_model(std::move(grown.voxels), {}, -grown.origin);
+}
+void Editor::edit_edge(VoxelModel (*of_selection)(const VoxelModel&, const VoxelModel&, int), VoxelModel (*of_object)(const VoxelModel&, int), int reach) {
+    VoxelModel next = has_selection() ? of_selection(model(), *selection_, reach) : of_object(model(), reach);
+    if (!content_bounds(next)) throw InvalidArgument("nothing would be left at this distance");
+    if (has_selection()) select(next, Combine::Replace);
+    else edit_model(std::move(next));
+}
+void Editor::erode(int reach) { edit_edge(eroded_marks, eroded, reach); }
+void Editor::feather(int reach) { edit_edge(feathered_marks, feathered, reach); }
 
 void Editor::take_pattern() {
     if (!content_bounds(model())) throw InvalidArgument("the object is empty");

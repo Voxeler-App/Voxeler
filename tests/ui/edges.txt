@@ -1,0 +1,43 @@
+# Dilate, erode and feather change the object, or the selection when there is one.
+key B
+drag 0 45.4% 65.2% 62.4% 65.2%
+expect voxels 180
+expect size 32 32 32
+# The slab lies on the floor, so its space grows downward.
+press Dilate
+expect voxels 594
+expect size 32 32 33
+shot dilated.png
+press Erode
+expect voxels 180
+chord Command+Z
+chord Command+Z
+expect voxels 180
+expect size 32 32 32
+# A slab one voxel thick has no inside.
+press Erode
+expect error yes
+key Escape
+expect voxels 180
+set ##reach = 3
+press Feather
+expect error no
+shot feathered.png
+chord Command+Z
+expect voxels 180
+# The whole selection has no edge. A part of it does.
+press Edit
+press Select all
+expect selected 180
+press Erode
+expect selected 180
+press Area
+drag 0 40% 50% 55% 80%
+expect selected 100
+press Erode
+expect selected 59
+press Dilate
+press Feather
+expect error no
+shot part.png
+expect voxels 180

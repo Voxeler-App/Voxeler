@@ -101,6 +101,7 @@ private:
     void object_controls();
     void voxel_controls();
     void object_size_controls();
+    void edge_controls();
     void combine_controls();
     void align_controls();
     const std::string& label_of(int node);
@@ -303,6 +304,7 @@ private:
     bool script_open_ = false;
     int script_frames_ = 8;
     std::array<int, 3> repeat_{2, 1, 1};
+    int reach_ = 1;  // of the edge tools
     std::optional<std::filesystem::path> importing_;
     int cloud_size_ = 0, relief_height_ = 32;
     uint8_t swatch_ = 1;  // color under the palette menu

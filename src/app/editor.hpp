@@ -110,6 +110,10 @@ public:
     void stretch(Vec3i size);
     void repeat(Vec3i counts);
     void fit();
+    // These change the selection when there is one, and the voxels of the object otherwise.
+    void dilate(int reach);
+    void erode(int reach);
+    void feather(int reach);
     // From the selection, or the whole model when nothing is selected.
     void take_pattern();
     void run_script_on_model();
@@ -187,6 +191,7 @@ private:
     Rotation scene_to_model() const { return active_->transform.rotation.transposed(); }
     Vec3i low_corner(Vec3i model_size) const;
     void replace_model(VoxelModel model, Vec3i old_cell, Vec3i new_cell);
+    void edit_edge(VoxelModel (*of_selection)(const VoxelModel&, const VoxelModel&, int), VoxelModel (*of_object)(const VoxelModel&, int), int reach);
     void edit_as_seen(const std::function<VoxelModel(const VoxelModel&)>& edit);
     ModelPtr model_ptr() const { return document().models[static_cast<size_t>(active_model())]; }
     Vec3i brush_cell(const VoxelHit& hit) const;
