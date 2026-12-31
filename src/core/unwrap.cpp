@@ -5,6 +5,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -80,15 +81,48 @@ void for_each_center(const FlatTriangle& t, const F& f) { for_each_center(t, row
 
 InvalidArgument too_large() { return InvalidArgument("the texture would be larger than " + std::to_string(kLargest) + " pixels. Lower the pixels per voxel or the detail, or export fewer objects."); }
 
+// The bits of `a` for which `b` has one as well, so many places further on. Written this way for the compiler to do several words at a time.
+void common(std::span<const uint64_t> a, std::span<const uint64_t> b, int further, std::span<uint64_t> out) {
+    const size_t skipped = std::min(static_cast<size_t>(further) / 64, b.size()), pairs = b.size() - std::min(skipped + 1, b.size());
+    const int shift = further % 64;
+    const uint64_t* from = b.data() + skipped;
+    // Two steps, since a shift by 64 is not allowed.
+    for (size_t i = 0; i < pairs; ++i) out[i] = a[i] & (from[i] >> shift | from[i + 1] << 1 << (63 - shift));
+    if (skipped < b.size()) out[pairs] = a[pairs] & from[pairs] >> shift;
+    std::fill(out.begin() + static_cast<std::ptrdiff_t>(b.size() - skipped), out.end(), 0);
+}
+
 // One bit for each texel, 64 to a word.
 class Bits {
 public:
+    struct Run {
+        int x = 0, y = 0, length = 0;
+    };
+
     Bits() = default;
     Bits(int width, int height) : words_((static_cast<size_t>(width) + 63) / 64), rows_(words_ * static_cast<size_t>(height)) {}
 
-    std::span<const uint64_t> row(size_t y) const { return std::span(rows_).subspan(y * words_, words_); }
+    std::span<uint64_t> row(int y) { return std::span(rows_).subspan(word(0, y), words_); }
+    std::span<const uint64_t> row(int y) const { return std::span(rows_).subspan(word(0, y), words_); }
     bool at(int x, int y) const { return (rows_[word(x, y)] >> (x % 64) & 1) != 0; }
     void set(int x, int y) { rows_[word(x, y)] |= uint64_t{1} << (x % 64); }
+    void clear(Run run) {
+        for (int x = run.x; x < run.x + run.length; ++x) rows_[word(x, run.y)] &= ~(uint64_t{1} << (x % 64));
+    }
+    // Those side by side, row after row.
+    std::vector<Run> runs() const {
+        std::vector<Run> out;
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const int y = static_cast<int>(i / words_), first = static_cast<int>(i % words_) * 64;
+            for (uint64_t bits = rows_[i]; bits != 0;) {
+                const int skipped = std::countr_zero(bits), length = std::countr_one(bits >> skipped), x = first + skipped;
+                if (!out.empty() && out.back().y == y && out.back().x + out.back().length == x) out.back().length += length;
+                else out.push_back({x, y, length});
+                bits &= length == 64 ? 0 : ~(((uint64_t{1} << length) - 1) << skipped);
+            }
+        }
+        return out;
+    }
     size_t count() const {
         return std::accumulate(rows_.begin(), rows_.end(), size_t{0}, [](size_t sum, uint64_t bits) { return sum + static_cast<size_t>(std::popcount(bits)); });
     }
@@ -330,56 +364,65 @@ void fill_free(Unwrapped& image) {
     }
 }
 
-// Which texels of the image are taken.
+// Finds places in an image.
 class Sheet {
 public:
-    Sheet(int width, int height) : width_(width), height_(height), words_(static_cast<size_t>(width) / 64 + 1), rows_(words_ * static_cast<size_t>(height)) {}
+    Sheet(int width, int height) : width_(width), height_(height), free_(width, height), next_(free_.row(0).size()) {
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) free_.set(x, y);
+    }
 
     bool place(Piece& piece) {
+        std::vector<Bits::Run> runs = piece.covered.runs();
+        // Long ones leave the fewest places to look at.
+        std::stable_sort(runs.begin(), runs.end(), [](const Bits::Run& a, const Bits::Run& b) { return a.length > b.length; });
         // A place that was too small for a piece of this size stays too small for the next.
         auto& [x, y] = tried_[{piece.width, piece.height}];
         const int step = std::max(1, std::min(piece.width, piece.height) / 32);
-        for (; y + piece.height <= height_; y += step, x = 0)
-            for (; x + piece.width <= width_; x += step)
-                if (fits(piece, x, y)) {
-                    piece.x = x;
-                    piece.y = y;
-                    mark(piece);
-                    return true;
-                }
+        const auto places_from = [&](int first) {
+            Bits places(width_, 1);
+            for (int i = first; i + piece.width <= width_; i += step) places.set(i, 0);
+            return places;
+        };
+        Bits places = places_from(x);
+        for (; y + piece.height <= height_; y += step) {
+            const std::optional<int> found = first_place(places, runs, y);
+            if (x != 0) {
+                x = 0;
+                places = places_from(0);
+            }
+            if (!found) continue;
+            piece.x = x = *found;
+            piece.y = y;
+            for (const Bits::Run& run : runs) free_.clear({x + run.x, y + run.y, run.length});
+            return true;
+        }
         return false;
     }
 
 private:
-    // Calls f(word of the image, bits) until it returns false.
-    template <typename F>
-    bool each_word(const Piece& piece, int x, int y, const F& f) {
-        const size_t start = static_cast<size_t>(x) / 64;
-        const int shift = x % 64;
-        for (size_t row = 0; row < static_cast<size_t>(piece.height); ++row) {
-            uint64_t* to = &rows_[(static_cast<size_t>(y) + row) * words_ + start];
-            uint64_t carry = 0;
-            for (const uint64_t bits : piece.covered.row(row)) {
-                if (!f(*to++, bits << shift | carry)) return false;
-                carry = shift ? bits >> (64 - shift) : 0;
+    // The first of these places in a row where all runs fit.
+    std::optional<int> first_place(Bits places, const std::vector<Bits::Run>& runs, int y) {
+        for (const Bits::Run& run : runs) {
+            // One bit wherever a run of this length can begin.
+            const std::span<const uint64_t> row = free_.row(y + run.y);
+            begins_.assign(row.begin(), row.end());
+            for (int length = 1; length < run.length;) {
+                const int more = std::min(length, run.length - length);
+                common(begins_, begins_, more, next_);
+                std::swap(begins_, next_);
+                length += more;
             }
-            if (carry && !f(*to, carry)) return false;
+            common(places.row(0), begins_, run.x, next_);
+            if (std::all_of(next_.begin(), next_.end(), [](uint64_t bits) { return bits == 0; })) return std::nullopt;
+            std::copy(next_.begin(), next_.end(), places.row(0).begin());
         }
-        return true;
-    }
-    bool fits(const Piece& piece, int x, int y) {
-        return each_word(piece, x, y, [](uint64_t taken, uint64_t bits) { return (taken & bits) == 0; });
-    }
-    void mark(const Piece& piece) {
-        each_word(piece, piece.x, piece.y, [](uint64_t& taken, uint64_t bits) {
-            taken |= bits;
-            return true;
-        });
+        return places.runs().front().x;
     }
 
     int width_, height_;
-    size_t words_;
-    std::vector<uint64_t> rows_;
+    Bits free_;
+    std::vector<uint64_t> begins_, next_;
     std::map<std::pair<int, int>, std::pair<int, int>> tried_;
 };
 
