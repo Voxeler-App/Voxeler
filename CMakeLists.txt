@@ -230,11 +230,13 @@ endif()
 
 add_executable(video_tests tests/video_tests.cpp)
 target_link_libraries(video_tests PRIVATE voxeler_video voxeler_core voxeler_options)
+target_compile_definitions(video_tests PRIVATE VIDEO_TEST_FOLDER="voxeler video tests")
 target_include_directories(video_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 add_test(NAME video COMMAND video_tests)
 # The encoder of the other systems, tested on all of them.
 add_executable(video_software_tests tests/video_tests.cpp ${video_sources} src/platform/video_software.cpp)
 target_link_libraries(video_software_tests PRIVATE voxeler_h264 voxeler_core voxeler_options)
+target_compile_definitions(video_software_tests PRIVATE VIDEO_TEST_FOLDER="voxeler software video tests")
 target_include_directories(video_software_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 add_test(NAME video_software COMMAND video_software_tests)
 

@@ -18,7 +18,7 @@ namespace {
 const std::vector<std::byte> kImage(64 * 48 * 4, std::byte{120});
 
 std::filesystem::path empty_folder() {
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "voxeler video tests";
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / VIDEO_TEST_FOLDER;
     std::filesystem::remove_all(folder);
     std::filesystem::create_directory(folder);
     return folder;
