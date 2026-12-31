@@ -114,10 +114,13 @@ struct Slot {
 
 class VulkanDevice final : public Device {
 public:
-    explicit VulkanDevice(const VulkanSurface& surface) : surface_info_(surface) {
+    explicit VulkanDevice(const VulkanSurface& surface) : surface_info_(surface) {}
+
+    // Apart from the constructor, so that the destructor cleans up when this throws.
+    void start() {
         check(volkInitialize(), "loading Vulkan");
         create_instance();
-        if (surface.create) surface_ = reinterpret_cast<VkSurfaceKHR>(surface.create(instance_));
+        if (surface_info_.create) surface_ = reinterpret_cast<VkSurfaceKHR>(surface_info_.create(instance_));
         choose_physical_device();
         create_device();
         create_samplers();
@@ -125,27 +128,9 @@ public:
     }
 
     ~VulkanDevice() override {
-        vkDeviceWaitIdle(device_);
-        backbuffers_.clear();
-        for (Slot& f : slots_) {
-            f.in_use.clear();
-            f.uniforms.reset();
-            f.scratch.reset();
-            vkDestroyDescriptorPool(device_, f.descriptors, nullptr);
-            vkDestroyDescriptorPool(device_, f.uniform_pool, nullptr);
-            vkDestroyQueryPool(device_, f.times, nullptr);
-            vkDestroySemaphore(device_, f.acquired, nullptr);
-            vkDestroyFence(device_, f.done, nullptr);
-            vkDestroyCommandPool(device_, f.pool, nullptr);
-        }
-        for (const VkSemaphore s : rendered_) vkDestroySemaphore(device_, s, nullptr);
-        vkDestroyDescriptorSetLayout(device_, uniform_layout_, nullptr);
-        vkDestroySampler(device_, nearest_, nullptr);
-        vkDestroySampler(device_, linear_, nullptr);
-        if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
-        vkDestroyDevice(device_, nullptr);
+        if (device_) destroy_device();
         if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
-        vkDestroyInstance(instance_, nullptr);
+        if (instance_) vkDestroyInstance(instance_, nullptr);
     }
 
     TexturePtr create_texture(const TextureDesc& d) override {
@@ -317,7 +302,12 @@ private:
                 if (surface_) check(vkGetPhysicalDeviceSurfaceSupportKHR(d, i, surface_, &presents), "checking window support");
                 if (!(list[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !presents) continue;
                 const int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : 0);
-                if (score > best) best = score, physical_ = d, family_ = i, tick_seconds_ = list[i].timestampValidBits > 0 ? static_cast<double>(p.limits.timestampPeriod) * 1e-9 : 0.0;
+                if (score > best) {
+                    best = score, physical_ = d, family_ = i;
+                    const uint32_t bits = list[i].timestampValidBits;
+                    tick_seconds_ = bits > 0 ? static_cast<double>(p.limits.timestampPeriod) * 1e-9 : 0.0;
+                    tick_mask_ = bits < 64 ? (uint64_t{1} << bits) - 1 : ~uint64_t{0};
+                }
                 break;
             }
         }
@@ -349,6 +339,28 @@ private:
         check(vkCreateDevice(physical_, &info, nullptr, &device_), "creating a Vulkan device");
         volkLoadDevice(device_);
         vkGetDeviceQueue(device_, family_, 0, &queue_);
+    }
+
+    void destroy_device() {
+        vkDeviceWaitIdle(device_);
+        backbuffers_.clear();
+        for (Slot& f : slots_) {
+            f.in_use.clear();
+            f.uniforms.reset();
+            f.scratch.reset();
+            vkDestroyDescriptorPool(device_, f.descriptors, nullptr);
+            vkDestroyDescriptorPool(device_, f.uniform_pool, nullptr);
+            vkDestroyQueryPool(device_, f.times, nullptr);
+            vkDestroySemaphore(device_, f.acquired, nullptr);
+            vkDestroyFence(device_, f.done, nullptr);
+            vkDestroyCommandPool(device_, f.pool, nullptr);
+        }
+        for (const VkSemaphore s : rendered_) vkDestroySemaphore(device_, s, nullptr);
+        vkDestroyDescriptorSetLayout(device_, uniform_layout_, nullptr);
+        vkDestroySampler(device_, nearest_, nullptr);
+        vkDestroySampler(device_, linear_, nullptr);
+        if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+        vkDestroyDevice(device_, nullptr);
     }
 
     void create_samplers() {
@@ -556,6 +568,7 @@ private:
     Slot& slot() {
         Slot& f = slots_[slot_index_];
         if (recording_) return f;
+        if (lost_) throw GpuError("the graphics chip stopped working. Voxeler has to be started again");
         check(vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX), "waiting for the GPU");
         read_time(f);
         f.in_use.clear();
@@ -576,7 +589,8 @@ private:
         const auto time = std::exchange(f.work_time, nullptr);
         std::array<uint64_t, 2> ticks{};
         if (!time || vkGetQueryPoolResults(device_, f.times, 0, 2, sizeof ticks, ticks.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
-        *time = static_cast<double>(std::max<uint64_t>(ticks[1] - ticks[0], 1)) * tick_seconds_;
+        // The counter may have started over in between.
+        *time = static_cast<double>(std::max<uint64_t>((ticks[1] - ticks[0]) & tick_mask_, 1)) * tick_seconds_;
     }
 
     WorkTime submit_slot(bool presenting) {
@@ -587,6 +601,9 @@ private:
             vkCmdWriteTimestamp2(f.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.times, 1);
             f.work_time = time;
         }
+        recording_ = false;
+        // Unless this goes through, nothing signals the fence, and the textures are not in the layouts they are thought to be in.
+        lost_ = true;
         check(vkEndCommandBuffer(f.commands), "ending commands");
         check(vkResetFences(device_, 1, &f.done), "resetting a fence");
         VkCommandBufferSubmitInfo commands{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, f.commands, 0};
@@ -606,7 +623,7 @@ private:
             info.pSignalSemaphoreInfos = &signal;
         }
         check(vkQueueSubmit2(queue_, 1, &info, f.done), "submitting");
-        recording_ = false;
+        lost_ = false;
         slot_index_ = (slot_index_ + 1) % kSubmissionsInFlight;
         return time;
     }
@@ -747,6 +764,7 @@ private:
     std::array<Slot, kSubmissionsInFlight> slots_;
     size_t slot_index_ = 0;
     bool recording_ = false;
+    bool lost_ = false;  // a submission did not go through
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     Vec3i swapchain_size_{};
     std::vector<TexturePtr> backbuffers_;
@@ -754,10 +772,15 @@ private:
     uint32_t image_index_ = 0;
     bool acquired_ = false, wait_for_image_ = false;
     double tick_seconds_ = 0.0;  // 0 when the queue has no timer
+    uint64_t tick_mask_ = 0;     // the bits it counts with
 };
 
 }  // namespace
 
-std::unique_ptr<Device> create_vulkan_device(const VulkanSurface& surface) { return std::make_unique<VulkanDevice>(surface); }
+std::unique_ptr<Device> create_vulkan_device(const VulkanSurface& surface) {
+    auto device = std::make_unique<VulkanDevice>(surface);
+    device->start();
+    return device;
+}
 
 }  // namespace vxl::gpu
