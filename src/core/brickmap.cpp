@@ -19,26 +19,49 @@ size_t index_offset(Vec3i bricks, Vec3i b) {
 }
 size_t brick_offset(Vec3i q) { return static_cast<size_t>(q.x + kBrickSize * (q.y + kBrickSize * q.z)); }
 
-// Two raster passes over the 26-neighborhood give exact Chebyshev distances.
+// Bricks are at most one further than their neighbors in the row beside, which starts one earlier.
+void relax_row(uint8_t* row, const uint8_t* beside, int width) {
+    for (int x = 0; x < width; ++x) row[x] = static_cast<uint8_t>(std::min<int>(row[x], std::min({beside[x], beside[x + 1], beside[x + 2]}) + 1));
+}
+
+// Exact Chebyshev distances: in the row, then in the plane, then in space.
 void fill_distances(BrickMap& map) {
     const Vec3i n = map.bricks;
-    for (uint32_t& e : map.index)
-        if (!(e & kBrickOccupied)) e = kMaxDistance;
-    const auto relax = [&](Vec3i p, int direction) {
-        uint32_t& entry = map.index[index_offset(n, p)];
-        if (entry & kBrickOccupied) return;
-        for (int dz = -1; dz <= 1; ++dz)
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if ((dz * 9 + dy * 3 + dx) * direction >= 0) continue;
-                    const Vec3i q = p + Vec3i{dx, dy, dz};
-                    if (q.x < 0 || q.y < 0 || q.z < 0 || q.x >= n.x || q.y >= n.y || q.z >= n.z) continue;
-                    const uint32_t other = map.index[index_offset(n, q)];
-                    entry = std::min(entry, (other & kBrickOccupied ? 0u : other) + 1u);
-                }
+    const size_t row = static_cast<size_t>(n.x) + 2, plane = row * (static_cast<size_t>(n.y) + 2);
+    // With a border, so that every brick has neighbors.
+    std::vector<uint8_t> near(plane * (static_cast<size_t>(n.z) + 2), kMaxDistance);
+    const auto border = [&](int y, int z) { return &near[plane * static_cast<size_t>(z + 1) + row * static_cast<size_t>(y + 1)]; };
+    const auto for_planes = [&](const auto& f) {
+        const int together = 1 + static_cast<int>((size_t{1} << 14) / plane);
+        parallel_for((n.z + together - 1) / together, [&](int batch) {
+            for (int z = batch * together; z < std::min(n.z, (batch + 1) * together); ++z) f(z);
+        });
     };
-    for_each_cell(n, [&](Vec3i p) { relax(p, 1); });
-    for_each_cell(n, [&](Vec3i p) { relax(n - Vec3i{1, 1, 1} - p, -1); });
+    for_planes([&](int z) {
+        for (int y = 0; y < n.y; ++y) {
+            const uint32_t* entries = &map.index[index_offset(n, {0, y, z})];
+            uint8_t* to = border(y, z) + 1;
+            int away = kMaxDistance;
+            for (int x = 0; x < n.x; ++x) to[x] = static_cast<uint8_t>(away = entries[x] & kBrickOccupied ? 0 : std::min<int>(away + 1, kMaxDistance));
+            for (int x = n.x - 1; x >= 0; --x) to[x] = static_cast<uint8_t>(away = std::min<int>(away + 1, to[x]));
+        }
+        for (int y = 1; y < n.y; ++y) relax_row(border(y, z) + 1, border(y - 1, z), n.x);
+        for (int y = n.y - 2; y >= 0; --y) relax_row(border(y, z) + 1, border(y + 1, z), n.x);
+    });
+    const auto cross = [&](int z, int from) {
+        for (int y = 0; y < n.y; ++y)
+            for (const int beside : {y - 1, y, y + 1}) relax_row(border(y, z) + 1, border(beside, from), n.x);
+    };
+    for (int z = 1; z < n.z; ++z) cross(z, z - 1);
+    for (int z = n.z - 2; z >= 0; --z) cross(z, z + 1);
+    for_planes([&](int z) {
+        for (int y = 0; y < n.y; ++y) {
+            uint32_t* entries = &map.index[index_offset(n, {0, y, z})];
+            const uint8_t* from = border(y, z) + 1;
+            for (int x = 0; x < n.x; ++x)
+                if (from[x] != 0) entries[x] = from[x];
+        }
+    });
 }
 
 // Lets rays cross the empty 2 and 4 cell blocks of a brick in one step.

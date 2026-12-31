@@ -989,19 +989,25 @@ TEST_CASE("a scene too wide for its bricks is refused") {
 }
 
 TEST_CASE("brick distances are exact") {
-    VoxelModel m({128, 96, 64});
-    m.set({3, 90, 60}, 1);
-    m.set({120, 10, 5}, 2);
-    const BrickMap map = brickmap_of_model(m);
-    CHECK(map.atlas.size() == 2);
-    size_t i = 0;
-    for_each_cell(map.bricks, [&](Vec3i b) {
-        const uint32_t e = map.index[i++];
-        const auto distance = [&](Vec3i q) { return std::max({std::abs(b.x - q.x), std::abs(b.y - q.y), std::abs(b.z - q.z)}); };
-        const int expected = std::min(distance({0, 11, 7}), distance({15, 1, 0}));
-        if (expected == 0) CHECK((e & kBrickOccupied) != 0);
-        else CHECK(e == static_cast<uint32_t>(expected));
-    });
+    for (const auto& [size, first, second] : {std::tuple{Vec3i{128, 96, 64}, Vec3i{3, 90, 60}, Vec3i{120, 10, 5}}, {Vec3i{2000, 3, 40}, Vec3i{900, 1, 39}, Vec3i{990, 2, 0}}, {Vec3i{5, 300, 700}, Vec3i{4, 299, 0}, Vec3i{0, 0, 90}}}) {
+        VoxelModel m(size);
+        m.set(first, 1);
+        m.set(second, 2);
+        const BrickMap map = brickmap_of_model(m);
+        CHECK(map.atlas.size() == 2);
+        size_t i = 0;
+        int wrong = 0;
+        for_each_cell(map.bricks, [&](Vec3i b) {
+            const uint32_t e = map.index[i++];
+            const auto distance = [&](Vec3i cell) {
+                const Vec3i away = b - cell / kBrickSize;
+                return std::max({std::abs(away.x), std::abs(away.y), std::abs(away.z)});
+            };
+            const int expected = std::min({distance(first), distance(second), 64});
+            wrong += expected == 0 ? (e & kBrickOccupied) == 0 : e != static_cast<uint32_t>(expected);
+        });
+        CHECK(wrong == 0);
+    }
 }
 
 TEST_CASE("greedy mesh covers exactly the exposed faces and faces outward") {
