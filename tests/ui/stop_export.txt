@@ -38,7 +38,7 @@ expect mode sculpt
 expect exporting no
 expect error no
 
-# A new picture only for the page is not asked about.
+# What has only just begun is not asked about.
 press Render
 dialog again.png
 press Save turn...
