@@ -4,7 +4,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 docker build -q -t voxeler-linux - < "$root/tools/linux.Dockerfile" > /dev/null
 docker run --rm -v "$root":/src:ro -v "$1":/build -v "$2":/out voxeler-linux sh -c '
-  cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release > /build/configure.log 2>&1 || { tail -20 /build/configure.log; exit 1; }
+  cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON > /build/configure.log 2>&1 || { tail -20 /build/configure.log; exit 1; }
   cmake --build /build -j4 > /build/build.log 2>&1 || { grep -E "error|FAILED" /build/build.log | head -30; exit 1; }
   export VK_LOADER_LAYERS_ENABLE="*validation*"
   cd /build

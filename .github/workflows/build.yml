@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, one-page-ui]
+    branches: [main]
   pull_request:
   workflow_call:
 
@@ -13,14 +13,16 @@ concurrency:
   group: build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
+# Machines of GitHub are free for public repositories only, so nothing runs before this one is.
 jobs:
   macos:
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install ninja
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
       - run: cmake --build build
       - run: ctest --test-dir build -j3 --output-on-failure
       - run: cmake --build build --target release
@@ -32,6 +34,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -40,10 +43,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends g++-14 ninja-build pkg-config libwayland-dev libxkbcommon-dev xorg-dev libwayland-bin mesa-vulkan-drivers libvulkan1
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
       - run: cmake --build build
       - run: ctest --test-dir build -j4 --output-on-failure
-      - run: tools/release_folder.sh build Voxeler && tar -czf Voxeler-linux-x64.tar.gz Voxeler
+      # In a container with an older system, so that the programs also run on those.
+      - run: tools/release_linux.sh Voxeler-linux-x64.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: linux
@@ -51,6 +55,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: ${{ !github.event.repository.private }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -64,10 +69,10 @@ jobs:
         with:
           msystem: UCRT64
           install: git zip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_EXE_LINKER_FLAGS=-static
       - run: cmake --build build
       # The machines have no graphics driver, so what draws is not tested here.
-      - run: ctest --test-dir build -j4 --output-on-failure -R "^(format|core|import|game|editor|program|plugin|layering|vox_)"
+      - run: ctest --test-dir build -j4 --output-on-failure -R "^(format|core|import|game|editor|program|plugin|video|layering|vox_|vxlr_)"
       - run: tools/release_folder.sh build Voxeler && zip -qr Voxeler-windows-x64.zip Voxeler
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
