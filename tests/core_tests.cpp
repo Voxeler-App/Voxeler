@@ -13,6 +13,7 @@
 #include "core/history.hpp"
 #include "core/material.hpp"
 #include "core/mesh.hpp"
+#include "core/parallel.hpp"
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
 #include "core/stamp.hpp"
@@ -44,6 +45,13 @@ std::vector<Rotation> all_rotations() {
 }
 
 }  // namespace
+
+TEST_CASE("work on all cores passes an exception on") {
+    std::atomic<int> done{0};
+    parallel_for(1000, [&](int) { ++done; });
+    CHECK(done == 1000);
+    CHECK_THROWS_AS(parallel_for(1000, [&](int i) { if (i % 10 == 3) throw InvalidArgument("no"); }), InvalidArgument);
+}
 
 TEST_CASE("model rejects bad sizes") {
     CHECK_THROWS_AS(VoxelModel({0, 1, 1}), InvalidArgument);
