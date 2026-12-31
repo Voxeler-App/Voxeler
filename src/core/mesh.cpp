@@ -183,7 +183,7 @@ std::string obj_text(const std::vector<Quad>& quads, const std::string& material
     }
     std::string out = "mtllib " + material_file + "\nusemtl palette\n";
     for (const Vec3i p : vertices.points()) out += "v " + y_up(p) + "\n";
-    for (int i = 1; i < 256; ++i) out += "vt " + std::to_string((static_cast<double>(i) + 0.5) / 256.0) + " 0.5\n";
+    for (int i = 1; i < 256; ++i) out += "vt " + std::to_string((static_cast<double>(i) - 0.5) / 256.0) + " 0.5\n";
     for (const Vec3i n : normals.points()) out += "vn " + y_up(n) + "\n";
     return out + faces;
 }
