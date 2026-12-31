@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <cstring>
+#include <filesystem>
 #include <random>
 #include <set>
 #include <tuple>
@@ -246,6 +247,42 @@ TEST_CASE("bricks patched after an edit are those of a fresh build") {
         for_each_voxel(*model, [&](Vec3i p, uint8_t c) { REQUIRE(texel_at(a, p) == Texel{c, static_cast<uint8_t>(marks && marks->at(p) ? 1 : 0)}); });
     }
 }
+
+TEST_CASE("files from before the scene graph lay their models out along x") {
+    const Document two = with_model(new_document({3, 2, 3}), 0, random_model({3, 2, 3}, 1, 60));
+    Document old = add_instance(two, random_model({4, 2, 5}, 2, 60), {}).doc;
+    old.nodes.clear();
+    const Document d = read_vox(write_vox(old));
+    const std::vector<Instance> placed = flatten(d, 0);
+    REQUIRE(placed.size() == 2);
+    const Box first = instance_bounds(d, placed[0]), second = instance_bounds(d, placed[1]);
+    CHECK(second.lo.x == first.hi.x + 1);
+    CHECK(first.lo.z == 0);
+    CHECK(second.lo.z == 0);
+    CHECK(*d.models[0] == *old.models[0]);
+    CHECK(*d.models[1] == *old.models[1]);
+    CHECK(same_content(d, read_vox(write_vox(d))));
+}
+
+#ifndef _WIN32
+TEST_CASE("saving keeps links and access rights") {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "voxeler_save_test";
+    fs::remove_all(folder);
+    fs::create_directories(folder / "real");
+    const fs::path file = folder / "real" / "a.vox", link = folder / "link.vox";
+    write_text(file, "old");
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    fs::create_symlink(fs::path("real") / "a.vox", link);
+    write_text(link, "newer");
+    CHECK(fs::is_symlink(link));
+    CHECK(fs::file_size(file) == 5);
+    CHECK(fs::status(file).permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+    CHECK_THROWS_AS(write_text(folder / "missing" / "b.vox", "x"), FileError);
+    CHECK(std::distance(fs::recursive_directory_iterator(folder), {}) == 3);
+    fs::remove_all(folder);
+}
+#endif
 
 TEST_CASE("bricks of a large object never let a ray skip a voxel") {
     const Vec3i size{1200, 900, 300};

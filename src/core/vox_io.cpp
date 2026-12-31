@@ -5,8 +5,16 @@
 #include "tags.hpp"
 #include "tiles.hpp"
 
+#include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -527,8 +535,31 @@ std::vector<std::byte> read_file(const std::filesystem::path& path) {
     return bytes;
 }
 
+namespace {
+
+// Waits until the disk has the file. Some network drives cannot tell, and that is no failure.
+bool reaches_disk(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const int file = _wopen(path.c_str(), _O_RDWR);
+    if (file < 0) return false;
+    const bool done = _commit(file) == 0 || errno == EINVAL;
+    _close(file);
+#else
+    const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) return false;
+    const bool done = fsync(file) == 0 || errno == EINVAL || errno == ENOTSUP;
+    close(file);
+#endif
+    return done;
+}
+
+}  // namespace
+
 void write_file(const std::filesystem::path& path, std::span<const std::byte> bytes) {
-    std::filesystem::path temp = path;
+    std::error_code error;
+    // A link stays one, and what it leads to is replaced.
+    const std::filesystem::path target = std::filesystem::is_symlink(path, error) ? std::filesystem::weakly_canonical(path) : path;
+    std::filesystem::path temp = target;
     temp += ".tmp";
     const auto fail = [&](const std::string& what) {
         std::error_code ignored;
@@ -544,8 +575,12 @@ void write_file(const std::filesystem::path& path, std::span<const std::byte> by
             fail("cannot write " + to_utf8(temp));
         }
     }
-    std::error_code error;
-    std::filesystem::rename(temp, path, error);
+    if (!reaches_disk(temp)) fail("cannot write " + to_utf8(temp));
+    if (const auto before = std::filesystem::status(target, error); std::filesystem::exists(before)) {
+        std::filesystem::permissions(temp, before.permissions(), error);
+        if (error) fail("cannot replace " + to_utf8(path) + ": " + error.message());
+    }
+    std::filesystem::rename(temp, target, error);
     if (error) fail("cannot replace " + to_utf8(path) + ": " + error.message());
 }
 
