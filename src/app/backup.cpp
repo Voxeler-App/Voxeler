@@ -1,6 +1,7 @@
 #include "backup.hpp"
 
 #include <chrono>
+#include <utility>
 
 #include "core/vox_io.hpp"
 
@@ -32,19 +33,24 @@ void Backup::keep() {
 
 void Backup::discard() {
     if (writing_.valid()) writing_.wait();
-    std::filesystem::remove(file_);
+    // Before it can fail, so that this is tried and reported once.
     left_over_ = written_ = false;
     waited_ = 0.0;
+    std::filesystem::remove(file_);
 }
 
 bool Backup::is_due(const Editor& editor, double seconds) {
     if (left_over_) return false;
     if (writing_.valid()) {
         if (writing_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
-        // Reported once. A full disk would interrupt the work every minute.
-        failed_ = true;
-        writing_.get();
-        failed_ = false;
+        try {
+            writing_.get();
+            failed_ = false;
+        } catch (const std::exception& e) {
+            revision_ = -1;
+            // A full disk would interrupt the work every minute.
+            if (!std::exchange(failed_, true)) throw FileError("There is no backup of your unsaved work, so save it soon. Voxeler tries again every minute.\n" + std::string(e.what()));
+        }
     }
     if (!editor.modified()) {
         if (written_) discard();
@@ -52,7 +58,7 @@ bool Backup::is_due(const Editor& editor, double seconds) {
         return false;
     }
     waited_ += seconds;
-    return !failed_ && waited_ >= kSecondsBetween && !editor.stroking() && editor.revision() != revision_;
+    return waited_ >= kSecondsBetween && !editor.stroking() && editor.revision() != revision_;
 }
 
 void Backup::write(const Editor& editor) {

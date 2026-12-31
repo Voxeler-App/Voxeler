@@ -70,3 +70,36 @@ press File
 press Open recent
 press Clear list
 expect error no
+
+# When it fails, this is said once, and it is tried again.
+remove own
+dialog own
+chord Command+LeftShift+S
+expect title own - Voxeler
+click 40.0% 75.0%
+expect voxels 2
+wait 70
+frames 60
+expect error yes
+shot failed.png
+key Escape
+wait 70
+frames 60
+expect error no
+remove own
+wait 70
+frames 60
+exists own/backup.vox
+expect error no
+
+# One that cannot be deleted is not reported again and again either.
+remove own/backup.vox
+make_folder own/backup.vox/full
+dialog third.vox
+chord Command+LeftShift+S
+exists third.vox
+frames 2
+expect error yes
+key Escape
+frames 5
+expect error no

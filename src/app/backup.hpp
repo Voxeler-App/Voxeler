@@ -30,7 +30,8 @@ public:
 private:
     std::filesystem::path file_;
     std::string age_;
-    bool left_over_ = false, written_ = false, failed_ = false;
+    bool left_over_ = false, written_ = false;
+    bool failed_ = false;  // the last time, which was reported
     double waited_ = 0.0;
     int revision_ = -1;
     std::future<void> writing_;

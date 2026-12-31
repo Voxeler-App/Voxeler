@@ -291,7 +291,7 @@ void App::keep_hidden_panels() {
 void App::keep_backup(double seconds) {
     if (finished_ || !backup_.is_due(editor_, seconds)) return;
     backup_.write(editor_);
-    host_.save_setting("backup_of", to_utf8(path_));
+    if (const std::string original = to_utf8(path_); host_.load_setting("backup_of") != original) host_.save_setting("backup_of", original);
 }
 
 void App::keep_layout() {
