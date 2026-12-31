@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "core/errors.hpp"
 #include "core/game_export.hpp"
 
 namespace vxl::mcp {
@@ -13,6 +14,8 @@ struct ExportedFile {
     std::vector<std::byte> content;
 };
 using ExportedFiles = std::vector<ExportedFile>;
+
+InvalidArgument unknown_ending(const std::filesystem::path& place, const std::string& endings);
 
 // Every visible voxel at this frame, with its own flat sides. The ending decides: .obj, .ply or .glb. An .obj may be rounded instead.
 ExportedFiles mesh_files(const Document& doc, int frame, const std::filesystem::path& place, bool rounded);

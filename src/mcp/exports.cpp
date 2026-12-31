@@ -59,8 +59,6 @@ void check_surface(const Document& doc, int frame) {
     check_not_empty(static_cast<size_t>(total));
 }
 
-InvalidArgument unknown_ending(const std::filesystem::path& place, const std::string& endings) { return InvalidArgument("the name must end in " + endings + ", not \"" + to_utf8(place.extension()) + "\""); }
-
 GameModel model_in_time(const Document& doc, int frame, const GameOptions& options) {
     StopFlag stop = false;
     std::future<GameModel> making = std::async(std::launch::async, [&] { return game_model(doc, frame, options, stop); });
@@ -73,6 +71,8 @@ GameModel model_in_time(const Document& doc, int frame, const GameOptions& optio
 }
 
 }  // namespace
+
+InvalidArgument unknown_ending(const std::filesystem::path& place, const std::string& endings) { return InvalidArgument("the name must end in " + endings + ", not \"" + to_utf8(place.extension()) + "\""); }
 
 ExportedFiles mesh_files(const Document& doc, int frame, const std::filesystem::path& place, bool rounded) {
     const std::string ending = extension_of(place);

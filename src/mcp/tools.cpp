@@ -6,6 +6,7 @@
 #include <set>
 
 #include "core/paths.hpp"
+#include "core/render_settings.hpp"
 #include "core/tags.hpp"
 #include "core/vox_io.hpp"
 #include "exports.hpp"
@@ -28,8 +29,23 @@ float number_in(const Json& arguments, std::string_view name) { return static_ca
 
 OpenScene& scene_in(Workshop& workshop, const Json& arguments) {
     OpenScene& scene = workshop.scene(arguments.at("scene").text());
-    if (const Json* frame = arguments.find("frame")) scene.editor.set_frame(frame->whole());
+    if (const Json* frame = arguments.find("frame")) {
+        const int last = last_frame(scene.editor.document());
+        if (frame->whole() > last) throw InvalidArgument("the scene has no frame " + std::to_string(frame->whole()) + ". Its last one is " + std::to_string(last));
+        scene.editor.set_frame(frame->whole());
+    }
     return scene;
+}
+
+template <typename T, size_t N>
+T chosen(const std::array<std::pair<const char*, T>, N>& choices, const Json& name) {
+    return std::find_if(choices.begin(), choices.end(), [&](const auto& c) { return name.text() == c.first; })->second;
+}
+template <typename T, size_t N>
+std::vector<std::string> names_of(const std::array<std::pair<const char*, T>, N>& choices) {
+    std::vector<std::string> out;
+    for (const auto& c : choices) out.push_back(c.first);
+    return out;
 }
 
 int node_in(const Document& doc, const Json& v) {
@@ -340,6 +356,16 @@ Answer set_colors(Workshop& workshop, const Json& a) {
     return {Json::Members{{"changed", a.at("colors").list().size()}}};
 }
 
+constexpr std::array<std::pair<const char*, Look>, 4> kLooks{{{"studio", Look::Studio}, {"daylight", Look::Daylight}, {"sunset", Look::Sunset}, {"night", Look::Night}}};
+
+Answer set_look(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    Document doc = scene.editor.document();
+    doc.render_objects = with_render_settings(doc.render_objects, with_look(render_settings_from(doc.render_objects), chosen(kLooks, a.at("look"))));
+    workshop.apply(scene, std::move(doc));
+    return {Json::Members{{"look", a.at("look")}}};
+}
+
 // Steps
 
 Answer undo(Workshop& workshop, const Json& a) {
@@ -356,18 +382,6 @@ Answer redo(Workshop& workshop, const Json& a) {
 }
 
 // Results
-
-Answer take_picture(Workshop& workshop, const Json& a) {
-    const Editor& e = scene_in(workshop, a).editor;
-    constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
-    const Json* object = a.find("object");
-    const bool lit = a.at("style").text() == "rendered";
-    const Shot shot{e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, a.at("width").whole(), a.at("height").whole(), lit ? a.at("samples").whole() : 0};
-    Photo photo = workshop.photographer.take(e.document(), shot);
-    Json facts = Json::Members{{"width", shot.width}, {"height", shot.height}};
-    if (lit) facts.set("samples", photo.samples);
-    return {std::move(facts), std::move(photo.png)};
-}
 
 Json written(const ExportedFiles& files, bool overwrite) {
     std::vector<std::filesystem::path> places;
@@ -388,6 +402,21 @@ std::filesystem::path export_place(const Workshop& workshop, const Json& a) {
     return place;
 }
 
+Answer take_picture(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
+    const Json* object = a.find("object");
+    const bool lit = a.at("style").text() == "rendered";
+    const std::optional<std::filesystem::path> place = a.find("path") ? std::optional(export_place(workshop, a)) : std::nullopt;
+    if (place && extension_of(*place) != ".png") throw unknown_ending(*place, ".png");
+    const Shot shot{e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, a.at("width").whole(), a.at("height").whole(), lit ? a.at("samples").whole() : 0};
+    Photo photo = workshop.photographer.take(e.document(), shot);
+    Json facts = Json::Members{{"width", shot.width}, {"height", shot.height}};
+    if (lit) facts.set("samples", photo.samples);
+    if (place) facts.set("files", written({{*place, photo.png}}, a.at("overwrite").flag()));
+    return {std::move(facts), std::move(photo.png)};
+}
+
 Answer export_mesh(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
     return {Json::Members{{"files", written(mesh_files(e.document(), e.frame(), export_place(workshop, a), a.at("rounded").flag()), a.at("overwrite").flag())}}};
@@ -397,8 +426,7 @@ constexpr std::array<std::pair<const char*, Pivot>, 3> kPivots{{{"feet", Pivot::
 
 Answer export_game(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
-    const auto pivot = std::find_if(kPivots.begin(), kPivots.end(), [&](const auto& p) { return a.at("pivot").text() == p.first; });
-    const GameOrder order{{number_in(a, "detail"), a.at("levels").whole(), a.at("pixels_per_voxel").whole(), a.at("separate_objects").flag()}, pivot->second, number_in(a, "voxel_size")};
+    const GameOrder order{{number_in(a, "detail"), a.at("levels").whole(), a.at("pixels_per_voxel").whole(), a.at("separate_objects").flag()}, chosen(kPivots, a.at("pivot")), number_in(a, "voxel_size")};
     const GameExport made = game_files(e.document(), e.frame(), export_place(workshop, a), order);
     return {Json::Members{{"files", written(made.files, a.at("overwrite").flag())}, {"triangles", Json::List(made.triangles.begin(), made.triangles.end())}, {"texture", Json::List{made.texture_width, made.texture_height}}}};
 }
@@ -421,7 +449,7 @@ Json scene_schema(Json::Members more, std::vector<std::string> required) {
 }
 // The same, at one frame of its animation.
 Json frame_schema(Json::Members more, std::vector<std::string> required) {
-    more.emplace("frame", with_default(whole_schema(0, kMaxFrame, "Frame of the animation to work on"), 0));
+    more.emplace("frame", with_default(whole_schema(0, kMaxFrame, "Frame of the animation, up to last_frame of the scene. An edit changes the key that counts there, and so all frames that share it"), 0));
     return scene_schema(std::move(more), std::move(required));
 }
 
@@ -495,18 +523,22 @@ const std::vector<Tool>& tools() {
         {"group_objects", "Group objects", "Puts objects or groups into a new group. They must be in the same group, or in none.",
          scene_schema({{"objects", ids_schema()}, {"name", name_schema("What the group is called")}}, {"objects", "name"}), false, false, group_objects},
         {"set_colors", "Set colors", "Changes palette colors and their materials, for all voxels that use them.", scene_schema({{"colors", list_schema(color_change_schema(), 1, 255, "What to change")}}, {"colors"}), false, false, set_colors},
+        {"set_look", "Set look", "Changes the light, the sky and the color of the ground in rendered pictures. It is saved with the scene.",
+         scene_schema({{"look", choice_schema(names_of(kLooks), "studio is soft and even, daylight has a blue sky, sunset a low warm sun, and night is dark, so that lights stand out")}}, {"look"}), false, false, set_look},
         {"undo", "Undo", "Takes back the last edit of a scene.", scene_schema({}, {}), false, false, undo},
         {"redo", "Redo", "Does again what was undone last.", scene_schema({}, {}), false, false, redo},
-        {"take_picture", "Take picture", "Shows the scene as a picture, framed so that all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer.",
+        {"take_picture", "Take picture", "Shows the scene as a picture, framed so that all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer. With a path it is also written to a file.",
          frame_schema({{"object", id_schema("Only frames this object or group. The others stay visible")},
                        {"style", with_default(choice_schema({"plain", "rendered"}, "How it is drawn"), "plain")},
                        {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera stands around the scene, in degrees: 0 is at the end of X, 90 at the end of Y, -90 in front, with X to the right"), -50)},
                        {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, in degrees: 0 is level, 90 looks straight down"), 25)},
                        {"width", with_default(whole_schema(64, 2048, "Pixels"), 800)},
                        {"height", with_default(whole_schema(64, 2048, "Pixels"), 600)},
-                       {"samples", with_default(whole_schema(1, 1024, "Quality of a rendered picture. It stops earlier when it takes too long"), 64)}},
+                       {"samples", with_default(whole_schema(1, 1024, "Quality of a rendered picture. It stops earlier when it takes too long"), 64)},
+                       {"path", path_schema("Also write it here, as .png")},
+                       {"overwrite", overwrite_schema()}},
                       {}),
-         true, false, take_picture},
+         false, true, take_picture},
         {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
          frame_schema({{"path", path_schema("The file")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
         {"export_game", "Export for games", "Writes all visible voxels as a closed mesh with few triangles, levels of detail and textures, in meters and with Y up. The ending decides: .glb has all in one file, .obj has .mtl and .png files beside it.",
@@ -515,7 +547,7 @@ const std::vector<Tool>& tools() {
                        {"levels", with_default(whole_schema(1, 5, "Levels of detail, each with half the triangles of the one before"), 1)},
                        {"pixels_per_voxel", with_default(whole_schema(1, 8, "Of the texture"), 1)},
                        {"separate_objects", with_default(flag_schema("Keep the objects of the scene apart, instead of one mesh"), false)},
-                       {"pivot", with_default(choice_schema({"feet", "center", "scene"}, "Where the mesh has its origin: middle of the underside, middle, or origin of the scene"), "feet")},
+                       {"pivot", with_default(choice_schema(names_of(kPivots), "Where the mesh has its origin: middle of the underside, middle, or origin of the scene"), "feet")},
                        {"voxel_size", with_default(number_schema(0.001, 100.0, "Meters"), Json(0.1f))},
                        {"overwrite", overwrite_schema()}},
                       {"path"}),

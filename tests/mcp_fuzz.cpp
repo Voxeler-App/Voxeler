@@ -29,6 +29,7 @@ std::vector<std::string> messages(const std::string& scene) {
             call("change_objects", in + R"("objects":[2],"move":[1,0,-1],"turn":{"axis":"x","quarters":1},"name":"A","visible":true,"tags":["t"]})"),
             call("duplicate_objects", in + R"("objects":[2],"move":[5,0,0],"linked":false})"),
             call("set_colors", in + R"("colors":[{"color":3,"rgb":"#102030","material":"glass","roughness":0.5}]})"),
+            call("set_look", in + R"("look":"night"})"),
             call("undo", in + R"("scene_":0})")};
 }
 

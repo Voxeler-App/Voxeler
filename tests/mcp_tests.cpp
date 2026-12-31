@@ -335,7 +335,7 @@ TEST_CASE("tools describe themselves") {
         for (const auto& [name, property] : t.input.at("properties").members())
             if (const Json* usual = property.find("default")) CHECK_NOTHROW(checked(*usual, property, name));
     }
-    for (const char* name : {"read_scene", "read_palette", "read_voxels", "take_picture"}) CHECK(std::find_if(tools().begin(), tools().end(), [&](const mcp::Tool& t) { return t.name == name; })->only_reads);
+    for (const char* name : {"read_scene", "read_palette", "read_voxels"}) CHECK(std::find_if(tools().begin(), tools().end(), [&](const mcp::Tool& t) { return t.name == name; })->only_reads);
 }
 
 TEST_CASE("a scene is made, saved, closed and opened again") {
@@ -654,6 +654,84 @@ TEST_CASE("a picture shows the scene the right way round") {
     CHECK(d.failure_on("take_picture", {{"samples", 5000}}).find("samples") != std::string::npos);
     d.on("change_objects", {{"objects", List{node}}, {"visible", false}});
     CHECK(d.failure_on("take_picture", {{"object", node}}) == "the object is hidden or has no voxels");
+}
+
+TEST_CASE("a picture is written to a file as well") {
+    Desk d;
+    d.begin();
+    d.add_block("A", at_cell(0, 0, 0));
+    const Object small{{"scene", d.scene}, {"width", 64}, {"height", 64}, {"path", "a.png"}};
+    const Json result = d.result("take_picture", small);
+    REQUIRE(result.at("content").list().size() == 2);
+    const std::vector<std::byte> shown = from_base64(result.at("content").list()[1].at("data").text());
+    CHECK(read_file(d.folder.path / "a.png") == shown);
+    const Json file = parse_json(result.at("content").list()[0].at("text").text()).at("files").list().front();
+    CHECK(file.at("file").text() == (d.folder.path / "a.png").string());
+    CHECK(file.at("bytes").whole() == static_cast<int>(shown.size()));
+
+    const auto refused = [&](const char* name, const Json& value) {
+        Object arguments = small;
+        arguments[name] = value;
+        return d.failure("take_picture", std::move(arguments));
+    };
+    CHECK(refused("yaw", 0).find("already there") != std::string::npos);
+    CHECK(refused("path", "a.jpg").find("must end in .png") != std::string::npos);
+    CHECK(refused("path", "../a.png").find("may be used") != std::string::npos);
+    CHECK(read_file(d.folder.path / "a.png") == shown);
+    Object again = small;
+    again["yaw"] = 0;
+    again["overwrite"] = true;
+    d.call("take_picture", std::move(again));
+    CHECK(read_file(d.folder.path / "a.png") != shown);
+}
+
+TEST_CASE("a look changes the light, and is saved with the scene") {
+    Desk d;
+    d.begin();
+    d.add_block("A", at_cell(0, 0, 0));
+    const auto saved = [&] {
+        d.on("save_scene", {{"path", "a.vxlr"}});
+        return render_settings_from(read_vxlr(read_file(d.folder.path / "a.vxlr")).render_objects);
+    };
+    const RenderSettings before = saved();
+    for (const auto& [name, look] : {std::pair{"studio", Look::Studio}, std::pair{"daylight", Look::Daylight}, std::pair{"sunset", Look::Sunset}, std::pair{"night", Look::Night}}) {
+        CHECK(d.on("set_look", {{"look", name}}).at("look").text() == name);
+        CHECK(saved() == with_look(before, look));
+        d.on("undo");
+        CHECK(saved() == before);
+    }
+    CHECK(d.failure_on("set_look", {{"look", "fog"}}).find("look") != std::string::npos);
+}
+
+TEST_CASE("frames that a scene does not have are refused, and nothing changes") {
+    Desk d;
+    d.begin();
+    const int still = d.add_block("A", at_cell(0, 0, 0));
+    const Json before = d.on("read_scene");
+    CHECK(d.failure_on("change_objects", {{"objects", List{still}}, {"move", at_cell(0, 0, 40)}, {"frame", 10}}) == "the scene has no frame 10. Its last one is 0");
+    for (const auto& [tool, arguments] : {std::pair<const char*, Object>{"run_script", {{"object", still}, {"script", "0"}}}, {"edit_voxels", {{"object", still}, {"steps", List{box_step("erase", at_cell(0, 0, 0), at_cell(1, 1, 1), {})}}}},
+                                          {"add_object", {{"name", "B"}, {"low", at_cell(0, 0, 0)}, {"size", at_cell(1, 1, 1)}}}, {"duplicate_objects", {{"objects", List{still}}, {"move", at_cell(1, 0, 0)}}},
+                                          {"read_scene", {}}, {"take_picture", {}}, {"export_mesh", {{"path", "a.glb"}}}}) {
+        Object late = arguments;
+        late["frame"] = 1;
+        CHECK(d.failure_on(tool, std::move(late)).find("no frame 1.") != std::string::npos);
+    }
+    CHECK(d.on("read_scene") == before);
+
+    const Added block = add_instance(new_document({1, 1, 1}), VoxelModel({2, 2, 2}), {0, 0, 0});
+    write_file(d.folder.path / "moving.vxlr", write_vxlr(with_transform_key(block.doc, block.node, 5)));
+    const Json opened = d.call("open_scene", {{"path", "moving.vxlr"}});
+    CHECK(opened.at("last_frame").whole() == 5);
+    d.scene = opened.at("scene").text();
+    const auto low = [&](int frame) {
+        const Json listed = d.on("read_scene", {{"frame", frame}}).at("objects");
+        return std::find_if(listed.list().begin(), listed.list().end(), [&](const Json& o) { return o.at("id").whole() == block.node; })->at("low");
+    };
+    const Json start = low(0);
+    d.on("change_objects", {{"objects", List{block.node}}, {"move", at_cell(0, 0, 40)}, {"frame", 5}});
+    CHECK(low(0) == start);
+    CHECK(low(5) != start);
+    CHECK(d.failure_on("change_objects", {{"objects", List{block.node}}, {"move", at_cell(0, 0, 1)}, {"frame", 6}}).find("last one is 5") != std::string::npos);
 }
 
 TEST_CASE("meshes are exported") {

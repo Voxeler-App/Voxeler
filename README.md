@@ -169,7 +169,7 @@ Other assistants take the same in their settings, with full paths:
 
     {"mcpServers": {"voxeler": {"command": "/path/to/build/voxeler_mcp", "args": ["/Users/me/models"]}}}
 
-- It makes, opens and saves `.vxlr` and `.vox` scenes, edits voxels, objects, colors and materials, runs scripts, undoes, takes pictures and exports.
+- It makes, opens and saves `.vxlr` and `.vox` scenes, edits voxels, objects, colors and materials, runs scripts, undoes, sets the light, takes pictures and exports. Pictures can go to `.png` files.
 - It reads and writes only inside these folders. It replaces a file only when the scene came from it or was saved to it, or when the call says `overwrite`.
 - It opens no port and never goes online. What the assistant reads, pictures included, goes wherever that assistant sends it.
 - Scenes are gone when it stops, except what was saved.
