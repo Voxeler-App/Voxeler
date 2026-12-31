@@ -570,6 +570,21 @@ TEST_CASE("a copy of a moving object keeps its distance in every frame") {
     }
 }
 
+TEST_CASE("turning several objects keeps them together") {
+    const Moving m = moving_group();
+    const Added other = duplicate_linked(m.doc, m.second, 6, {0, 9, 2});
+    const std::vector<int> nodes{m.first, m.second, other.node};
+    const Rotation turn = quarter_turn(1);
+    const Vec3i pivot{3, -2, 5};
+    const auto after = [&](const Box& b) {
+        const Vec3i lo = turn * (b.lo - pivot) + pivot, hi = turn * (b.hi - pivot) + pivot;
+        return Box{min(lo, hi), max(lo, hi)};
+    };
+    const Document d = turned_nodes(other.doc, nodes, 6, turn, pivot);
+    for (const int n : nodes) CHECK(node_bounds(d, n, 6) == after(*node_bounds(other.doc, n, 6)));
+    CHECK(node_bounds(d, nodes, 6) == after(*node_bounds(other.doc, nodes, 6)));
+}
+
 TEST_CASE("bounds of a group are those of its objects") {
     const Moving m = moving_group();
     for (const int frame : {0, 4, 8}) {

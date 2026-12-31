@@ -66,25 +66,25 @@ std::vector<int> tagged_nodes(const Document& doc, const std::string& tag) {
     return out;
 }
 
-Document with_tag(const Document& doc, std::span<const int> nodes, const std::string& tag) {
-    const std::string name = checked(tag);
-    Document d = doc;
+Document with_tags(Document doc, std::span<const int> nodes, std::span<const std::string> tags) {
+    Tags added;
+    for (const std::string& t : tags) added.insert(checked(t));
     for (const int n : nodes) {
-        Tags tags = read_tags(transform_node(doc, n).attributes);
-        tags.insert(name);
-        write_tags(d, n, tags);
+        Tags all = read_tags(transform_node(doc, n).attributes);
+        all.insert(added.begin(), added.end());
+        write_tags(doc, n, all);
     }
-    return d;
+    return doc;
 }
+Document with_tag(Document doc, std::span<const int> nodes, const std::string& tag) { return with_tags(std::move(doc), nodes, std::span(&tag, 1)); }
 
-Document without_tag(const Document& doc, std::span<const int> nodes, const std::string& tag) {
-    Document d = doc;
+Document without_tag(Document doc, std::span<const int> nodes, const std::string& tag) {
     for (const int n : nodes) {
         Tags tags = read_tags(transform_node(doc, n).attributes);
         tags.erase(tag);
-        write_tags(d, n, tags);
+        write_tags(doc, n, tags);
     }
-    return d;
+    return doc;
 }
 
 Document with_renamed_tag(const Document& doc, const std::string& tag, const std::string& name) {

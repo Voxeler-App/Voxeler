@@ -317,7 +317,7 @@ void turn_layers_into_tags(Document& doc, const Layers& layers) {
         const Dict& attributes = layers.attributes.at(layer);
         if (is_hidden(attributes))
             for (const int n : nodes) std::get<TransformNode>(doc.nodes.at(n)).attributes["_hidden"] = "1";
-        if (used.size() > 1) doc = with_tag(doc, nodes, layer_tag(layer, attributes));
+        if (used.size() > 1) doc = with_tag(std::move(doc), nodes, layer_tag(layer, attributes));
     }
 }
 

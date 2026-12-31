@@ -48,12 +48,14 @@ int top_level_node(const Document& doc, int transform_node);
 std::vector<int> leaf_nodes(const Document& doc, int transform_node);
 enum class Edge { Low, Center, High };
 std::optional<Box> node_bounds(const Document& doc, int transform_node, int frame);
+// Of all of them together.
+std::optional<Box> node_bounds(const Document& doc, std::span<const int> nodes, int frame);
 // Lines up each node with the shared bounds of all of them.
 Document aligned_nodes(const Document& doc, std::span<const int> nodes, int frame, int axis, Edge edge);
 // Drops or lifts each node until it touches z = 0.
 Document grounded_nodes(const Document& doc, std::span<const int> nodes, int frame);
 Document moved_nodes(const Document& doc, std::span<const int> nodes, int frame, Vec3i world_delta);
-Document turned_node(const Document& doc, int node, int frame, const Rotation& turn, Vec3i world_pivot);
+Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i world_pivot);
 
 const TransformNode& transform_node(const Document& doc, int id);
 std::string node_name(const Document& doc, int id);

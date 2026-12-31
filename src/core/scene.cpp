@@ -31,6 +31,23 @@ size_t latest(const std::vector<Key>& keys, int frame) {
     return i;
 }
 
+// The transform node above each one.
+using Parents = std::map<int, int>;
+Parents parents_of(const Document& doc) {
+    Parents out;
+    for (const auto& [id, node] : doc.nodes)
+        if (const auto* t = std::get_if<TransformNode>(&node))
+            if (const auto* group = std::get_if<GroupNode>(&doc.nodes.at(t->child)))
+                for (const int c : group->children) out[c] = id;
+    return out;
+}
+
+Transform transform_above(const Document& doc, const Parents& parents, int node, int frame) {
+    Transform world;
+    for (auto up = parents.find(node); up != parents.end(); up = parents.find(up->second)) world = compose(key_at(transform_node(doc, up->second), frame).transform, world);
+    return world;
+}
+
 void visit(const Document& doc, int id, const Transform& parent, bool visible, int frame, std::vector<Instance>& out) {
     const TransformNode& t = transform_node(doc, id);
     const Transform world = compose(parent, key_at(t, frame).transform);
@@ -115,11 +132,19 @@ Added duplicate(const Document& doc, int node, int frame, Vec3i world_offset, bo
     return r;
 }
 
-void shift(Document& doc, int node, int frame, Vec3i world_delta) {
-    const Vec3i delta = parent_transform(doc, node, frame).rotation.transposed() * world_delta;
+void shift(Document& doc, const Parents& parents, int node, int frame, Vec3i world_delta) {
+    const Vec3i delta = transform_above(doc, parents, node, frame).rotation.transposed() * world_delta;
     std::vector<TransformKey>& keys = node_ref<TransformNode>(doc, node).keys;
     Vec3i& translation = keys[latest(keys, frame)].transform.translation;
     translation = translation + delta;
+}
+
+std::optional<Box> bounds_of(const Document& doc, const Parents& parents, int node, int frame) {
+    std::vector<Instance> instances;
+    visit(doc, node, transform_above(doc, parents, node, frame), true, frame, instances);
+    std::optional<Box> out;
+    for (const Instance& i : instances) out = joined(out, instance_bounds(doc, i));
+    return out;
 }
 
 // Adds a key at the frame, equal to the one that counts there. Returns nullptr when there is one already.
@@ -226,14 +251,11 @@ std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const In
     return best;
 }
 
-Transform parent_transform(const Document& doc, int node, int frame) {
-    Transform world;
-    for (auto parent = parent_node(doc, node); parent; parent = parent_node(doc, *parent)) world = compose(key_at(transform_node(doc, *parent), frame).transform, world);
-    return world;
-}
+Transform parent_transform(const Document& doc, int node, int frame) { return transform_above(doc, parents_of(doc), node, frame); }
 
 int top_level_node(const Document& doc, int node) {
-    for (auto parent = parent_node(doc, node); parent && *parent != kRootNode; parent = parent_node(doc, node)) node = *parent;
+    const Parents parents = parents_of(doc);
+    for (auto up = parents.find(node); up != parents.end() && up->second != kRootNode; up = parents.find(node)) node = up->second;
     return node;
 }
 
@@ -249,16 +271,23 @@ std::vector<int> leaf_nodes(const Document& doc, int node) {
 }
 
 Document moved_nodes(const Document& doc, std::span<const int> nodes, int frame, Vec3i world_delta) {
+    const Parents parents = parents_of(doc);
     Document d = doc;
-    for (const int n : nodes) shift(d, n, frame, world_delta);
+    for (const int n : nodes) shift(d, parents, n, frame, world_delta);
     return d;
 }
 
-Document turned_node(const Document& doc, int node, int frame, const Rotation& turn, Vec3i world_pivot) {
-    const Transform parent = parent_transform(doc, node, frame);
-    const Transform world = compose(parent, key_at(transform_node(doc, node), frame).transform);
-    const Transform turned{turn * world.rotation, turn * (world.translation - world_pivot) + world_pivot};
-    return with_transform(doc, node, frame, compose(inverse(parent), turned));
+Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i world_pivot) {
+    const Parents parents = parents_of(doc);
+    Document d = doc;
+    for (const int n : nodes) {
+        const Transform parent = transform_above(d, parents, n, frame);
+        std::vector<TransformKey>& keys = node_ref<TransformNode>(d, n).keys;
+        Transform& own = keys[latest(keys, frame)].transform;
+        const Transform world = compose(parent, own);
+        own = compose(inverse(parent), {turn * world.rotation, turn * (world.translation - world_pivot) + world_pivot});
+    }
+    return d;
 }
 
 std::string node_name(const Document& doc, int id) {
@@ -448,37 +477,40 @@ Document ungroup(const Document& doc, int node) {
     }
     d.nodes.erase(outer.child);
     d.nodes.erase(node);
-    for (const std::string& tag : tags_of(doc, node)) d = with_tag(d, group.children, tag);
-    return d;
+    return with_tags(std::move(d), group.children, tags_of(doc, node));
 }
 
-std::optional<Box> node_bounds(const Document& doc, int transform_node, int frame) {
-    std::vector<Instance> instances;
-    visit(doc, transform_node, parent_transform(doc, transform_node, frame), true, frame, instances);
+std::optional<Box> node_bounds(const Document& doc, int node, int frame) { return bounds_of(doc, parents_of(doc), node, frame); }
+
+std::optional<Box> node_bounds(const Document& doc, std::span<const int> nodes, int frame) {
+    const Parents parents = parents_of(doc);
     std::optional<Box> out;
-    for (const Instance& i : instances) out = joined(out, instance_bounds(doc, i));
+    for (const int n : nodes)
+        if (const auto b = bounds_of(doc, parents, n, frame)) out = joined(out, *b);
     return out;
 }
 
 Document aligned_nodes(const Document& doc, std::span<const int> nodes, int frame, int axis, Edge edge) {
+    const Parents parents = parents_of(doc);
     std::vector<std::optional<Box>> boxes;
     std::optional<Box> all;
     for (const int n : nodes)
-        if (const auto& b = boxes.emplace_back(node_bounds(doc, n, frame))) all = joined(all, *b);
+        if (const auto& b = boxes.emplace_back(bounds_of(doc, parents, n, frame))) all = joined(all, *b);
     Document out = doc;
     for (size_t i = 0; i < nodes.size(); ++i) {
         if (!boxes[i]) continue;
         const int low = all->lo[axis] - boxes[i]->lo[axis], high = all->hi[axis] - boxes[i]->hi[axis];
         // Shifting right rounds down, on both sides of zero.
-        shift(out, nodes[i], frame, unit_axis(axis) * (edge == Edge::Low ? low : (edge == Edge::High ? high : (low + high) >> 1)));
+        shift(out, parents, nodes[i], frame, unit_axis(axis) * (edge == Edge::Low ? low : (edge == Edge::High ? high : (low + high) >> 1)));
     }
     return out;
 }
 
 Document grounded_nodes(const Document& doc, std::span<const int> nodes, int frame) {
+    const Parents parents = parents_of(doc);
     Document out = doc;
     for (const int n : nodes)
-        if (const auto b = node_bounds(doc, n, frame)) shift(out, n, frame, {0, 0, -b->lo.z});
+        if (const auto b = bounds_of(doc, parents, n, frame)) shift(out, parents, n, frame, {0, 0, -b->lo.z});
     return out;
 }
 
@@ -535,12 +567,15 @@ Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame,
 
     Added r = add_instance(doc, std::move(result), room->lo + size / 2);
     r.doc = with_name(r.doc, r.node, node_name(doc, nodes.front()));
-    for (const auto& [leaf, part] : part_of)
-        for (std::optional<int> n = leaf; n; n = parent_node(doc, *n)) {
-            for (const std::string& tag : tags_of(doc, *n)) r.doc = with_tag(r.doc, std::array{r.node}, tag);
-            if (std::find(nodes.begin(), nodes.end(), *n) != nodes.end()) break;
-        }
-    r.doc = remove_nodes(r.doc, nodes);
+    std::vector<std::string> tags;
+    const auto collect = [&](const auto& self, int node) -> void {
+        const std::vector<std::string> own = tags_of(doc, node);
+        tags.insert(tags.end(), own.begin(), own.end());
+        if (const auto* group = std::get_if<GroupNode>(&doc.nodes.at(transform_node(doc, node).child)))
+            for (const int c : group->children) self(self, c);
+    };
+    for (const int n : nodes) collect(collect, n);
+    r.doc = remove_nodes(with_tags(std::move(r.doc), std::array{r.node}, tags), nodes);
     return r;
 }
 
