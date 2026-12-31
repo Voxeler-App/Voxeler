@@ -528,7 +528,7 @@ void App::shortcuts() {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl || io.KeySuper) return;
     for (int slot = 0; slot < 10; ++slot)
-        if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + slot), false)) recall_view(slot);
+        if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + slot), false)) view_.recall(editor_, slot);
     if (reaches(Reach::AnObject)) object_keys();
 }
 

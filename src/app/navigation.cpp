@@ -201,6 +201,33 @@ void ViewControl::fly() {
     camera = flown(camera, step * (std::clamp(camera.distance, 16.0f, 512.0f) * (io.KeyShift ? 3.0f : 1.0f) * seconds));
 }
 
+std::optional<Camera> ViewControl::stored(const Editor& editor, int slot) {
+    for (const CameraSlot& c : editor.document().cameras)
+        if (c.id == slot) return camera_from(c.attributes);
+    return std::nullopt;
+}
+
+void ViewControl::store(Editor& editor, int slot) const {
+    Document doc = editor.document();
+    auto it = std::find_if(doc.cameras.begin(), doc.cameras.end(), [&](const CameraSlot& c) { return c.id == slot; });
+    if (it == doc.cameras.end()) it = doc.cameras.insert(it, {slot, {}});
+    Camera view = camera;
+    if (editor.mode == Mode::Render) view.field_of_view = editor.render_settings().field_of_view;
+    it->attributes = with_camera(it->attributes, view);
+    editor.apply(std::move(doc));
+}
+
+void ViewControl::recall(Editor& editor, int slot) {
+    const std::optional<Camera> view = stored(editor, slot);
+    if (!view) return;
+    camera = *view;
+    if (editor.mode != Mode::Render) return;
+    RenderSettings settings = editor.render_settings();
+    if (std::abs(settings.field_of_view - view->field_of_view) < 0.01f) return;
+    settings.field_of_view = view->field_of_view;
+    editor.apply(editor.document_with(settings));
+}
+
 ImVec2 ViewControl::cube_middle() const { return {origin_.x + size_.x - 50.0f, origin_.y + 50.0f}; }
 
 bool ViewControl::use_cube(const Editor& editor, bool hovered) {

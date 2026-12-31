@@ -132,6 +132,13 @@ void Editor::set_alone(bool alone) {
 const VoxelModel& Editor::model() const { return *document().models[static_cast<size_t>(active_model())]; }
 void Editor::edit_model(VoxelModel model) { apply(with_model(history_.current(), active_model(), std::move(model))); }
 
+RenderSettings Editor::render_settings() const { return render_settings_from(document().render_objects); }
+Document Editor::document_with(const RenderSettings& s) const {
+    Document doc = document();
+    doc.render_objects = with_render_settings(doc.render_objects, s);
+    return doc;
+}
+
 // Selection
 
 int Editor::selected_count() const {

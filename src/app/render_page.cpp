@@ -1,10 +1,14 @@
+#include "render_page.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
 
-#include "app.hpp"
-#include "core/paths.hpp"
+#include "core/errors.hpp"
+#include "core/vox_io.hpp"
+#include "render/image_io.hpp"
+#include "save_target.hpp"
 #include "widgets.hpp"
 
 namespace vxl {
@@ -61,14 +65,104 @@ float row_width(int columns) {
     return (ImGui::GetContentRegionAvail().x - kLabels - gaps) / static_cast<float>(columns);
 }
 
+// Fits the voxels of every frame, so nothing jumps or gets cut off.
+Camera framed_animation(const Camera& camera, const Document& doc) {
+    std::optional<Box> all;
+    for (int f = 0; f <= last_frame(doc); ++f)
+        for (const Instance& i : flatten(doc, f)) {
+            const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
+            const auto content = content_bounds(model);
+            if (!i.visible || !content) continue;
+            all = joined(all, world_box(i, model.size(), *content));
+        }
+    if (!all) throw InvalidArgument("there is nothing visible to export");
+    return framed(camera, to_float(all->lo), to_float(all->hi));
+}
+
 }  // namespace
 
+RenderPage::RenderPage(Parts p) : device_(p.device), host_(p.host), editor_(p.editor), view_(p.view), renderer_(p.renderer), scene_(p.scene), path_(p.scene_path) {}
+
+void RenderPage::begin_frame(double seconds, double gpu_time) {
+    turning_ = turning_ && editor_.mode == Mode::Render && output_ == Output::Turntable && !exporting_;
+    turned_ = turning_ ? std::fmod(turned_ + seconds / turntable_seconds(), 1.0) : 0.0;
+    if (exporting_) exporting_->add_time(seconds);
+    live_.begin_frame(seconds, gpu_time);
+}
+
+void RenderPage::send_again() {
+    live_.forget_shown();
+    if (!sky_path_.empty()) renderer_.set_sky_image(read_hdr(sky_path_));
+}
+
+bool RenderPage::draw(const gpu::TexturePtr& target) {
+    const RenderSettings settings = editor_.render_settings();
+    Camera camera = picture_camera();
+    camera.yaw += kTurn * static_cast<float>(turned_);
+    if (made_ && renderer_.still_shows(*made_, camera, settings)) {
+        live_.show_finished(target, *made_, settings, denoise_);
+        return false;
+    }
+    made_.reset();
+    const Vec3i size{std::max(1, static_cast<int>(view_.size().x)), std::max(1, static_cast<int>(view_.size().y)), 1};
+    return live_.show(target, size, camera, settings, max_samples_, denoise_);
+}
+
+bool RenderPage::continue_export(const gpu::TexturePtr& target) {
+    try {
+        const bool finished = exporting_->advance(target);
+        // The news of another program bring the next frame.
+        const bool more = !exporting_->program();
+        if (!finished) return more;
+        if (exporting_->order().path.empty()) made_ = exporting_->take_picture();
+        stop_export();
+        return more;
+    } catch (const std::exception&) {
+        stop_export();
+        throw;
+    }
+}
+
+std::string RenderPage::status() const {
+    if (made_ && !exporting_) return "Finished picture. It goes away when the view or the scene change";
+    if (!exporting_) return std::to_string(samples()) + " / " + std::to_string(max_samples_);
+    const ImageOrder& order = exporting_->order();
+    if (exporting_->program()) {
+        const OfflineProgress& p = exporting_->program()->progress();
+        return std::string(order.engine->name) + "  " + (p.status.empty() ? std::to_string(static_cast<int>(p.done * 100.0f)) + "%" : p.status);
+    }
+    return std::to_string(samples()) + " / " + std::to_string(order.samples) + "  saving image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(order.shots.size());
+}
+
+Camera RenderPage::picture_camera() const {
+    Camera camera = view_.camera;
+    camera.field_of_view = editor_.render_settings().field_of_view;
+    return camera;
+}
+
+void RenderPage::drag_sun(float dx, float dy) {
+    constexpr float kDegreesPerUnit = 0.35f;
+    RenderSettings s = editor_.render_settings();
+    s.sun_azimuth = std::fmod(s.sun_azimuth + dx * kDegreesPerUnit + 360.0f, 360.0f);
+    s.sun_elevation = std::clamp(s.sun_elevation - dy * kDegreesPerUnit, kLowestSun, 90.0f);
+    editor_.set_draft(editor_.document_with(s));
+}
+
+void RenderPage::use_sky_image(const std::filesystem::path& path) {
+    if (exporting_) throw InvalidArgument("The sky image cannot be changed while images are being made.");
+    renderer_.set_sky_image(read_hdr(path));
+    sky_path_ = path;
+    RenderSettings settings = editor_.render_settings();
+    settings.sky = SkyKind::Image;
+    editor_.apply(editor_.document_with(settings));
+}
+
 // What the picture is for and the way to get it stay in sight. Everything about how it looks scrolls below.
-void App::render_inspector() {
+void RenderPage::panel(Vec3i view_pixels) {
     constexpr float kResult = 260.0f, kLeastSettings = 160.0f;
     const bool wide = ImGui::GetContentRegionAvail().x > 2.0f * kResult;
     if (wide) ImGui::BeginChild("result", {kResult, 0.0f});
-    result_controls();
+    result_controls(view_pixels);
     if (wide) {
         ImGui::EndChild();
         ImGui::SameLine();
@@ -81,7 +175,7 @@ void App::render_inspector() {
     if (apart) ImGui::EndChild();
 }
 
-void App::result_controls() {
+void RenderPage::result_controls(Vec3i view_pixels) {
     ImGui::BeginDisabled(exporting_.has_value());
     const float tile = column_width(4);
     for (const OutputEntry& e : kOutputs) {
@@ -98,13 +192,13 @@ void App::result_controls() {
     }
     row_label("Quality");
     if (output_ == Output::Sprites) sprite_controls();
-    else size_controls();
+    else size_controls(view_pixels);
     if (output_ == Output::Turntable) turntable_controls();
     ImGui::EndDisabled();
     result_actions();
 }
 
-void App::size_controls() {
+void RenderPage::size_controls(Vec3i view_pixels) {
     const float arrow = ImGui::GetFrameHeight(), field = (ImGui::GetContentRegionAvail().x - kLabels - arrow - 2.0f * ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     for (const auto& [label, value] : {std::pair{"##width", &image_width_}, std::pair{"##height", &image_height_}}) {
         ImGui::SetNextItemWidth(field);
@@ -118,22 +212,22 @@ void App::size_controls() {
             image_width_ = e.width;
             image_height_ = e.height;
         }
-    if (ImGui::Selectable("Like the view") && view_texture_) {
+    if (ImGui::Selectable("Like the view") && view_pixels != Vec3i{}) {
         // Videos need even numbers.
-        image_width_ = std::clamp(view_texture_->desc().size.x / 2 * 2, 2, 8192);
-        image_height_ = std::clamp(view_texture_->desc().size.y / 2 * 2, 2, 8192);
+        image_width_ = std::clamp(view_pixels.x / 2 * 2, 2, 8192);
+        image_height_ = std::clamp(view_pixels.y / 2 * 2, 2, 8192);
     }
     ImGui::EndCombo();
 }
 
-void App::sprite_controls() {
+void RenderPage::sprite_controls() {
     ImGui::SetNextItemWidth(-kLabels);
     ImGui::SliderInt("Pixels", &sprite_size_, 8, 1024, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
     ImGui::SetNextItemWidth(-kLabels);
     ImGui::SliderInt("Sides", &sprite_directions_, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp);
 }
 
-void App::turntable_controls() {
+void RenderPage::turntable_controls() {
     const float half = row_width(2);
     int seconds = std::max(1, static_cast<int>(std::lround(turntable_seconds())));
     if (choice("Video", turntable_video_, {half, 0.0f})) {
@@ -148,7 +242,7 @@ void App::turntable_controls() {
     else if (ImGui::SliderInt("Seconds", &seconds, 1, 30, "%d", ImGuiSliderFlags_AlwaysClamp)) turntable_images_ = seconds * kVideoRate;
 }
 
-void App::result_actions() {
+void RenderPage::result_actions() {
     if (const auto& download = renderers_.download()) {
         const OfflineProgress now = download->progress();
         ImGui::Text("Downloading %s", download->name().c_str());
@@ -185,7 +279,7 @@ void App::result_actions() {
     result_estimate();
 }
 
-void App::result_estimate() {
+void RenderPage::result_estimate() {
     const int frames = last_frame(editor_.document()) + 1;
     if (output_ == Output::Animation && frames == 1) return ImGui::TextDisabled("Nothing is animated in this scene");
     const Vec3i size = output_ == Output::Sprites ? Vec3i{sprite_size_, sprite_size_, 1} : Vec3i{image_width_, image_height_, 1};
@@ -196,14 +290,14 @@ void App::result_estimate() {
     ImGui::TextDisabled("%s", text.c_str());
 }
 
-void App::look_controls() {
-    RenderSettings s = render_settings();
+void RenderPage::look_controls() {
+    RenderSettings s = editor_.render_settings();
     const auto track = [&](bool changed) {
-        if (changed) editor_.set_draft(document_with(s));
+        if (changed) editor_.set_draft(editor_.document_with(s));
         if (ImGui::IsItemDeactivatedAfterEdit()) editor_.commit_draft();
     };
     const auto once = [&](bool changed) {
-        if (changed) editor_.apply(document_with(s));
+        if (changed) editor_.apply(editor_.document_with(s));
     };
     const auto slider = [&](const char* label, float& value, float low, float high, ImGuiSliderFlags flags = 0) {
         ImGui::SetNextItemWidth(-kLabels);
@@ -254,7 +348,8 @@ void App::look_controls() {
         s.sky = static_cast<SkyKind>(sky);
         once(changed_sky);
         if (s.sky == SkyKind::Image) {
-            if (ImGui::Button(renderer_.has_sky_image() ? "Replace image..." : "Choose image...", {-1.0f, 0.0f})) load_dialog({"HDR image", "hdr"});
+            if (ImGui::Button(renderer_.has_sky_image() ? "Replace image..." : "Choose image...", {-1.0f, 0.0f}))
+                if (const auto path = host_.choose_open({"HDR image", "hdr"})) use_sky_image(*path);
             slider("Brightness##sky", s.image_intensity, 0.0f, 5.0f);
             slider("Turn", s.image_rotation, 0.0f, 1.0f);
         } else if (s.sky == SkyKind::Atmosphere) {
@@ -344,7 +439,7 @@ void App::look_controls() {
     end_groups();
 }
 
-void App::camera_controls() {
+void RenderPage::camera_controls() {
     int projection = static_cast<int>(view_.camera.projection);
     ImGui::SetNextItemWidth(-kLabels);
     if (ImGui::Combo("Projection", &projection, "Perspective\0Orthographic\0Isometric\0Panorama\0")) view_.camera.projection = static_cast<Projection>(projection);
@@ -352,16 +447,16 @@ void App::camera_controls() {
     for (int slot = 1; slot <= 10; ++slot) {
         const int id = slot % 10;
         if (slot % 5 != 1) ImGui::SameLine();
-        const bool filled = stored_view(id).has_value();
+        const bool filled = ViewControl::stored(editor_, id).has_value();
         if (choice((std::to_string(id) + "##view").c_str(), filled, {width, 0.0f})) {
-            if (ImGui::GetIO().KeyShift || !filled) store_view(id);
-            else recall_view(id);
+            if (ImGui::GetIO().KeyShift || !filled) view_.store(editor_, id);
+            else view_.recall(editor_, id);
         }
         ImGui::SetItemTooltip(filled ? "Go to this view. Shift+click replaces it" : "Store the current view here");
     }
 }
 
-void App::renderer_choice() {
+void RenderPage::renderer_choice() {
     ImGui::SetNextItemWidth(-kLabels);
     if (ImGui::BeginCombo("Renderer", engine_ ? engine_->name : "Voxeler")) {
         if (ImGui::IsWindowAppearing()) renderers_.look_again();
@@ -380,14 +475,11 @@ void App::renderer_choice() {
     if (!renderers_.can_remove(*engine_)) return;
     ImGui::SameLine();
     ImGui::BeginDisabled(downloading());
-    if (icon_button(Icon::Trash, "Remove this renderer", ImGui::GetContentRegionAvail().x)) {
-        const std::string text = std::string("Remove ") + engine_->name + " from this computer? It can be downloaded again.";
-        question_ = Question{"Remove renderer", text, "Remove", "Keep", [this, &engine = *engine_] { renderers_.remove(engine); }};
-    }
+    if (icon_button(Icon::Trash, "Remove this renderer", ImGui::GetContentRegionAvail().x)) unwanted_ = engine_;
     ImGui::EndDisabled();
 }
 
-void App::download_controls() {
+void RenderPage::download_controls() {
     if (!renderer_part(engine_->part)) return ImGui::TextWrapped("%s is not available for this system yet.", engine_->name);
     if (downloading()) return;
     uint64_t bytes = 0;
@@ -397,13 +489,85 @@ void App::download_controls() {
     ImGui::TextWrapped("%s %s", engine_->origin, engine_->limits);
 }
 
-void App::export_progress() {
+void RenderPage::export_progress() {
     const float done = exporting_->progress();
     ImGui::ProgressBar(done, {-1.0f, 0.0f});
     if (icon_choice(Icon::Stop, "Cancel", false, ImGui::GetContentRegionAvail().x)) return stop_export();
     std::string text = "Image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(exporting_->order().shots.size());
     if (done > 0.02f) text += ", " + duration_text(exporting_->spent() * (1.0 - done) / done) + " left";
     ImGui::TextDisabled("%s", text.c_str());
+}
+
+// Files
+
+void RenderPage::start_export(ImageOrder order) {
+    order.engine = engine_;
+    order.doc = editor_.document();
+    order.settings = editor_.render_settings();
+    order.denoise = denoise_;
+    order.sky_image = sky_path_;
+    exporting_.emplace(ImageExport::Tools{device_, host_, renderer_, live_, scene_, renderers_}, std::move(order));
+    made_.reset();
+}
+
+void RenderPage::stop_export() {
+    if (!exporting_) return;
+    exporting_.reset();
+    scene_.leave_picture();
+}
+
+void RenderPage::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}}); }
+
+void RenderPage::export_image() {
+    const auto path = choose_target(host_, path_, {"PNG image", "png"}, "render");
+    if (!path) return;
+    if (made_) {
+        // What is on screen, with the film as it is now.
+        const Vec3i size = made_->size();
+        return write_file(*path, png_bytes(size.x, size.y, pixels_of(device_, renderer_, *made_, editor_.render_settings(), denoise_)));
+    }
+    start_export({*path, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}});
+}
+
+void RenderPage::export_turntable() {
+    const bool transparent = editor_.render_settings().backdrop == Backdrop::Transparent;
+    if (turntable_video_ && transparent) throw InvalidArgument("A video cannot be transparent. Choose another backdrop, or save the turntable as images.");
+    if (turntable_video_ && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
+    const auto path = choose_target(host_, path_, turntable_video_ ? platform::FileType{"MP4 video", "mp4"} : platform::FileType{"Image folder", "png"}, "scene", "_turntable");
+    if (!path) return;
+    std::vector<Shot> shots(static_cast<size_t>(turntable_images_), {picture_camera(), editor_.frame()});
+    for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
+    ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
+    if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, kVideoRate});
+    start_export(std::move(job));
+}
+
+void RenderPage::export_animation() {
+    const auto path = choose_target(host_, path_, {"Image folder", "png"}, "scene", "_frames");
+    if (!path) return;
+    std::vector<Shot> shots;
+    for (int f = 0; f <= last_frame(editor_.document()); ++f) shots.push_back({picture_camera(), f});
+    start_export({*path, image_width_, image_height_, max_samples_, std::move(shots)});
+}
+
+// One row per direction, one column per animation frame.
+void RenderPage::export_sprites() {
+    const auto path = choose_target(host_, path_, {"Sprite sheet", "png"}, "scene", "_sprites");
+    if (!path) return;
+    Camera view = framed_animation(picture_camera(), editor_.document());
+    if (view.projection == Projection::Isometric) {
+        view.pitch = std::asin(1.0f / std::sqrt(3.0f));
+        view.yaw = (std::floor(view.yaw / (kTurn / 4.0f)) + 0.5f) * kTurn / 4.0f;
+    }
+    view.projection = Projection::Orthographic;
+    const int frames = last_frame(editor_.document()) + 1;
+    std::vector<Shot> shots;
+    for (int d = 0; d < sprite_directions_; ++d)
+        for (int f = 0; f < frames; ++f) {
+            shots.push_back({view, f});
+            shots.back().camera.yaw += kTurn * static_cast<float>(d) / static_cast<float>(sprite_directions_);
+        }
+    start_export({*path, sprite_size_, sprite_size_, max_samples_, std::move(shots), frames, true});
 }
 
 }  // namespace vxl

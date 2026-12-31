@@ -12,6 +12,7 @@
 #include "core/vox_io.hpp"
 #include "core/voxelize.hpp"
 #include "render/image_io.hpp"
+#include "save_target.hpp"
 
 namespace vxl {
 namespace {
@@ -40,20 +41,6 @@ Document read_scene(const std::filesystem::path& path) {
 
 std::vector<Quad> visible_faces(const Editor& editor) { return scene_mesh(editor.document(), editor.frame()); }
 
-// Fits the voxels of every frame, so nothing jumps or gets cut off.
-Camera framed_animation(const Camera& camera, const Document& doc) {
-    std::optional<Box> all;
-    for (int f = 0; f <= last_frame(doc); ++f)
-        for (const Instance& i : flatten(doc, f)) {
-            const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
-            const auto content = content_bounds(model);
-            if (!i.visible || !content) continue;
-            all = joined(all, world_box(i, model.size(), *content));
-        }
-    if (!all) throw InvalidArgument("there is nothing visible to export");
-    return framed(camera, to_float(all->lo), to_float(all->hi));
-}
-
 }  // namespace
 
 Document App::fresh_document() {
@@ -62,18 +49,9 @@ Document App::fresh_document() {
     return d;
 }
 
-void App::use_sky_image(const std::filesystem::path& path) {
-    if (exporting_) throw InvalidArgument("The sky image cannot be changed while images are being made.");
-    renderer_.set_sky_image(read_hdr(path));
-    sky_path_ = path;
-    RenderSettings settings = render_settings();
-    settings.sky = SkyKind::Image;
-    editor_.apply(document_with(settings));
-}
-
 void App::new_scene() {
     confirm_discard([this] {
-        stop_export();
+        page_.stop_export();
         editor_.load(fresh_document());
         path_.clear();
         frame_view();
@@ -83,7 +61,7 @@ void App::new_scene() {
 void App::open(const std::filesystem::path& path) {
     guarded([&] {
         Document doc = read_scene(path);
-        stop_export();
+        page_.stop_export();
         editor_.load(std::move(doc));
         path_ = path;
         remember_file(path);
@@ -142,13 +120,9 @@ bool App::save() {
 
 bool App::save_as() {
     guarded([&] {
-        if (const auto path = choose_target({"Voxel model", "vox"}, "untitled")) write_document(*path);
+        if (const auto path = choose_target(host_, path_, {"Voxel model", "vox"}, "untitled")) write_document(*path);
     });
     return !editor_.modified();
-}
-
-std::optional<std::filesystem::path> App::choose_target(const platform::FileType& type, const std::string& fallback_stem, const std::string& suffix) {
-    return host_.choose_save(type, (path_.empty() ? fallback_stem : to_utf8(path_.stem())) + suffix + "." + type.extension);
 }
 
 void App::load_dialog(const platform::FileType& type) {
@@ -166,7 +140,7 @@ void App::take_dropped() {
 void App::load_file(const std::filesystem::path& path) {
     const std::string e = extension_of(path);
     if (e == ".vox") confirm_discard([this, path] { open(path); });
-    else if (e == ".hdr") use_sky_image(path);
+    else if (e == ".hdr") page_.use_sky_image(path);
     else if (e == ".qb") import_voxels(read_qubicle(read_file(path)), path);
     else if (e == ".png" || e == ".xyz" || e == ".ply" || e == ".obj") {
         if (e == ".obj") mesh_size_ = usual_mesh_size(read_text(path));
@@ -252,11 +226,11 @@ void App::use_picture_palette(const Image& picture) {
 }
 
 void App::save_palette_image() {
-    if (const auto path = choose_target({"Palette image", "png"}, "palette")) write_image(*path, palette_image(editor_.document().palette));
+    if (const auto path = choose_target(host_, path_, {"Palette image", "png"}, "palette")) write_image(*path, palette_image(editor_.document().palette));
 }
 
 void App::save_palette_text() {
-    if (const auto path = choose_target({"GIMP palette", "gpl"}, "palette")) write_text(*path, gpl_text(editor_.document().palette));
+    if (const auto path = choose_target(host_, path_, {"GIMP palette", "gpl"}, "palette")) write_text(*path, gpl_text(editor_.document().palette));
 }
 
 void App::confirm_replace(std::span<const std::filesystem::path> files, std::function<void()> action) {
@@ -268,7 +242,7 @@ void App::confirm_replace(std::span<const std::filesystem::path> files, std::fun
 }
 
 void App::export_obj(const std::function<std::string(const std::string&)>& text) {
-    const auto path = choose_target({"Wavefront model", "obj"}, "untitled");
+    const auto path = choose_target(host_, path_, {"Wavefront model", "obj"}, "untitled");
     if (!path) return;
     std::filesystem::path material = *path, image = *path;
     material.replace_extension(".mtl");
@@ -291,16 +265,16 @@ void App::export_smooth_obj() {
 }
 
 void App::export_ply() {
-    if (const auto path = choose_target({"PLY model", "ply"}, "untitled")) write_text(*path, ply_text(visible_faces(editor_), editor_.document().palette));
+    if (const auto path = choose_target(host_, path_, {"PLY model", "ply"}, "untitled")) write_text(*path, ply_text(visible_faces(editor_), editor_.document().palette));
 }
 
 void App::export_gltf() {
-    if (const auto path = choose_target({"glTF model", "glb"}, "untitled")) write_file(*path, glb_bytes(visible_faces(editor_), editor_.document().palette, *editor_.document().materials));
+    if (const auto path = choose_target(host_, path_, {"glTF model", "glb"}, "untitled")) write_file(*path, glb_bytes(visible_faces(editor_), editor_.document().palette, *editor_.document().materials));
 }
 
 void App::export_game(GameWindow::Save format) {
     if (format == GameWindow::Save::None) return;
-    const auto path = format == GameWindow::Save::Glb ? choose_target({"glTF model", "glb"}, "untitled") : choose_target({"Wavefront model", "obj"}, "untitled");
+    const auto path = format == GameWindow::Save::Glb ? choose_target(host_, path_, {"glTF model", "glb"}, "untitled") : choose_target(host_, path_, {"Wavefront model", "obj"}, "untitled");
     if (!path) return;
     const GameTextures& t = games_.textures();
     const bool glows = !t.glow.pixels.empty();
@@ -328,82 +302,9 @@ void App::export_game(GameWindow::Save format) {
 
 void App::export_slices() {
     if (editor_.active_node() < 0) throw InvalidArgument("there is no model to export");
-    if (const auto path = choose_target({"PNG image", "png"}, "slices")) write_image(*path, slice_strip(editor_.model(), editor_.document().palette));
+    if (const auto path = choose_target(host_, path_, {"PNG image", "png"}, "slices")) write_image(*path, slice_strip(editor_.model(), editor_.document().palette));
 }
 
 // Scripts
-
-// Rendering to files
-
-void App::start_export(ImageOrder order) {
-    order.engine = engine_;
-    order.doc = editor_.document();
-    order.settings = render_settings();
-    order.denoise = denoise_;
-    order.sky_image = sky_path_;
-    exporting_.emplace(ImageExport::Tools{device_, host_, renderer_, live_, scene_, renderers_}, std::move(order));
-    playing_ = false;
-    made_.reset();
-}
-
-void App::stop_export() {
-    if (!exporting_) return;
-    exporting_.reset();
-    scene_.leave_picture();
-}
-
-void App::render_offline() { start_export({{}, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}}); }
-
-void App::export_image() {
-    const auto path = choose_target({"PNG image", "png"}, "render");
-    if (!path) return;
-    if (made_) {
-        // What is on screen, with the film as it is now.
-        const Vec3i size = made_->size();
-        return write_file(*path, png_bytes(size.x, size.y, pixels_of(device_, renderer_, *made_, render_settings(), denoise_)));
-    }
-    start_export({*path, image_width_, image_height_, max_samples_, {{picture_camera(), editor_.frame()}}});
-}
-
-void App::export_turntable() {
-    const bool transparent = render_settings().backdrop == Backdrop::Transparent;
-    if (turntable_video_ && transparent) throw InvalidArgument("A video cannot be transparent. Choose another backdrop, or save the turntable as images.");
-    if (turntable_video_ && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
-    const auto path = choose_target(turntable_video_ ? platform::FileType{"MP4 video", "mp4"} : platform::FileType{"Image folder", "png"}, "scene", "_turntable");
-    if (!path) return;
-    std::vector<Shot> shots(static_cast<size_t>(turntable_images_), {picture_camera(), editor_.frame()});
-    for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
-    ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
-    if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, kVideoRate});
-    start_export(std::move(job));
-}
-
-void App::export_animation() {
-    const auto path = choose_target({"Image folder", "png"}, "scene", "_frames");
-    if (!path) return;
-    std::vector<Shot> shots;
-    for (int f = 0; f <= last_frame(editor_.document()); ++f) shots.push_back({picture_camera(), f});
-    start_export({*path, image_width_, image_height_, max_samples_, std::move(shots)});
-}
-
-// One row per direction, one column per animation frame.
-void App::export_sprites() {
-    const auto path = choose_target({"Sprite sheet", "png"}, "scene", "_sprites");
-    if (!path) return;
-    Camera view = framed_animation(picture_camera(), editor_.document());
-    if (view.projection == Projection::Isometric) {
-        view.pitch = std::asin(1.0f / std::sqrt(3.0f));
-        view.yaw = (std::floor(view.yaw / (kTurn / 4.0f)) + 0.5f) * kTurn / 4.0f;
-    }
-    view.projection = Projection::Orthographic;
-    const int frames = last_frame(editor_.document()) + 1;
-    std::vector<Shot> shots;
-    for (int d = 0; d < sprite_directions_; ++d)
-        for (int f = 0; f < frames; ++f) {
-            shots.push_back({view, f});
-            shots.back().camera.yaw += kTurn * static_cast<float>(d) / static_cast<float>(sprite_directions_);
-        }
-    start_export({*path, sprite_size_, sprite_size_, max_samples_, std::move(shots), frames, true});
-}
 
 }  // namespace vxl

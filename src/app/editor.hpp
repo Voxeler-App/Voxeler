@@ -8,6 +8,7 @@
 #include "brushwork.hpp"
 #include "core/edit_ops.hpp"
 #include "core/history.hpp"
+#include "core/render_settings.hpp"
 #include "core/scene.hpp"
 #include "render/camera.hpp"
 #include "voxel_selection.hpp"
@@ -46,6 +47,9 @@ public:
     void commit_draft();
     void cancel_draft();
     void apply(Document doc);
+    // How pictures look, and the document when they look like this.
+    RenderSettings render_settings() const;
+    Document document_with(const RenderSettings& s) const;
     // While a stroke or another live edit is under way.
     bool editing() const { return stroke_ || draft_; }
 

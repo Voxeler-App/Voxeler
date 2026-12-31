@@ -16,10 +16,10 @@
 #include "core/import.hpp"
 #include "editor.hpp"
 #include "game_window.hpp"
-#include "image_export.hpp"
 #include "keys_dialog.hpp"
 #include "navigation.hpp"
 #include "render/renderer.hpp"
+#include "render_page.hpp"
 #include "script_panel.hpp"
 #include "shortcuts.hpp"
 #include "stamp_panel.hpp"
@@ -27,10 +27,6 @@
 
 namespace vxl {
 
-enum class Output { Image, Turntable, Animation, Sprites };
-inline constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
-inline constexpr float kLowestSun = -10.0f;  // degrees
-inline constexpr int kVideoRate = 30;        // images per second
 inline constexpr std::array kInterfaceSizes{75, 100, 125, 150, 175, 200};  // percent
 
 class App {
@@ -44,11 +40,11 @@ public:
     const Camera& camera() const { return view_.camera; }
     void open(const std::filesystem::path& path);
     const Editor& editor() const { return editor_; }
-    int render_samples() const { return exporting_ ? exporting_->samples() : live_.samples(); }
+    int render_samples() const { return page_.samples(); }
     const std::string& error() const { return error_; }
-    bool exporting() const { return exporting_.has_value(); }
+    bool exporting() const { return page_.exporting().has_value(); }
     bool preparing_game() const { return games_.busy(); }
-    bool downloading() const { return renderers_.download().has_value(); }
+    bool downloading() const { return page_.downloading(); }
     ImVec2 view_origin() const { return view_.origin(); }
     ImVec2 view_size() const { return view_.size(); }
 
@@ -95,20 +91,7 @@ private:
     void plane_controls();
     void animation_panel();
     void key_marks(int last) const;
-    void render_inspector();
-    void result_controls();
-    void renderer_choice();
-    void size_controls();
-    void sprite_controls();
-    void turntable_controls();
-    void result_actions();
-    void result_estimate();
-    void look_controls();
-    RenderSettings render_settings() const { return render_settings_from(editor_.document().render_objects); }
-    Document document_with(const RenderSettings& s) const;
-    void camera_controls();
-    void download_controls();
-    void export_progress();
+    void render_panel();
     // One dialog at a time, the first that is due. The others wait, and come back after it.
     struct Dialog {
         const char* name;
@@ -149,22 +132,13 @@ private:
     std::array<Arrow, 3> arrows_on(const Box& bounds) const;
     int hovered_axis(const std::array<Arrow, 3>& arrows) const;
     void set_mode(Mode mode);
-    // The camera of finished pictures.
-    Camera picture_camera() const;
-    void drag_sun(float dx, float dy);
-    void turn_view(double seconds);
     void draw_view();
     void draw_sculpt();
-    void draw_render();
-    void continue_export();
     void cancel_drag();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
     void frame_view();
     std::optional<Box> scene_box() const;
     void frame_object();
-    std::optional<Camera> stored_view(int slot) const;
-    void store_view(int slot);
-    void recall_view(int slot);
     void toggle_projection();
 
     // Files
@@ -178,7 +152,6 @@ private:
     void confirm_stop(std::function<void()> action);
     // Asks before files are replaced that the save dialog did not name.
     void confirm_replace(std::span<const std::filesystem::path> files, std::function<void()> action);
-    void use_sky_image(const std::filesystem::path& path);
     void new_scene();
     void open_dialog();
     bool save();
@@ -206,16 +179,6 @@ private:
     void export_gltf();
     void export_slices();
     void export_game(GameWindow::Save format);
-    std::optional<std::filesystem::path> choose_target(const platform::FileType& type, const std::string& fallback_stem, const std::string& suffix = {});
-
-    // Rendering to files
-    void export_image();
-    void export_turntable();
-    void export_animation();
-    void export_sprites();
-    void render_offline();
-    void start_export(ImageOrder order);
-    void stop_export();
     void update_title();
     void keep_layout();
     void load_interface_size();
@@ -291,26 +254,9 @@ private:
     std::optional<Box> selection_box_, selected_bounds_;
     int selection_box_for_ = -1, selected_bounds_for_ = -1;
 
-    LiveRender live_{device_, renderer_};
+    RenderPage page_{{device_, host_, editor_, view_, renderer_, scene_, path_}};
     bool refining_ = false;
-    int max_samples_ = 256;
-    bool denoise_ = true;
-    int image_width_ = 1920, image_height_ = 1080;
-    RendererStore renderers_{host_};
-    std::optional<ImageExport> exporting_;
-    const OfflineEngine* engine_ = nullptr;  // none for Voxeler's own
-    std::optional<Picture> made_;           // by another program, shown until the scene or view change
-    std::filesystem::path sky_path_;
     GameWindow games_{device_};
-    Output output_ = Output::Image;
-    int turntable_images_ = 4 * kVideoRate;
-    bool turntable_video_ = true;
-    double turntable_seconds() const { return static_cast<double>(turntable_images_) / kVideoRate; }
-    bool turning_ = false;  // the view shows the turntable
-    double turned_ = 0.0;   // turns
-    bool moving_sun_ = false;
-    int sprite_size_ = 64, sprite_directions_ = 4;
-
     StampPanel stamps_;
     ScriptPanel script_;
     std::set<std::string> hidden_panels_;

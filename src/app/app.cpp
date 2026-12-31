@@ -166,7 +166,7 @@ void App::quit() {
 
 void App::confirm_discard(std::function<void()> action) {
     const auto go_on = [this, action = std::move(action)] {
-        if (exporting_ && !exporting_->order().path.empty()) confirm_stop(action);
+        if (page_.exporting() && !page_.exporting()->order().path.empty()) confirm_stop(action);
         else action();
     };
     if (editor_.modified()) pending_ = go_on;
@@ -174,9 +174,17 @@ void App::confirm_discard(std::function<void()> action) {
 }
 
 void App::confirm_stop(std::function<void()> action) {
-    const size_t all = exporting_->order().shots.size();
-    const std::string text = all == 1 ? "The image is not finished yet." : std::to_string(exporting_->done()) + " of " + std::to_string(all) + " images are done.";
+    const size_t all = page_.exporting()->order().shots.size();
+    const std::string text = all == 1 ? "The image is not finished yet." : std::to_string(page_.exporting()->done()) + " of " + std::to_string(all) + " images are done.";
     question_ = Question{"Images are being made", text + " Stop now?", "Stop", "Go on", std::move(action)};
+}
+
+void App::render_panel() {
+    page_.panel(view_texture_ ? view_texture_->desc().size : Vec3i{});
+    const OfflineEngine* unwanted = page_.take_unwanted();
+    if (!unwanted) return;
+    const std::string text = std::string("Remove ") + unwanted->name + " from this computer? It can be downloaded again.";
+    question_ = Question{"Remove renderer", text, "Remove", "Keep", [this, unwanted] { page_.remove_renderer(*unwanted); }};
 }
 
 void App::update_title() {
@@ -201,33 +209,6 @@ void App::frame_object() {
     if (const auto b = editor_.selected_bounds()) view_.camera = framed(view_.camera, to_float(b->lo), to_float(b->hi));
 }
 
-std::optional<Camera> App::stored_view(int slot) const {
-    for (const CameraSlot& c : editor_.document().cameras)
-        if (c.id == slot) return camera_from(c.attributes);
-    return std::nullopt;
-}
-
-void App::store_view(int slot) {
-    Document doc = editor_.document();
-    auto it = std::find_if(doc.cameras.begin(), doc.cameras.end(), [&](const CameraSlot& c) { return c.id == slot; });
-    if (it == doc.cameras.end()) it = doc.cameras.insert(it, {slot, {}});
-    Camera view = view_.camera;
-    if (editor_.mode == Mode::Render) view.field_of_view = render_settings_from(doc.render_objects).field_of_view;
-    it->attributes = with_camera(it->attributes, view);
-    editor_.apply(std::move(doc));
-}
-
-void App::recall_view(int slot) {
-    const std::optional<Camera> view = stored_view(slot);
-    if (!view) return;
-    view_.camera = *view;
-    if (editor_.mode != Mode::Render) return;
-    RenderSettings settings = render_settings();
-    if (std::abs(settings.field_of_view - view->field_of_view) < 0.01f) return;
-    settings.field_of_view = view->field_of_view;
-    editor_.apply(document_with(settings));
-}
-
 void App::toggle_projection() { view_.camera.projection = view_.camera.projection == Projection::Perspective ? Projection::Orthographic : Projection::Perspective; }
 
 bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& window) {
@@ -239,12 +220,10 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
         play_time_ += info.seconds * static_cast<double>(frames_per_second_);
         editor_.set_frame(static_cast<int>(play_time_) % (last_frame(editor_.document()) + 1));
     }
-    turn_view(info.seconds);
-    if (exporting_) exporting_->add_time(info.seconds);
+    page_.begin_frame(info.seconds, info.gpu_time);
     take_dropped();
-    live_.begin_frame(info.seconds, info.gpu_time);
     ui_.begin_frame(info);
-    guarded([&] { renderers_.update_download(); });
+    guarded([&] { page_.update_download(); });
     guarded_ui([&] { menu_bar(); });
     const FreeSpace free = dock_space(editor_.mode);
     const auto panel = [&](const char* name, void (App::*content)()) {
@@ -253,7 +232,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
         ImGui::End();
     };
     if (editor_.mode == Mode::Render) {
-        panel(panels::kRender, &App::render_inspector);
+        panel(panels::kRender, &App::render_panel);
     } else {
         panel(panels::kTools, &App::sculpt_tools);
         panel(panels::kProperties, &App::properties_panel);
@@ -282,7 +261,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool tooltip_due = g.HoverItemDelayId != 0 && std::min(g.HoverItemDelayTimer, g.MouseStationaryTimer) < 0.2f;
     const bool message_due = !error_.empty() && error_ != told;
-    return playing_ || turning_ || (drag_ == Drag::View && view_.flying()) || refining_ || games_.busy() || tooltip_due || message_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
+    return playing_ || page_.turning() || (drag_ == Drag::View && view_.flying()) || refining_ || games_.busy() || tooltip_due || message_due || !g.InputEventsQueue.empty() || failures_ != device_.failures();
 }
 
 void App::load_interface_size() {
@@ -329,23 +308,27 @@ void App::send_all_again() {
     scene_.forget_all();
     shown_.reset();
     undrawn_.reset();
-    live_.forget_shown();
     renderer_.forget_all();
-    if (!sky_path_.empty()) renderer_.set_sky_image(read_hdr(sky_path_));
+    page_.send_again();
 }
 
 void App::draw_view() {
     refining_ = false;
     if (failures_ != device_.failures()) send_all_again();
     if (!view_texture_) return;
-    if (exporting_) return continue_export();
+    if (page_.exporting()) {
+        shown_.reset();
+        refining_ = page_.continue_export(view_texture_);
+        return;
+    }
     // What failed waits for a change, or its message would come back in every frame.
     const ViewState now{view_texture_.get(), editor_.mode, editor_.revision(), view_.camera};
     if (undrawn_ == now) return;
     undrawn_ = now;
     if (editor_.mode == Mode::Render) {
         if (!scene_.show_picture(editor_)) return;
-        draw_render();
+        shown_.reset();
+        refining_ = page_.draw(view_texture_);
     } else {
         draw_sculpt();
     }
@@ -364,34 +347,8 @@ void App::draw_sculpt() {
     const SculptShot shot{view_texture_.get(), editor_.revision(), view_.camera, options};
     if (shown_ == shot) return;
     shown_ = shot;
-    live_.forget_shown();
+    page_.forget_shown();
     renderer_.draw_edit_view(view_texture_, view_.camera, scene_.placement(), options);
-}
-
-void App::draw_render() {
-    shown_.reset();
-    const RenderSettings settings = render_settings();
-    Camera camera = picture_camera();
-    camera.yaw += kTurn * static_cast<float>(turned_);
-    if (made_ && renderer_.still_shows(*made_, camera, settings)) return live_.show_finished(view_texture_, *made_, settings, denoise_);
-    made_.reset();
-    const Vec3i size{std::max(1, static_cast<int>(view_.size().x)), std::max(1, static_cast<int>(view_.size().y)), 1};
-    refining_ = live_.show(view_texture_, size, camera, settings, max_samples_, denoise_);
-}
-
-void App::continue_export() {
-    try {
-        shown_.reset();
-        const bool finished = exporting_->advance(view_texture_);
-        // The news of another program bring the next frame.
-        refining_ = !exporting_->program();
-        if (!finished) return;
-        if (exporting_->order().path.empty()) made_ = exporting_->take_picture();
-        stop_export();
-    } catch (const std::exception&) {
-        stop_export();
-        throw;
-    }
 }
 
 void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
@@ -452,38 +409,13 @@ void App::set_mode(Mode mode) {
     if (mode == editor_.mode) return;
     cancel_drag();
     const auto change = [this, mode] {
-        stop_export();
+        page_.stop_export();
         editor_.mode = mode;
     };
     // What has only just begun is soon made again.
     constexpr double kWorthAsking = 5.0;
-    if (exporting_ && (exporting_->done() > 0 || exporting_->spent() > kWorthAsking)) confirm_stop(change);
+    if (const auto& job = page_.exporting(); job && (job->done() > 0 || job->spent() > kWorthAsking)) confirm_stop(change);
     else change();
-}
-
-Camera App::picture_camera() const {
-    Camera camera = view_.camera;
-    camera.field_of_view = render_settings().field_of_view;
-    return camera;
-}
-
-void App::turn_view(double seconds) {
-    turning_ = turning_ && editor_.mode == Mode::Render && output_ == Output::Turntable && !exporting_;
-    turned_ = turning_ ? std::fmod(turned_ + seconds / turntable_seconds(), 1.0) : 0.0;
-}
-
-Document App::document_with(const RenderSettings& s) const {
-    Document doc = editor_.document();
-    doc.render_objects = with_render_settings(doc.render_objects, s);
-    return doc;
-}
-
-void App::drag_sun(float dx, float dy) {
-    constexpr float kDegreesPerUnit = 0.35f;
-    RenderSettings s = render_settings();
-    s.sun_azimuth = std::fmod(s.sun_azimuth + dx * kDegreesPerUnit + 360.0f, 360.0f);
-    s.sun_elevation = std::clamp(s.sun_elevation - dy * kDegreesPerUnit, kLowestSun, 90.0f);
-    editor_.set_draft(document_with(s));
 }
 
 void App::cancel_drag() {
@@ -503,7 +435,7 @@ void App::press_left(const Ray& ray) {
     const bool selects = tool == Tool::SelectArea || tool == Tool::SelectRegion || tool == Tool::SelectColor;
     combine_ = io.KeyShift ? Combine::Add : (io.KeyAlt || io.KeyCtrl ? Combine::Subtract : Combine::Replace);
     if (editor_.mode == Mode::Render) {
-        if (moving_sun_ && !exporting_) drag_ = Drag::Sun;
+        if (page_.moves_sun()) drag_ = Drag::Sun;
         else drag_view(ViewControl::Motion::Orbit, ray);
     } else if (tool == Tool::Object) {
         press_object(ray);
@@ -585,7 +517,7 @@ void App::view_input(bool hovered) {
         }
         case Drag::Marquee: break;
         case Drag::Sun:
-            if (dx != 0.0f || dy != 0.0f) drag_sun(dx, dy);
+            if (dx != 0.0f || dy != 0.0f) page_.drag_sun(dx, dy);
             break;
         case Drag::NodesOnAxis: {
             const Vec3i axis = unit_axis(drag_axis_);
@@ -656,15 +588,7 @@ void App::view_overlay(bool on_cube) {
         draw->AddText({at.x + 1.0f, at.y + 1.0f}, IM_COL32(0, 0, 0, 160), text.c_str());
         draw->AddText(at, IM_COL32(235, 238, 244, 220), text.c_str());
     };
-    if (editor_.mode == Mode::Render) {
-        if (made_ && !exporting_) return note("Finished picture. It goes away when the view or the scene change");
-        if (exporting_ && exporting_->program()) {
-            const OfflineProgress& p = exporting_->program()->progress();
-            return note(std::string(exporting_->order().engine->name) + "  " + (p.status.empty() ? std::to_string(static_cast<int>(p.done * 100.0f)) + "%" : p.status));
-        }
-        note(std::to_string(render_samples()) + " / " + std::to_string(exporting_ ? exporting_->order().samples : max_samples_) + (exporting_ ? "  saving image " + std::to_string(exporting_->done() + 1) + " of " + std::to_string(exporting_->order().shots.size()) : ""));
-        return;
-    }
+    if (editor_.mode == Mode::Render) return note(page_.status());
     view_.draw_cube();
     const auto& active = editor_.active();
     if (!active) return;

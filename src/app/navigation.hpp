@@ -59,6 +59,11 @@ public:
     // Wheel and pinching.
     void scroll(const Ray& ray, const Editor& editor, bool hovered);
 
+    // The views that are kept in the scene, 0 to 9.
+    static std::optional<Camera> stored(const Editor& editor, int slot);
+    void store(Editor& editor, int slot) const;
+    void recall(Editor& editor, int slot);
+
     // True while the pointer is on it.
     bool use_cube(const Editor& editor, bool hovered);
     void draw_cube() const;
