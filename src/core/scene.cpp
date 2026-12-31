@@ -129,11 +129,14 @@ Added duplicate(const Document& doc, int node, int frame, Vec3i world_offset, bo
     const Vec3i offset = parent_transform(doc, node, frame).rotation.transposed() * world_offset;
     for (TransformKey& k : node_ref<TransformNode>(r.doc, r.node).keys) k.transform.translation = k.transform.translation + offset;
     parent_ref(r.doc, node).children.push_back(r.node);
+    r.doc = within_limits(std::move(r.doc));
     return r;
 }
 
 void shift(Document& doc, const Parents& parents, int node, int frame, Vec3i world_delta) {
-    const Vec3i delta = transform_above(doc, parents, node, frame).rotation.transposed() * world_delta;
+    // Still beyond the limits, but without an overflow.
+    constexpr Vec3i kFar = Vec3i{1, 1, 1} * (4 * kMaxPosition);
+    const Vec3i delta = transform_above(doc, parents, node, frame).rotation.transposed() * clamp(world_delta, -kFar, kFar);
     std::vector<TransformKey>& keys = node_ref<TransformNode>(doc, node).keys;
     Vec3i& translation = keys[latest(keys, frame)].transform.translation;
     translation = translation + delta;
@@ -150,7 +153,7 @@ std::optional<Box> bounds_of(const Document& doc, const Parents& parents, int no
 // Adds a key at the frame, equal to the one that counts there. Returns nullptr when there is one already.
 template <typename Key>
 Key* add_key(std::vector<Key>& keys, int frame) {
-    if (frame < 0) throw InvalidArgument("negative frame");
+    if (frame < 0 || frame > kMaxFrame) throw InvalidArgument("frame out of range: " + std::to_string(frame));
     const size_t before = latest(keys, frame);
     if (keys[before].frame == frame) return nullptr;
     Key key = keys[before];
@@ -181,6 +184,27 @@ int next_node_id(const Document& doc) { return doc.nodes.empty() ? 0 : doc.nodes
 bool is_hidden(const Dict& attributes) {
     const auto it = attributes.find("_hidden");
     return it != attributes.end() && it->second == "1";
+}
+
+std::optional<std::string> beyond_limits(const Document& doc) {
+    const auto problem = [&](const auto& self, int id, int64_t above, int depth) -> std::optional<std::string> {
+        const TransformNode& t = transform_node(doc, id);
+        int64_t distance = 0;
+        for (const TransformKey& k : t.keys)
+            for (int a = 0; a < 3; ++a) distance = std::max(distance, std::abs(int64_t{k.transform.translation[a]}));
+        if (above + distance > kMaxPosition) return "an object is too far away. Positions go up to " + std::to_string(kMaxPosition);
+        if (depth + 1 > kMaxDepth) return "the groups are nested too deeply";
+        if (const auto* group = std::get_if<GroupNode>(&doc.nodes.at(t.child)))
+            for (const int c : group->children)
+                if (auto below = self(self, c, above + distance, depth + 2)) return below;
+        return std::nullopt;
+    };
+    return problem(problem, kRootNode, 0, 0);
+}
+
+Document within_limits(Document doc) {
+    if (const auto problem = beyond_limits(doc)) throw SceneError(*problem);
+    return doc;
 }
 
 std::vector<Instance> flatten(const Document& doc, int frame) {
@@ -274,7 +298,7 @@ Document moved_nodes(const Document& doc, std::span<const int> nodes, int frame,
     const Parents parents = parents_of(doc);
     Document d = doc;
     for (const int n : nodes) shift(d, parents, n, frame, world_delta);
-    return d;
+    return within_limits(std::move(d));
 }
 
 Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i world_pivot) {
@@ -287,7 +311,7 @@ Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame
         const Transform world = compose(parent, own);
         own = compose(inverse(parent), {turn * world.rotation, turn * (world.translation - world_pivot) + world_pivot});
     }
-    return d;
+    return within_limits(std::move(d));
 }
 
 std::string node_name(const Document& doc, int id) {
@@ -366,14 +390,14 @@ Document with_resized_model(const Document& doc, int model, VoxelModel voxels, V
         if (!shape || std::any_of(shape->keys.begin(), shape->keys.end(), [&](const ModelKey& k) { return k.model != model; })) continue;
         for (TransformKey& k : t->keys) k.transform.translation = k.transform.translation + k.transform.rotation * shift;
     }
-    return d;
+    return within_limits(std::move(d));
 }
 
 Document with_transform(const Document& doc, int node, int frame, const Transform& transform) {
     Document d = doc;
     std::vector<TransformKey>& keys = node_ref<TransformNode>(d, node).keys;
     keys[latest(keys, frame)].transform = transform;
-    return d;
+    return within_limits(std::move(d));
 }
 
 Document with_transform_key(const Document& doc, int node, int frame) {
@@ -429,6 +453,7 @@ Added add_instance(const Document& doc, VoxelModel voxels, Vec3i world_translati
     r.doc.models.push_back(std::make_shared<VoxelModel>(std::move(voxels)));
     r.doc.nodes[r.node] = t;
     r.doc.nodes[r.node + 1] = ShapeNode{{}, {ModelKey{0, static_cast<int>(r.doc.models.size()) - 1, {}}}};
+    r.doc = within_limits(std::move(r.doc));
     return r;
 }
 
@@ -458,6 +483,7 @@ Added group_nodes(const Document& doc, std::span<const int> nodes) {
     t.child = r.node + 1;
     r.doc.nodes[r.node] = t;
     r.doc.nodes[r.node + 1] = GroupNode{{}, {nodes.begin(), nodes.end()}};
+    r.doc = within_limits(std::move(r.doc));
     return r;
 }
 
@@ -503,7 +529,7 @@ Document aligned_nodes(const Document& doc, std::span<const int> nodes, int fram
         // Shifting right rounds down, on both sides of zero.
         shift(out, parents, nodes[i], frame, unit_axis(axis) * (edge == Edge::Low ? low : (edge == Edge::High ? high : (low + high) >> 1)));
     }
-    return out;
+    return within_limits(std::move(out));
 }
 
 Document grounded_nodes(const Document& doc, std::span<const int> nodes, int frame) {
@@ -511,7 +537,7 @@ Document grounded_nodes(const Document& doc, std::span<const int> nodes, int fra
     Document out = doc;
     for (const int n : nodes)
         if (const auto b = bounds_of(doc, parents, n, frame)) shift(out, parents, n, frame, {0, 0, -b->lo.z});
-    return out;
+    return within_limits(std::move(out));
 }
 
 std::vector<int> parts_of(const Document& doc, std::span<const int> nodes) {

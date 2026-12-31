@@ -29,9 +29,8 @@ namespace vxl {
 namespace {
 
 constexpr size_t kMaxTotalBytes = size_t{1} << 31;
-constexpr int kMaxNodeDepth = 256;
-// Far beyond any real scene, and small enough that adding a few never overflows.
-constexpr int kMaxNodeId = 1 << 24, kMaxDistance = 1 << 24, kMaxFrame = 1 << 20;
+// Small enough that adding a few never overflows.
+constexpr int kMaxNodeId = 1 << 24;
 
 int parse_int(std::string_view text, std::string_view what, int low, int high) {
     int value = 0;
@@ -174,7 +173,7 @@ Vec3i parse_translation(const std::string& s) {
     Vec3i t;
     for (int a = 0; a < 3; ++a) {
         if (!(in >> part)) throw VoxFormatError("bad translation '" + s + "'");
-        t[a] = parse_int(part, "translation", -kMaxDistance, kMaxDistance);
+        t[a] = parse_int(part, "translation", -kMaxPosition, kMaxPosition);
     }
     return t;
 }
@@ -272,7 +271,8 @@ void read_node(Document& doc, Layers& layers, const Chunk& c) {
 }
 
 void validate_node(const Document& doc, int id, int depth, std::set<int>& seen) {
-    if (depth > kMaxNodeDepth) throw VoxFormatError("scene graph too deep");
+    // Tiles add two to large objects.
+    if (depth > kMaxDepth + 2) throw VoxFormatError("scene graph too deep");
     const auto it = doc.nodes.find(id);
     if (it == doc.nodes.end()) throw VoxFormatError("missing scene node " + std::to_string(id));
     if (!seen.insert(id).second) throw VoxFormatError("scene node used twice: " + std::to_string(id));
@@ -439,7 +439,9 @@ Document read_vox(std::span<const std::byte> bytes) {
     give_root_a_group(doc);
     doc.materials = std::make_shared<Materials>(std::move(materials));
     doc.extra_chunks = std::make_shared<std::vector<RawChunk>>(std::move(unknown));
-    return without_tiles(doc);
+    doc = without_tiles(doc);
+    if (const auto problem = beyond_limits(doc)) throw VoxFormatError(*problem);
+    return doc;
 }
 
 namespace {
@@ -491,10 +493,29 @@ void write_node(Writer& w, int id, const ShapeNode& s) {
     });
 }
 
+// Nodes keep their numbers, unless the reader would refuse one.
+Document with_low_ids(Document doc) {
+    if (next_node_id(doc) - 1 <= kMaxNodeId) return doc;
+    std::map<int, int> numbers;
+    for (const auto& [id, node] : doc.nodes) numbers.emplace(id, static_cast<int>(numbers.size()));
+    std::map<int, SceneNode> nodes;
+    for (auto& [id, node] : doc.nodes) {
+        if (auto* t = std::get_if<TransformNode>(&node)) t->child = numbers.at(t->child);
+        if (auto* g = std::get_if<GroupNode>(&node))
+            for (int& c : g->children) c = numbers.at(c);
+        nodes.emplace(numbers.at(id), std::move(node));
+    }
+    doc.nodes = std::move(nodes);
+    return doc;
+}
+
 }  // namespace
 
 std::vector<std::byte> write_vox(const Document& whole) {
-    const Document doc = with_tiles(whole);
+    const Document doc = with_low_ids(with_tiles(whole));
+    size_t bytes = 0;
+    for (const ModelPtr& m : doc.models) bytes += m->bytes();
+    if (bytes > kMaxTotalBytes) throw VoxFormatError("the scene is too large for a .vox file");
     Writer w;
     w.text("VOX ");
     w.i32(doc.version);

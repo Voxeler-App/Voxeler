@@ -359,7 +359,7 @@ Document with_scene(const Document& doc, const Document& other, const std::strin
         out.nodes[id + first_node] = std::move(copy);
     }
     std::get<GroupNode>(out.nodes.at(transform_node(out, kRootNode).child)).children.push_back(kRootNode + first_node);
-    return with_name(out, kRootNode + first_node, name);
+    return within_limits(with_name(out, kRootNode + first_node, name));
 }
 
 }  // namespace vxl

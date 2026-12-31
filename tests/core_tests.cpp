@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <random>
 #include <set>
 #include <tuple>
@@ -11,6 +12,7 @@
 #include "core/edges.hpp"
 #include "core/edit_ops.hpp"
 #include "core/history.hpp"
+#include "core/import.hpp"
 #include "core/material.hpp"
 #include "core/mesh.hpp"
 #include "core/parallel.hpp"
@@ -617,11 +619,68 @@ TEST_CASE("the reader drops what the scene does not reach and gives the root a g
     CHECK(flatten(read, 0)[0].transform.translation == Vec3i{5, 6, 7});
     CHECK(same_content(read, read_vox(write_vox(read))));
 
-    const Document distant = with_transform(d, 2, 0, {{}, {1 << 25, 0, 0}});
-    CHECK_THROWS_AS(read_vox(write_vox(distant)), VoxFormatError);
-    Document high = d;
-    high.nodes[1 << 25] = GroupNode{};
-    CHECK_THROWS_AS(read_vox(write_vox(high)), VoxFormatError);
+    std::vector<std::byte> bytes = write_vox(d);
+    constexpr std::string_view kShape = "nSHP";
+    const auto shape = std::search(bytes.begin(), bytes.end(), kShape.begin(), kShape.end(), [](std::byte b, char c) { return std::to_integer<char>(b) == c; });
+    REQUIRE(shape != bytes.end());
+    shape[15] = std::byte{2};
+    CHECK_THROWS_WITH_AS(read_vox(bytes), "node id out of range: 33554435", VoxFormatError);
+}
+
+TEST_CASE("positions of nested groups in a file may not add up too far") {
+    const auto nested = [](int groups, Vec3i each) {
+        Document d = with_model(new_document({1, 1, 1}), 0, solid({1, 1, 1}, 1));
+        std::vector<int> nodes{2};
+        for (int i = 0; i < groups; ++i) {
+            Added g = group_nodes(d, std::array{nodes.back()});
+            d = std::move(g.doc);
+            nodes.push_back(g.node);
+        }
+        for (int i = 1; i <= groups; ++i) std::get<TransformNode>(d.nodes.at(nodes[static_cast<size_t>(i)])).keys[0].transform.translation = each;
+        return d;
+    };
+    const Document near = nested(16, {0, 0, -kMaxPosition / 16});
+    CHECK(same_content(read_vox(write_vox(near)), near));
+    CHECK_THROWS_AS(read_vox(write_vox(nested(17, {0, 0, -kMaxPosition / 16}))), VoxFormatError);
+    CHECK_THROWS_AS(read_vox(write_vox(nested(120, {kMaxPosition, 0, 0}))), VoxFormatError);
+}
+
+TEST_CASE("whatever an edit makes can be saved and opened again") {
+    const auto comes_back = [](const Document& d) { return same_content(read_vox(write_vox(d)), d); };
+    const Document small = with_model(new_document({1, 1, 1}), 0, solid({1, 1, 1}, 1)), large = with_model(small, 0, solid({300, 1, 1}, 1));
+    for (const Document& d : {small, large}) {
+        const Document far = moved_nodes(d, std::array{2}, 0, {-kMaxPosition, kMaxPosition, 0});
+        CHECK(comes_back(far));
+        CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {0, 1, 0}), SceneError);
+        CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 0}), SceneError);
+        CHECK_THROWS_AS(turned_nodes(far, std::array{2}, 0, quarter_turn(2), {kMaxPosition, 0, 0}), SceneError);
+        CHECK_THROWS_AS(add_instance(d, VoxelModel({1, 1, 1}), {0, 0, kMaxPosition + 1}), SceneError);
+        CHECK_THROWS_AS(duplicate_linked(far, 2, 0, {0, 1, 0}), SceneError);
+        const Added outside = group_nodes(far, std::array{2});
+        CHECK_THROWS_AS(moved_nodes(outside.doc, std::array{outside.node}, 0, {0, 1, 0}), SceneError);
+
+        Document deep = d;
+        int node = 2, groups = 0;
+        try {
+            for (; groups < 200; ++groups) {
+                Added g = group_nodes(deep, std::array{node});
+                deep = std::move(g.doc);
+                node = g.node;
+            }
+        } catch (const SceneError&) {
+        }
+        CHECK(groups == 126);
+        CHECK(comes_back(deep));
+        CHECK_THROWS_AS(with_scene(d, deep, "deep"), SceneError);
+    }
+    CHECK_THROWS_AS(with_transform_key(small, 2, kMaxFrame + 1), InvalidArgument);
+
+    Document high = small;
+    high.nodes[1 << 24] = high.nodes.at(3);
+    std::get<TransformNode>(high.nodes.at(2)).child = 1 << 24;
+    high.nodes.erase(3);
+    CHECK(comes_back(high));
+    CHECK(flatten(read_vox(write_vox(add_instance(high, VoxelModel({2, 2, 2}), {5, 6, 7}).doc)), 0) == flatten(add_instance(small, VoxelModel({2, 2, 2}), {5, 6, 7}).doc, 0));
 }
 
 TEST_CASE("tags are added, renamed, joined and removed") {
