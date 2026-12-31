@@ -1,0 +1,37 @@
+# What is saved is the scene as it was at the start. Work can go on meanwhile.
+size 1280 1600
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+size 460 1800
+press Render
+press Sampling
+set Samples = 64
+set ##width = 96
+set ##height = 64
+press Turntable
+press Images
+set Count = 40
+dialog wanted.png
+press Save turn...
+finish_export
+
+dialog turn.png
+press Save turn...
+frames 2
+expect exporting yes
+exists turn/0000.png
+missing turn/0039.png
+chord Command+Z
+expect undo no
+press Night
+expect exporting yes
+finish_export
+expect error no
+same turn/0000.png wanted/0000.png
+same turn/0039.png wanted/0039.png
+
+# The page shows the scene as it is now.
+dialog after.png
+press Save turn...
+finish_export
+different after/0039.png wanted/0039.png

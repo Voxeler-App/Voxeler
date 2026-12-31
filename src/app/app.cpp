@@ -301,17 +301,17 @@ void App::keep_layout() {
     host_.save_setting("layout", saved_layout());
 }
 
-std::vector<App::Placed> App::placed(std::span<const Instance> instances) const {
+std::vector<App::Placed> App::placed(const Document& doc, std::span<const Instance> instances) {
     std::vector<Placed> out;
     for (const Instance& i : instances)
-        if (i.visible) out.push_back({i, editor_.document().models[static_cast<size_t>(i.model)]});
+        if (i.visible) out.push_back({i, doc.models[static_cast<size_t>(i.model)]});
     return out;
 }
 
-void App::show_palette() {
-    if (shown_palette_ == editor_.document().palette) return;
-    shown_palette_ = editor_.document().palette;
-    renderer_.set_palette(*shown_palette_);
+void App::show_palette(const Palette& palette) {
+    if (shown_palette_ == palette) return;
+    shown_palette_ = palette;
+    renderer_.set_palette(palette);
 }
 
 // A failure of the graphics device leaves nothing to rely on there.
@@ -341,7 +341,10 @@ void App::draw_view() {
     if (undrawn_ == now) return;
     undrawn_ = now;
     if (editor_.mode == Mode::Render) {
-        sync_scene();
+        if (scene_revision_ != editor_.revision()) {
+            scene_revision_ = editor_.revision();
+            sync_scene(editor_.document(), editor_.frame());
+        }
         if (!scene_ready_) return;
         draw_render();
     } else {
@@ -357,11 +360,11 @@ void App::sync_objects() {
     // Recorded first, so a scene that cannot be shown reports its error once.
     objects_revision_ = editor_.revision();
     const Document& doc = editor_.document();
-    show_palette();
+    show_palette(doc.palette);
     const auto& active = editor_.active();
     placement_ = active ? Placement{instance_bounds(doc, *active), active->transform.rotation} : Placement{};
     renderer_.set_model(active && active->visible ? doc.models[static_cast<size_t>(active->model)] : nullptr, editor_.selection());
-    std::vector<Placed> others = placed(editor_.others());
+    std::vector<Placed> others = placed(doc, editor_.others());
     if (others == shown_others_) return;
     shown_others_ = std::move(others);
     renderer_.set_surroundings(brickmap_of_instances(doc, editor_.others()));
@@ -382,13 +385,10 @@ void App::draw_sculpt() {
     renderer_.draw_edit_view(view_texture_, camera_, placement_, options);
 }
 
-void App::sync_scene() {
-    if (scene_revision_ == editor_.revision()) return;
-    scene_revision_ = editor_.revision();
-    const Document& doc = editor_.document();
-    show_palette();
-    const std::vector<Instance> instances = flatten(doc, editor_.frame());
-    TracedScene now{placed(instances), doc.materials};
+void App::sync_scene(const Document& doc, int frame) {
+    show_palette(doc.palette);
+    const std::vector<Instance> instances = flatten(doc, frame);
+    TracedScene now{placed(doc, instances), doc.materials};
     if (now == shown_scene_) return;
     const bool same_voxels = scene_ready_ && shown_scene_ && shown_scene_->objects == now.objects;
     shown_scene_ = std::move(now);
@@ -412,10 +412,8 @@ void App::draw_render() {
 void App::continue_export() {
     try {
         shown_.reset();
-        sync_scene();
-        RenderSettings settings = render_settings_from(editor_.document().render_objects);
-        if (exporting_->transparent) settings.backdrop = Backdrop::Transparent;
-        if (exporting_->engine ? render_shot(settings) : trace_shot(settings)) finish_shot(settings);
+        sync_scene(exporting_->doc, exporting_->shots[exporting_->done].frame);
+        if (exporting_->engine ? render_shot() : trace_shot()) finish_shot();
         // The news of another program bring the next frame.
         refining_ = !offline_;
     } catch (const std::exception&) {
@@ -424,30 +422,27 @@ void App::continue_export() {
     }
 }
 
-bool App::trace_shot(const RenderSettings& settings) {
+bool App::trace_shot() {
     ImageExport& job = *exporting_;
     if (job.picture.size() != Vec3i{job.width, job.height, 1}) job.picture = renderer_.create_picture(job.width, job.height);
-    Camera view = job.shots[job.done].camera;
-    view.field_of_view = settings.field_of_view;
-    live_.advance(view_texture_, job.picture, view, settings, job.samples, denoise_);
+    live_.advance(view_texture_, job.picture, job.shots[job.done].camera, job.settings, job.samples, job.denoise);
     return job.picture.samples() >= job.samples;
 }
 
-bool App::render_shot(const RenderSettings& settings) {
+bool App::render_shot() {
     ImageExport& job = *exporting_;
-    Camera view = job.shots[job.done].camera;
-    view.field_of_view = settings.field_of_view;
+    const auto& [camera, frame] = job.shots[job.done];
     if (!offline_) {
         const auto renderers = renderers_with(*job.engine);
         if (!renderers) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
-        const std::optional<SkyImage> sky = settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
-        const OfflineScene scene = offline_scene(editor_.document(), editor_.frame(), {view, job.width, job.height, job.samples, denoise_}, settings, sky);
+        const std::optional<SkyImage> sky = job.settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
+        const OfflineScene scene = offline_scene(job.doc, frame, {camera, job.width, job.height, job.samples, job.denoise}, job.settings, sky);
         offline_.emplace(host_, job.engine->name, [&](const std::filesystem::path& folder) { return write_job(*job.engine, scene, folder, *renderers); });
     }
     if (!offline_->update()) return false;
     const LightImage light = read_light(offline_->folder(), job.width, job.height);
     offline_.reset();
-    job.picture = renderer_.picture_of(before_backdrop(light, settings), view, settings);
+    job.picture = renderer_.picture_of(before_backdrop(light, job.settings), camera, job.settings);
     return true;
 }
 

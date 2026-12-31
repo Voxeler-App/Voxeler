@@ -67,8 +67,11 @@ private:
         std::vector<Shot> shots;
         int columns = 0;  // shots per row when they share one image
         bool transparent = false;
+        // As they were at the start, so that work can go on meanwhile.
+        Document doc{};
+        RenderSettings settings{};
+        bool denoise = true;
         size_t done = 0;
-        int frame_before = 0;
         Image sheet{};
         Picture picture{};
         const OfflineEngine* engine = nullptr;  // none for Voxeler's own
@@ -191,11 +194,11 @@ private:
     void draw_sculpt();
     void draw_render();
     void sync_objects();
-    void sync_scene();
+    void sync_scene(const Document& doc, int frame);
     void continue_export();
     // These return true when the picture is finished.
-    bool trace_shot(const RenderSettings& settings);
-    bool render_shot(const RenderSettings& settings);
+    bool trace_shot();
+    bool render_shot();
     void cancel_drag();
     bool arranging() const { return editor_.mode == Mode::Sculpt && editor_.brush.tool == Tool::Object; }
     ImVec2 to_view(ImVec2 screen) const;
@@ -258,7 +261,7 @@ private:
     void update_download();
     void remove_renderer(const OfflineEngine& engine);
     void start_export(ImageExport job);
-    void finish_shot(const RenderSettings& settings);
+    void finish_shot();
     void stop_export();
     void update_title();
     void keep_layout();
@@ -329,10 +332,10 @@ private:
         std::shared_ptr<const Materials> materials;
         friend bool operator==(const TracedScene& a, const TracedScene& b) { return a.objects == b.objects && (a.materials == b.materials || *a.materials == *b.materials); }
     };
-    std::vector<Placed> placed(std::span<const Instance> instances) const;
+    static std::vector<Placed> placed(const Document& doc, std::span<const Instance> instances);
     void send_all_again();
     int failures_ = 0;  // of the device, dealt with
-    void show_palette();
+    void show_palette(const Palette& palette);
     int objects_revision_ = -1, scene_revision_ = -1;
     std::optional<std::vector<Placed>> shown_others_;
     std::optional<TracedScene> shown_scene_;

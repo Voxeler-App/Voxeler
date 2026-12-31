@@ -71,6 +71,7 @@ Document App::fresh_document() {
 }
 
 void App::use_sky_image(const std::filesystem::path& path) {
+    if (exporting_) throw InvalidArgument("The sky image cannot be changed while images are being made.");
     renderer_.set_sky_image(read_hdr(path));
     sky_path_ = path;
     Document doc = editor_.document();
@@ -378,21 +379,23 @@ void App::start_export(ImageExport job) {
     playing_ = false;
     made_.reset();
     job.engine = engine_;
-    job.frame_before = editor_.frame();
-    editor_.set_frame(job.shots.front().frame);
+    job.doc = editor_.document();
+    job.settings = render_settings_from(job.doc.render_objects);
+    if (job.transparent) job.settings.backdrop = Backdrop::Transparent;
+    job.denoise = denoise_;
     exporting_ = std::move(job);
     // So that what is wrong with the scene stops the export.
-    if (!scene_ready_) scene_revision_ = -1, shown_scene_.reset();
+    if (!scene_ready_) shown_scene_.reset();
 }
 
 void App::stop_export() {
     if (!exporting_) return;
-    editor_.set_frame(exporting_->frame_before);
     offline_.reset();
     exporting_.reset();
+    scene_revision_ = -1;
 }
 
-void App::finish_shot(const RenderSettings& settings) {
+void App::finish_shot() {
     ImageExport& job = *exporting_;
     if (job.path.empty()) {
         Picture picture = std::move(job.picture);
@@ -401,7 +404,7 @@ void App::finish_shot(const RenderSettings& settings) {
         return;
     }
     const auto target = device_.create_texture({{job.width, job.height, 1}, gpu::Format::RGBA8, false, true});
-    renderer_.draw_picture(target, job.picture, settings, denoise_, Transparency::Keep);
+    renderer_.draw_picture(target, job.picture, job.settings, job.denoise, Transparency::Keep);
     const std::vector<std::byte> pixels = device_.read_back(target);
     if (job.video) {
         job.video->add(pixels);
@@ -414,10 +417,7 @@ void App::finish_shot(const RenderSettings& settings) {
     } else {
         write_file(job.shots.size() == 1 ? job.path : job.path / numbered(job.done), png_bytes(job.width, job.height, pixels));
     }
-    if (++job.done < job.shots.size()) {
-        editor_.set_frame(job.shots[job.done].frame);
-        return;
-    }
+    if (++job.done < job.shots.size()) return;
     if (job.video) job.video->finish();
     if (job.columns > 0) write_image(job.path, job.sheet);
     stop_export();
