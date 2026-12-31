@@ -104,7 +104,7 @@ App::App(gpu::Device& device, platform::Host& host)
         if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
     });
     editor_.brush.color = 82;
-    use_script(script_library().front().name, script_library().front().source);
+    script_.use(editor_, script_library().front().name, script_library().front().source);
     frame_view();
     update_title();
 }
@@ -265,7 +265,7 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     }
     guarded_ui([&] { view_panel(free.origin, free.size, info.scale); });
     if (!ImGui::GetIO().WantTextInput) guarded([&] { shortcuts(); });
-    guarded_ui([&] { script_window(); });
+    guarded_ui([&] { script_.window(editor_, host_); });
     guarded([&] { games_.keep_up(); });
     dialogs();
     const std::string told = error_;

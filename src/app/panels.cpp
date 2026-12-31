@@ -119,7 +119,7 @@ void App::menu_bar() {
         if (ImGui::MenuItem("Deselect##edit", keys(Command::Deselect), false, selected)) editor_.clear_selection();
         if (ImGui::MenuItem("Invert selection", keys(Command::Invert), false, editor_.mode == Mode::Sculpt && editor_.active_node() >= 0)) invert_selection();
         ImGui::Separator();
-        if (ImGui::MenuItem("Shortcuts...")) choosing_keys_ = true;
+        if (ImGui::MenuItem("Shortcuts...")) keys_dialog_.open();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
@@ -239,11 +239,11 @@ void App::sculpt_tools() {
     }
     if (b.tool == Tool::Stamp || (draws && b.fill == Fill::Pattern)) {
         next_group();
-        stamp_controls();
+        stamps_.controls(editor_, host_);
     }
     if (is_brush(b.tool) && b.action == Action::Script) {
         next_group();
-        script_controls();
+        if (script_.controls(editor_)) load_dialog({"Voxeler script", "vxscript"});
     }
 
     next_group();
@@ -356,7 +356,7 @@ std::optional<App::Dialog> App::due_dialog() const {
     if (pending_) return Dialog{"Unsaved changes", &App::unsaved_dialog};
     if (question_) return Dialog{question_->title, &App::question_dialog};
     if (importing_) return Dialog{"Add file", &App::import_dialog};
-    if (choosing_keys_) return Dialog{"Shortcuts", &App::keys_dialog};
+    if (keys_dialog_.is_open()) return Dialog{"Shortcuts", &App::keys_dialog};
     if (games_.is_open()) return Dialog{"For games", &App::games_dialog};
     return std::nullopt;
 }
@@ -408,6 +408,7 @@ void App::question_dialog() {
     if (yes) action();
 }
 
+void App::keys_dialog() { keys_dialog_.draw(keys_, host_); }
 void App::games_dialog() { export_game(games_.draw(ui_)); }
 
 void App::recovery_dialog() {
@@ -423,59 +424,6 @@ void App::recovery_dialog() {
         ImGui::CloseCurrentPopup();
         guarded([&] { backup_.discard(); });
     }
-}
-
-void App::keys_dialog() {
-    constexpr float kColumn = 300.0f, kKeys = 130.0f;
-    const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    const bool waiting = keys_for_.has_value(), escape = ImGui::IsKeyPressed(ImGuiKey_Escape);
-    if (waiting) take_keys();
-    if (ImGui::BeginChild("commands", {std::min(3.0f * kColumn + 60.0f, screen.x * 0.9f), std::min(600.0f, screen.y * 0.75f)}) && begin_groups(kColumn)) {
-        const char* section = "";
-        for (int i = 0; i < static_cast<int>(Command::Count); ++i) {
-            const Command command = static_cast<Command>(i);
-            const CommandInfo& info = info_of(command);
-            if (command == Command::New || command == Command::Add || command == Command::MoveObjects) next_group();
-            if (std::string(section) != info.section) ImGui::SeparatorText(section = info.section);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(info.name);
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - kKeys);
-            const bool chosen = keys_for_ == command;
-            if (choice(((chosen ? "Press keys" : keys_.text(command)) + "##" + info.name).c_str(), chosen, {kKeys, 0.0f})) {
-                keys_for_ = command;
-                keys_note_.clear();
-            }
-        }
-        end_groups();
-    }
-    ImGui::EndChild();
-    ImGui::TextDisabled("%s", !keys_note_.empty() ? keys_note_.c_str() : (keys_for_ ? "Backspace leaves it without keys, Escape cancels" : "Click one to change it"));
-    if (ImGui::Button("Reset all", {120.0f, 0.0f})) {
-        keys_.reset();
-        keys_for_.reset();
-        keys_note_ = "All as they were at first";
-        guarded([&] { host_.save_setting("shortcuts", keys_.saved()); });
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Close", {120.0f, 0.0f}) || (escape && !waiting)) {
-        choosing_keys_ = false;
-        keys_for_.reset();
-        keys_note_.clear();
-        ImGui::CloseCurrentPopup();
-    }
-}
-
-void App::take_keys() {
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) return keys_for_.reset();
-    ImGuiKeyChord chord = ImGuiKey_None;
-    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
-        if (is_free_key(static_cast<ImGuiKey>(k)) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false)) chord = k | ImGui::GetIO().KeyMods;
-    if (chord == ImGuiKey_None && !ImGui::IsKeyPressed(ImGuiKey_Backspace)) return;
-    const Command command = *keys_for_;
-    keys_for_.reset();
-    for (const Command lost : keys_.set(command, chord)) keys_note_ += (keys_note_.empty() ? "Taken from: " : ", ") + std::string(info_of(lost).name);
-    guarded([&] { host_.save_setting("shortcuts", keys_.saved()); });
 }
 
 void App::import_dialog() {

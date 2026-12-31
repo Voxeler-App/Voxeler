@@ -17,9 +17,12 @@
 #include "editor.hpp"
 #include "game_window.hpp"
 #include "image_export.hpp"
+#include "keys_dialog.hpp"
 #include "navigation.hpp"
 #include "render/renderer.hpp"
+#include "script_panel.hpp"
 #include "shortcuts.hpp"
+#include "stamp_panel.hpp"
 #include "ui_backend.hpp"
 
 namespace vxl {
@@ -29,11 +32,6 @@ inline constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
 inline constexpr float kLowestSun = -10.0f;  // degrees
 inline constexpr int kVideoRate = 30;        // images per second
 inline constexpr std::array kInterfaceSizes{75, 100, 125, 150, 175, 200};  // percent
-
-struct StampFace {
-    std::array<ImVec2, 4> corners;
-    ImU32 color = 0;
-};
 
 class App {
 public:
@@ -68,11 +66,6 @@ private:
     void take_brush();
     void toggle_moving();
     void choose_action(Action action);
-    void stamp_controls();
-    void flat_stamp_controls();
-    void solid_stamp_controls();
-    void script_controls();
-    void script_window();
     void color_panel();
     void color_picker(float width);
     void color_details();
@@ -133,7 +126,6 @@ private:
     void run(Command command);
     void object_keys();
     void keys_dialog();
-    void take_keys();
 
     // View
     void view_panel(ImVec2 origin, ImVec2 size, float scale);
@@ -201,7 +193,6 @@ private:
     void import_mesh(const std::filesystem::path& path);
     void add_document(const Document& doc, const std::filesystem::path& path);
     void add_vox_dialog();
-    void open_pattern(const std::filesystem::path& path);
     void open_palette(const platform::FileType& type);
     void apply_palette(const Palette& palette);
     void use_picture_palette(const Image& picture);
@@ -215,9 +206,6 @@ private:
     void export_gltf();
     void export_slices();
     void export_game(GameWindow::Save format);
-    void use_script(const std::string& name, const std::string& source);
-    void compile_current_script();
-    void save_script();
     std::optional<std::filesystem::path> choose_target(const platform::FileType& type, const std::string& fallback_stem, const std::string& suffix = {});
 
     // Rendering to files
@@ -251,9 +239,7 @@ private:
     std::string title_;
     float interface_size_ = 1.0f;
     Shortcuts keys_;
-    bool choosing_keys_ = false;
-    std::optional<Command> keys_for_;  // waits for its new keys
-    std::string keys_note_;
+    KeysDialog keys_dialog_;
     bool color_first_ = true;  // before the animation, at the start and when shown again
     int cursor_ = 0;
     bool finished_ = false;
@@ -325,16 +311,8 @@ private:
     bool moving_sun_ = false;
     int sprite_size_ = 64, sprite_directions_ = 4;
 
-    struct StampPicture {
-        ModelPtr pattern;
-        Palette palette{};
-        float width = 0.0f;
-        std::vector<StampFace> faces;
-    };
-    StampPicture stamp_picture_;
-    std::string script_name_, script_source_, script_error_;
-    bool script_open_ = false;
-    int script_frames_ = 8;
+    StampPanel stamps_;
+    ScriptPanel script_;
     std::set<std::string> hidden_panels_;
     std::array<int, 3> repeat_{2, 1, 1};
     int reach_ = 1;  // of the edge tools
@@ -348,7 +326,6 @@ private:
     double play_time_ = 0.0;
     float frames_per_second_ = 8.0f;
     Tool last_brush_ = Tool::Pen;
-    uint8_t drawing_value_ = 1;  // what the current drag draws on the flat stamp
     std::map<int, std::string> labels_;
     int labels_revision_ = -1;
     std::array<char, 128> tag_name_{};  // being typed

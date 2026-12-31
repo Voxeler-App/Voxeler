@@ -174,7 +174,7 @@ void App::load_file(const std::filesystem::path& path) {
     }
     else if (e == ".gpl" || e == ".pal" || e == ".hex") apply_palette(palette_from_text(editor_.document().palette, read_small_text(path)));
     else if (e == ".vxscript") {
-        use_script(to_utf8(path.stem()), read_small_text(path));
+        script_.use(editor_, to_utf8(path.stem()), read_small_text(path));
         set_mode(Mode::Sculpt);
         choose_action(Action::Script);
     }
@@ -230,17 +230,6 @@ void App::import_mesh(const std::filesystem::path& path) {
 
 void App::add_vox_dialog() {
     if (const auto path = host_.choose_open({"Voxel model", "vox"})) add_document(read_scene(*path), *path);
-}
-
-// The first model of a file, in the closest colors of the current palette.
-void App::open_pattern(const std::filesystem::path& path) {
-    const Document other = read_vox(read_file(path));
-    std::array<uint8_t, 256> map{};
-    const std::array<bool, 256> used = used_colors(other);
-    for (size_t i = 1; i < 256; ++i)
-        if (used[i]) map[i] = nearest_color(editor_.document().palette, other.palette[i]);
-    editor_.brush.pattern = std::make_shared<VoxelModel>(fitted(remapped(*other.models.front(), map)));
-    editor_.brush.stamp_kind = StampKind::Solid;
 }
 
 void App::open_palette(const platform::FileType& type) {
@@ -343,38 +332,6 @@ void App::export_slices() {
 }
 
 // Scripts
-
-void App::use_script(const std::string& name, const std::string& source) {
-    script_name_ = name;
-    script_source_ = source;
-    compile_current_script();
-}
-
-void App::compile_current_script() {
-    try {
-        auto script = std::make_shared<Script>(compile_script(script_source_));
-        std::vector<float> values;
-        for (const ScriptArgument& a : script->arguments) {
-            values.push_back(a.value);
-            if (!editor_.brush.script) continue;
-            const auto& old = editor_.brush.script->arguments;
-            for (size_t i = 0; i < old.size(); ++i)
-                if (old[i].name == a.name && old[i].low == a.low && old[i].high == a.high && old[i].value == a.value) values.back() = editor_.brush.script_values[i];
-        }
-        editor_.brush.script = std::move(script);
-        editor_.brush.script_values = std::move(values);
-        script_error_.clear();
-    } catch (const ScriptError& e) {
-        script_error_ = e.what();
-    }
-}
-
-void App::save_script() {
-    if (const auto path = host_.choose_save({"Voxeler script", "vxscript"}, script_name_ + ".vxscript")) {
-        write_text(*path, script_source_);
-        script_name_ = to_utf8(path->stem());
-    }
-}
 
 // Rendering to files
 

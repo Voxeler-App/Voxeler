@@ -1,30 +1,19 @@
+#include "stamp_panel.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-#include "app.hpp"
-#include "core/paths.hpp"
+#include "core/colors.hpp"
+#include "core/edit_ops.hpp"
+#include "core/vox_io.hpp"
 #include "widgets.hpp"
 
 namespace vxl {
 namespace {
 
-constexpr ImVec4 kProblem{0.98f, 0.55f, 0.45f, 1.0f};
-
-bool edit_text(const char* label, std::string& text, ImVec2 size) {
-    const auto grow = [](ImGuiInputTextCallbackData* data) {
-        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-            auto& target = *static_cast<std::string*>(data->UserData);
-            target.resize(static_cast<size_t>(data->BufTextLen));
-            data->Buf = target.data();
-        }
-        return 0;
-    };
-    return ImGui::InputTextMultiline(label, text.data(), text.capacity() + 1, size, ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_AllowTabInput, grow, &text);
-}
-
 // Seen from the front right and above, nearest voxels last.
-std::vector<StampFace> stamp_faces(const VoxelModel& pattern, const Palette& palette, ImVec2 area) {
+std::vector<StampPanel::Face> stamp_faces(const VoxelModel& pattern, const Palette& palette, ImVec2 area) {
     constexpr int kMostCells = 40;
     constexpr float kWide = 0.866f, kSlope = 0.5f;
     const Vec3i full = pattern.size();
@@ -38,7 +27,7 @@ std::vector<StampFace> stamp_faces(const VoxelModel& pattern, const Palette& pal
         const Vec3f v = to_float(p);
         return ImVec2{corner.x + (v.x + v.y) * kWide * scale, corner.y + ((v.x - v.y) * kSlope - v.z) * scale};
     };
-    std::vector<StampFace> out;
+    std::vector<StampPanel::Face> out;
     const auto side = [&](Rgba c, float light, Vec3i p, Vec3i u, Vec3i v) {
         const auto channel = [&](uint8_t x) { return static_cast<int>(static_cast<float>(x) * light); };
         out.push_back({{at(p), at(p + u), at(p + u + v), at(p + v)}, IM_COL32(channel(c.r), channel(c.g), channel(c.b), 255)});
@@ -63,22 +52,33 @@ std::vector<StampFace> stamp_faces(const VoxelModel& pattern, const Palette& pal
     return out;
 }
 
-void draw_faces(std::span<const StampFace> faces, ImVec2 area) {
+void draw_faces(std::span<const StampPanel::Face> faces, ImVec2 area) {
     const ImVec2 o = ImGui::GetCursorScreenPos();
     ImGui::Dummy(area);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    for (const StampFace& f : faces) {
+    for (const StampPanel::Face& f : faces) {
         const auto& p = f.corners;
         draw->PrimReserve(6, 4);
         draw->PrimQuadUV({o.x + p[0].x, o.y + p[0].y}, {o.x + p[1].x, o.y + p[1].y}, {o.x + p[2].x, o.y + p[2].y}, {o.x + p[3].x, o.y + p[3].y}, uv, uv, uv, uv, f.color);
     }
 }
 
+// The first model of a file, in the closest colors of the current palette.
+void open_pattern(Editor& editor, const std::filesystem::path& path) {
+    const Document other = read_vox(read_file(path));
+    std::array<uint8_t, 256> map{};
+    const std::array<bool, 256> used = used_colors(other);
+    for (size_t i = 1; i < 256; ++i)
+        if (used[i]) map[i] = nearest_color(editor.document().palette, other.palette[i]);
+    editor.brush.pattern = std::make_shared<VoxelModel>(fitted(remapped(*other.models.front(), map)));
+    editor.brush.stamp_kind = StampKind::Solid;
+}
+
 }  // namespace
 
-void App::stamp_controls() {
-    BrushSettings& b = editor_.brush;
+void StampPanel::controls(Editor& editor, platform::Host& host) {
+    BrushSettings& b = editor.brush;
     ImGui::SeparatorText("Stamp");
     const float half = column_width(2);
     if (choice("2D", b.stamp_kind == StampKind::Flat, {half, 0.0f})) b.stamp_kind = StampKind::Flat;
@@ -86,12 +86,11 @@ void App::stamp_controls() {
     ImGui::SameLine();
     if (choice("3D", b.stamp_kind == StampKind::Solid, {half, 0.0f})) b.stamp_kind = StampKind::Solid;
     ImGui::SetItemTooltip("Voxels taken from the scene or a file");
-    if (b.stamp_kind == StampKind::Flat) flat_stamp_controls();
-    else solid_stamp_controls();
+    if (b.stamp_kind == StampKind::Flat) flat_controls(b.flat);
+    else solid_controls(editor, host);
 }
 
-void App::flat_stamp_controls() {
-    FlatStamp& stamp = editor_.brush.flat;
+void StampPanel::flat_controls(FlatStamp& stamp) {
     const ImGuiIO& io = ImGui::GetIO();
     const float side = ImGui::GetContentRegionAvail().x, cell = side / static_cast<float>(stamp.size);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -139,82 +138,30 @@ void App::flat_stamp_controls() {
     if (ImGui::Button("Turn##stamp", {third, 0.0f})) stamp = turned_clockwise(stamp);
 }
 
-void App::solid_stamp_controls() {
-    BrushSettings& b = editor_.brush;
+void StampPanel::solid_controls(Editor& editor, platform::Host& host) {
+    BrushSettings& b = editor.brush;
     if (b.pattern) {
         const ImVec2 area{ImGui::GetContentRegionAvail().x, 130.0f};
-        const Palette& palette = editor_.document().palette;
-        if (stamp_picture_.pattern != b.pattern || stamp_picture_.palette != palette || stamp_picture_.width != area.x) stamp_picture_ = {b.pattern, palette, area.x, stamp_faces(*b.pattern, palette, area)};
-        draw_faces(stamp_picture_.faces, area);
+        const Palette& palette = editor.document().palette;
+        if (picture_.pattern != b.pattern || picture_.palette != palette || picture_.width != area.x) picture_ = {b.pattern, palette, area.x, stamp_faces(*b.pattern, palette, area)};
+        draw_faces(picture_.faces, area);
         const Vec3i s = b.pattern->size();
         ImGui::TextDisabled("%d x %d x %d", s.x, s.y, s.z);
     } else {
         ImGui::TextWrapped("Take one from the scene, or open a .vox file.");
     }
     const float half = column_width(2);
-    ImGui::BeginDisabled(editor_.active_node() < 0);
-    if (ImGui::Button("Take", {half, 0.0f})) editor_.take_pattern();
+    ImGui::BeginDisabled(editor.active_node() < 0);
+    if (ImGui::Button("Take", {half, 0.0f})) editor.take_pattern();
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Use the selected voxels, or the whole object");
     ImGui::SameLine();
     if (ImGui::Button("Open...##pattern", {half, 0.0f}))
-        if (const auto path = host_.choose_open({"Voxel model", "vox"})) open_pattern(*path);
+        if (const auto path = host.choose_open({"Voxel model", "vox"})) open_pattern(editor, *path);
     if (b.tool == Tool::Stamp) {
         ImGui::Checkbox("Follow surface", &b.turn_stamp);
         ImGui::SetItemTooltip("Stand it on the side you click");
     }
-}
-
-void App::script_controls() {
-    BrushSettings& b = editor_.brush;
-    ImGui::SeparatorText("Script");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::BeginCombo("##script", script_name_.c_str())) {
-        for (const NamedScript& s : script_library())
-            if (ImGui::Selectable(s.name.c_str(), s.name == script_name_)) use_script(s.name, s.source);
-        ImGui::EndCombo();
-    }
-    const float half = column_width(2);
-    if (ImGui::Button("Edit##script", {half, 0.0f})) script_open_ = !script_open_;
-    ImGui::SameLine();
-    if (ImGui::Button("Open...##script", {half, 0.0f})) load_dialog({"Voxeler script", "vxscript"});
-    if (!script_error_.empty()) {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(kProblem, "%s", script_error_.c_str());
-        ImGui::PopTextWrapPos();
-    }
-    if (!b.script) return;
-    for (size_t i = 0; i < b.script->arguments.size(); ++i) {
-        const ScriptArgument& a = b.script->arguments[i];
-        ImGui::SetNextItemWidth(-60.0f);
-        ImGui::SliderFloat(a.name.c_str(), &b.script_values[i], a.low, a.high, a.whole ? "%.0f" : "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    }
-    ImGui::BeginDisabled(editor_.active_node() < 0 || !script_error_.empty());
-    if (ImGui::Button(editor_.has_selection() ? "Run on selection" : "Run on object", {-1.0f, 0.0f})) editor_.run_script_on_model();
-    ImGui::SetNextItemWidth(half);
-    ImGui::DragInt("##frames", &script_frames_, 0.2f, 1, 240, "%d frames", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SameLine();
-    if (ImGui::Button("Animate", {half, 0.0f})) editor_.run_script_on_frames(script_frames_);
-    ImGui::SetItemTooltip("Runs once per frame and stores each result as a voxel key");
-    ImGui::EndDisabled();
-}
-
-void App::script_window() {
-    if (!script_open_ || editor_.mode != Mode::Sculpt) return;
-    const ImVec2 size = ImGui::GetMainViewport()->Size;
-    ImGui::SetNextWindowPos({size.x * 0.5f - 280.0f, 60.0f}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize({520.0f, 420.0f}, ImGuiCond_FirstUseEver);
-    if (ImGui::Begin(("Script: " + script_name_ + "###script window").c_str(), &script_open_, ImGuiWindowFlags_NoCollapse)) {
-        const float below = ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() * 5.0f;
-        if (edit_text("##source", script_source_, {-1.0f, -below})) compile_current_script();
-        if (script_error_.empty()) ImGui::TextDisabled("Ready");
-        else ImGui::TextColored(kProblem, "%s", script_error_.c_str());
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("x y z  sx sy sz  color old frame pi  |  %s", kScriptFunctions);
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button("Save as...##script")) save_script();
-    }
-    ImGui::End();
 }
 
 }  // namespace vxl
