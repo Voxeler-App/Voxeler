@@ -43,7 +43,7 @@ VoxelModel printed(const VoxelModel& model, std::span<const Print> prints, bool 
         if (plain && ink == 0) continue;
         for (const Box& box : print.boxes) {
             const Box inside = overlap(box, out.box());
-            if (std::min({inside.size().x, inside.size().y, inside.size().z}) <= 0) continue;
+            if (is_empty(inside)) continue;
             const Vec3i low = block_of(inside.lo), high = block_of(inside.hi - Vec3i{1, 1, 1});
             for_each_cell(high - low + Vec3i{1, 1, 1}, [&](Vec3i b) {
                 b = b + low;

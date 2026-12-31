@@ -152,7 +152,7 @@ std::vector<uint8_t> dense_cells(const VoxelModel& model, const Box& box) {
     const Vec3i size = box.size();
     std::vector<uint8_t> out(static_cast<size_t>(volume(size)));
     const Box inside = overlap(box, model.box());
-    if (std::min({inside.size().x, inside.size().y, inside.size().z}) <= 0) return out;
+    if (is_empty(inside)) return out;
     const Vec3i low = block_of(inside.lo), high = block_of(inside.hi - Vec3i{1, 1, 1});
     for (int bz = low.z; bz <= high.z; ++bz)
         for (int by = low.y; by <= high.y; ++by)
@@ -163,8 +163,7 @@ std::vector<uint8_t> dense_cells(const VoxelModel& model, const Box& box) {
                 for (int z = part.lo.z; z < part.hi.z; ++z)
                     for (int y = part.lo.y; y < part.hi.y; ++y) {
                         const Vec3i to = Vec3i{part.lo.x, y, z} - box.lo;
-                        const size_t at = static_cast<size_t>(to.x) + static_cast<size_t>(size.x) * (static_cast<size_t>(to.y) + static_cast<size_t>(size.y) * static_cast<size_t>(to.z));
-                        std::copy_n(block->data() + cell_in_block({part.lo.x, y, z}), part.size().x, &out[at]);
+                        std::copy_n(block->data() + cell_in_block({part.lo.x, y, z}), part.size().x, &out[offset_in(size, to)]);
                     }
             }
     return out;

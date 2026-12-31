@@ -41,6 +41,7 @@ std::optional<int> parent_group(const Document& doc, int transform_node);
 // The transform node that places this one's group. Nothing is above the root.
 std::optional<int> parent_node(const Document& doc, int transform_node);
 bool is_hidden(const Dict& attributes);
+inline const VoxelModel& model_at(const Document& doc, int model) { return *doc.models[static_cast<size_t>(model)]; }
 Vec3i world_cell(const Instance& instance, Vec3i model_size, Vec3i cell);
 Vec3i model_cell(const Instance& instance, Vec3i model_size, Vec3i world);
 Ray model_ray(const Instance& instance, Vec3i model_size, const Ray& world);

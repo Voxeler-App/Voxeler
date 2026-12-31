@@ -14,9 +14,6 @@ constexpr uint32_t kMaxDistance = 64;
 
 Vec3i bricks_for(Vec3i size) { return (size + Vec3i{kBrickSize - 1, kBrickSize - 1, kBrickSize - 1}) / kBrickSize; }
 
-size_t index_offset(Vec3i bricks, Vec3i b) {
-    return static_cast<size_t>(b.x) + static_cast<size_t>(bricks.x) * (static_cast<size_t>(b.y) + static_cast<size_t>(bricks.y) * static_cast<size_t>(b.z));
-}
 size_t brick_offset(Vec3i q) { return static_cast<size_t>(q.x + kBrickSize * (q.y + kBrickSize * q.z)); }
 
 // Bricks are at most one further than their neighbors in the row beside, which starts one earlier.
@@ -39,7 +36,7 @@ void fill_distances(BrickMap& map) {
     };
     for_planes([&](int z) {
         for (int y = 0; y < n.y; ++y) {
-            const uint32_t* entries = &map.index[index_offset(n, {0, y, z})];
+            const uint32_t* entries = &map.index[offset_in(n, {0, y, z})];
             uint8_t* to = border(y, z) + 1;
             int away = kMaxDistance;
             for (int x = 0; x < n.x; ++x) to[x] = static_cast<uint8_t>(away = entries[x] & kBrickOccupied ? 0 : std::min<int>(away + 1, kMaxDistance));
@@ -56,7 +53,7 @@ void fill_distances(BrickMap& map) {
     for (int z = n.z - 2; z >= 0; --z) cross(z, z + 1);
     for_planes([&](int z) {
         for (int y = 0; y < n.y; ++y) {
-            uint32_t* entries = &map.index[index_offset(n, {0, y, z})];
+            uint32_t* entries = &map.index[offset_in(n, {0, y, z})];
             const uint8_t* from = border(y, z) + 1;
             for (int x = 0; x < n.x; ++x)
                 if (from[x] != 0) entries[x] = from[x];
@@ -133,10 +130,10 @@ Box bring_closer(BrickMap& map, std::vector<Vec3i> open) {
     for (size_t next = 0; next < open.size(); ++next) {
         const Vec3i from = open[next];
         changed = joined(changed, box_between(from, from));
-        const uint32_t entry = map.index[index_offset(map.bricks, from)], further = (entry & kBrickOccupied ? 0u : entry) + 1u;
+        const uint32_t entry = map.index[offset_in(map.bricks, from)], further = (entry & kBrickOccupied ? 0u : entry) + 1u;
         const Box around = overlap({from - Vec3i{1, 1, 1}, from + Vec3i{2, 2, 2}}, all);
         for_each_cell(around.size(), [&](Vec3i q) {
-            uint32_t& other = map.index[index_offset(map.bricks, around.lo + q)];
+            uint32_t& other = map.index[offset_in(map.bricks, around.lo + q)];
             if (other & kBrickOccupied || other <= further) return;
             other = further;
             open.push_back(around.lo + q);
@@ -199,7 +196,7 @@ ModelBricks::Change ModelBricks::show(ModelPtr model, ModelPtr marks) {
             const Fate fate = fates[c][i];
             if (fate == Fate::Same) continue;
             const Vec3i b = brick_in(changed[c], i);
-            uint32_t& entry = map_.index[index_offset(bricks, b)];
+            uint32_t& entry = map_.index[offset_in(bricks, b)];
             const bool was_filled = entry & kBrickOccupied;
             if (fate == Fate::Emptied) {
                 if (!was_filled) continue;
@@ -259,12 +256,12 @@ BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> in
     BrickMap map{all->lo, bricks, std::vector<uint32_t>(static_cast<size_t>(volume(bricks))), {}};
     for (const Instance& i : instances) {
         if (!i.visible) continue;
-        const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
+        const VoxelModel& model = model_at(doc, i.model);
         const Vec3i first = world_cell(i, model.size(), {}) - map.origin;
         const std::array<Vec3i, 3> steps{i.transform.rotation * unit_axis(0), i.transform.rotation * unit_axis(1), i.transform.rotation * unit_axis(2)};
         for_each_voxel(model, [&](Vec3i p, uint8_t c) {
             const Vec3i cell = first + steps[0] * p.x + steps[1] * p.y + steps[2] * p.z, b{cell.x >> 3, cell.y >> 3, cell.z >> 3};
-            uint32_t& entry = map.index[index_offset(bricks, b)];
+            uint32_t& entry = map.index[offset_in(bricks, b)];
             if (entry == 0) {
                 if (map.atlas.size() == kMaxBricks) throw InvalidArgument("scene has too many voxels to display");
                 entry = kBrickOccupied | static_cast<uint32_t>(map.atlas.size());
@@ -283,7 +280,7 @@ BrickMap brickmap_of_instances(const Document& doc, std::span<const Instance> in
 
 Texel texel_at(const BrickMap& map, Vec3i p) {
     const Vec3i b = p / kBrickSize;
-    const uint32_t entry = map.index[index_offset(map.bricks, b)];
+    const uint32_t entry = map.index[offset_in(map.bricks, b)];
     return entry & kBrickOccupied ? map.atlas[entry & ~kBrickOccupied][brick_offset(p - b * kBrickSize)] : Texel{};
 }
 

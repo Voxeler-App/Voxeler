@@ -498,7 +498,7 @@ VoxelModel run_script(const Script& script, const VoxelModel& model, const Voxel
     CellWriter write(out);
     for (int first = 0; first < size.y; first += batch) {
         const int rows = std::min(batch, size.y - first);
-        const auto place = [&](int row, int z) { return width * (static_cast<size_t>(row) + static_cast<size_t>(batch) * static_cast<size_t>(z)); };
+        const auto place = [&](int row, int z) { return offset_in({size.x, batch, size.z}, {0, row, z}); };
         const auto selected = [&](int row, int z, int x) { return !marks || marks->at(region->lo + Vec3i{x, first + row, z}) != 0; };
         parallel_for(rows * stretches, [&](int i) {
             const int row = i / stretches, from = i % stretches * kStretch, to = std::min(from + kStretch, size.x);

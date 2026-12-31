@@ -24,7 +24,7 @@ void add_shifted(VoxelModel& out, const VoxelModel& model, Vec3i offset) {
     CellWriter write(out);
     for (const PlacedBlock& b : blocks_of(model)) {
         const Box to = moved(overlap(block_box(b.at), model.box()), offset), kept = overlap(to, out.box());
-        if (std::min({kept.size().x, kept.size().y, kept.size().z}) <= 0) continue;
+        if (is_empty(kept)) continue;
         if (aligned && kept == to && !out.block(block_of(to.lo))) {
             out.share_block(block_of(to.lo), model, b.at);
             continue;
@@ -175,7 +175,6 @@ VoxelModel hollowed(const VoxelModel& model) {
 
 VoxelModel filled(const VoxelModel& model) {
     const Vec3i blocks = model.blocks();
-    const auto index = [&](Vec3i b) { return static_cast<size_t>(b.x) + static_cast<size_t>(blocks.x) * (static_cast<size_t>(b.y) + static_cast<size_t>(blocks.y) * static_cast<size_t>(b.z)); };
     // An empty block is reached as a whole, one with voxels cell by cell.
     std::vector<uint8_t> reached_block(static_cast<size_t>(volume(blocks)));
     std::vector<std::unique_ptr<std::bitset<std::tuple_size_v<Block>>>> reached(reached_block.size());
@@ -183,7 +182,7 @@ VoxelModel filled(const VoxelModel& model) {
     const auto visit = [&](Vec3i p) {
         if (!model.contains(p)) return;
         const Vec3i b = block_of(p);
-        const size_t i = index(b);
+        const size_t i = offset_in(blocks, b);
         const Block* block = model.block(b);
         if (!block) {
             if (!std::exchange(reached_block[i], uint8_t{1})) open_blocks.push_back(b);
@@ -228,7 +227,7 @@ VoxelModel filled(const VoxelModel& model) {
     VoxelModel full({kBlockSize, kBlockSize, kBlockSize}), out = model;
     full.edit_block({}).fill(color);
     for_each_cell(blocks, [&](Vec3i b) {
-        const size_t i = index(b);
+        const size_t i = offset_in(blocks, b);
         if (!model.block(b)) {
             if (!reached_block[i]) out.share_block(b, full, {});
             return;

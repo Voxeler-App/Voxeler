@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -50,6 +51,8 @@ inline float length(Vec3f v) { return std::sqrt(dot(v, v)); }
 inline Vec3f normalize(Vec3f v) { return v / length(v); }
 constexpr Vec3i unit_axis(int axis) { return {axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0}; }
 constexpr int64_t volume(Vec3i v) { return int64_t{v.x} * v.y * v.z; }
+// Where a cell is in an array of this size, along x, then y, then z.
+constexpr size_t offset_in(Vec3i size, Vec3i p) { return static_cast<size_t>(p.x) + static_cast<size_t>(size.x) * (static_cast<size_t>(p.y) + static_cast<size_t>(size.y) * static_cast<size_t>(p.z)); }
 
 // Signed permutation matrix (one +-1 per row and column).
 struct Rotation {
@@ -80,10 +83,8 @@ struct Box {
 };
 constexpr Box box_between(Vec3i a, Vec3i b) { return {min(a, b), max(a, b) + Vec3i{1, 1, 1}}; }
 constexpr Box overlap(const Box& a, const Box& b) { return {max(a.lo, b.lo), min(a.hi, b.hi)}; }
-constexpr bool touches(const Box& a, const Box& b) {
-    const Vec3i shared = overlap(a, b).size();
-    return shared.x > 0 && shared.y > 0 && shared.z > 0;
-}
+constexpr bool is_empty(const Box& b) { return b.lo.x >= b.hi.x || b.lo.y >= b.hi.y || b.lo.z >= b.hi.z; }
+constexpr bool touches(const Box& a, const Box& b) { return !is_empty(overlap(a, b)); }
 constexpr Box joined(const std::optional<Box>& a, const Box& b) { return a ? Box{min(a->lo, b.lo), max(a->hi, b.hi)} : b; }
 constexpr Box moved(const Box& box, Vec3i delta) { return {box.lo + delta, box.hi + delta}; }
 constexpr Box turned(const Box& box, const Rotation& turn) { return box_between(turn * box.lo, turn * (box.hi - Vec3i{1, 1, 1})); }

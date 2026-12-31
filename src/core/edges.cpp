@@ -98,7 +98,7 @@ VoxelModel by_distance(const VoxelModel& model, const VoxelModel* marks, int rea
             cells.reserve(static_cast<size_t>(volume(part.size())));
             for_each_cell(part.size(), [&](Vec3i q) {
                 const Vec3i p = q + margin;
-                const size_t at = static_cast<size_t>(p.x) + static_cast<size_t>(size.x) * (static_cast<size_t>(p.y) + static_cast<size_t>(size.y) * static_cast<size_t>(p.z));
+                const size_t at = offset_in(size, p);
                 cells.push_back(result(part.lo + q, colors[at], marked[at], near[at]));
             });
         });

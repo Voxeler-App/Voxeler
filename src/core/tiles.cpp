@@ -96,7 +96,7 @@ std::optional<Vec3i> corner_of(const Tile& tile, int frame, Vec3i tile_size, Vec
 
 Document with_tiles(const Document& doc) {
     const auto is_large = [&](const ModelKey& k) {
-        const Vec3i size = doc.models[static_cast<size_t>(k.model)]->size();
+        const Vec3i size = model_at(doc, k.model).size();
         return std::max({size.x, size.y, size.z}) > kMaxTileSize;
     };
     Document out = doc;
@@ -105,10 +105,9 @@ Document with_tiles(const Document& doc) {
     const auto tile_of = [&](int model, Vec3i tile) {
         const auto [it, added] = made.try_emplace({model, place_of(tile)}, static_cast<int>(out.models.size()));
         if (added) {
-            const VoxelModel& whole = *doc.models[static_cast<size_t>(model)];
+            const VoxelModel& whole = model_at(doc, model);
             const Box box = overlap({tile * kMaxTileSize, (tile + Vec3i{1, 1, 1}) * kMaxTileSize}, whole.box());
-            const bool beyond = std::min({box.size().x, box.size().y, box.size().z}) <= 0;
-            out.models.push_back(std::make_shared<VoxelModel>(beyond ? VoxelModel({1, 1, 1}) : cut_out(whole, box)));
+            out.models.push_back(std::make_shared<VoxelModel>(is_empty(box) ? VoxelModel({1, 1, 1}) : cut_out(whole, box)));
             order.push_back({model, static_cast<int>(made.size())});
         }
         return it->second;
@@ -124,7 +123,7 @@ Document with_tiles(const Document& doc) {
         std::vector<Vec3i> sizes;
         std::set<Place> tiles{Place{}};
         for (const ModelKey& k : shape->keys) {
-            const VoxelModel& whole = *doc.models[static_cast<size_t>(k.model)];
+            const VoxelModel& whole = model_at(doc, k.model);
             sizes.push_back(whole.size());
             tiles.merge(filled_tiles(whole));
             if (cut.insert(k.model).second) space += volume(whole.size());
@@ -139,7 +138,7 @@ Document with_tiles(const Document& doc) {
             ShapeNode part;
             for (size_t k = 0; k < sizes.size(); ++k) {
                 const int model = tile_of(shape->keys[k].model, {x, y, z});
-                const Vec3i size = out.models[static_cast<size_t>(model)]->size();
+                const Vec3i size = model_at(out, model).size();
                 TransformKey key;
                 key.frame = shape->keys[k].frame;
                 key.transform.translation = Vec3i{x, y, z} * kMaxTileSize + size / 2 - sizes[k] / 2;
@@ -179,7 +178,7 @@ Document without_tiles(const Document& doc) {
             bool fits = true;
             for (const Tile& t : *tiles) {
                 const int model = t.shape->keys[k].model;
-                const VoxelModel& part = *doc.models[static_cast<size_t>(model)];
+                const VoxelModel& part = model_at(doc, model);
                 // It may only be there for another frame.
                 if (blocks_of(part).empty()) continue;
                 const auto low = corner_of(t, first.frame, part.size(), whole);
@@ -195,7 +194,7 @@ Document without_tiles(const Document& doc) {
                 if (space > kMaxJoinedSpace) throw VoxFormatError("the objects exceed the total size limit");
                 VoxelModel model(whole);
                 for (const auto& [part, low] : corners) {
-                    const VoxelModel& tile = *doc.models[static_cast<size_t>(part)];
+                    const VoxelModel& tile = model_at(doc, part);
                     for (const PlacedBlock& b : blocks_of(tile)) model.share_block(b.at + block_of(low), tile, b.at);
                 }
                 out.models.push_back(std::make_shared<VoxelModel>(std::move(model)));

@@ -232,7 +232,7 @@ Box world_box(const Instance& instance, Vec3i model_size, const Box& cells) {
 }
 
 Box instance_bounds(const Document& doc, const Instance& instance) {
-    const VoxelModel& model = *doc.models[static_cast<size_t>(instance.model)];
+    const VoxelModel& model = model_at(doc, instance.model);
     return world_box(instance, model.size(), model.box());
 }
 
@@ -240,7 +240,7 @@ std::optional<InstanceHit> pick_instance(const Document& doc, std::span<const In
     std::optional<InstanceHit> best;
     for (const Instance& i : instances) {
         if (!i.visible) continue;
-        const VoxelModel& model = *doc.models[static_cast<size_t>(i.model)];
+        const VoxelModel& model = model_at(doc, i.model);
         const auto hit = raycast(model, model_ray(i, model.size(), ray));
         if (hit && (!best || hit->distance < best->voxel.distance)) best = InstanceHit{i, *hit};
     }
@@ -570,7 +570,7 @@ Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame,
     if (!room) throw SceneError(inside_first ? "the first object is hidden or empty" : "there is nothing visible to combine");
     const Vec3i size = room->size();
     const auto add = [&](VoxelModel& to, const Instance& i) {
-        const VoxelModel& m = *doc.models[static_cast<size_t>(i.model)];
+        const VoxelModel& m = model_at(doc, i.model);
         CellWriter write(to);
         for_each_voxel(m, [&](Vec3i p, uint8_t color) {
             if (const Vec3i cell = world_cell(i, m.size(), p) - room->lo; to.contains(cell)) write.set(cell, color);
