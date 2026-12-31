@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "core/edges.hpp"
@@ -47,6 +48,7 @@ void Editor::load(Document doc) {
     nodes_.clear();
     active_.reset();
     alone_ = false;
+    plane.reset();
     frame_ = 0;
     refresh_after_change();
 }
@@ -323,6 +325,29 @@ void Editor::run_script_on_frames(int frames) {
     apply(std::move(doc));
 }
 
+// The work plane
+
+void Editor::place_plane(int axis) {
+    const Box around = active_ ? instance_bounds(document(), *active_) : Box{};
+    plane = WorkPlane{axis, around.lo[axis] + (around.hi[axis] - around.lo[axis]) / 2};
+}
+
+void Editor::keep_layers(int first, int last) {
+    if (!plane || !active_) return;
+    const Vec3i size = model().size();
+    Box kept = instance_bounds(document(), *active_);
+    kept.lo[plane->axis] = std::max(kept.lo[plane->axis], first);
+    kept.hi[plane->axis] = std::min(kept.hi[plane->axis], last + 1);
+    const Vec3i a = model_cell(*active_, size, kept.lo), b = model_cell(*active_, size, kept.hi - Vec3i{1, 1, 1});
+    edit_model(kept.lo[plane->axis] < kept.hi[plane->axis] ? cropped(model(), box_between(a, b)) : VoxelModel(size));
+}
+void Editor::clear_above_plane() {
+    if (plane) keep_layers(std::numeric_limits<int>::min(), plane->at);
+}
+void Editor::clear_below_plane() {
+    if (plane) keep_layers(plane->at, std::numeric_limits<int>::max() - 1);
+}
+
 // Strokes
 
 Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
@@ -331,12 +356,14 @@ Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
     if (editable) {
         const Ray local = to_model(ray);
         best.hit = raycast(m, local);
-        if (!best.hit && builds && walls) {
+        const bool lands = builds && (!stroke_ || stroke_->on_sheet);
+        if (!best.hit && builds && walls && !plane) {
             best.hit = raycast_far_wall(m.size(), local);
             // A wall hit is already the cell to fill. Step back so it reads like a hit on a voxel behind it.
             if (best.hit) best.hit->cell = best.hit->cell - best.hit->normal;
         }
-        if (!best.hit && builds && grows() && ground && (!stroke_ || stroke_->on_ground)) best.hit = ground_under(ray);
+        if (lands && (plane || (!best.hit && grows())))
+            if (const auto met = sheet_under(ray); met && (!best.hit || met->distance <= best.hit->distance + 1e-3f)) best.hit = met;
     }
     const auto near = pick_instance(document(), others_, ray);
     // The margin lets a floor win over a surface it rests on.
@@ -350,17 +377,23 @@ Editor::Aim Editor::aim(const VoxelModel& m, const Ray& ray) const {
     return {std::nullopt, near->instance.node};
 }
 
-// Seen from above. Toward the horizon a pixel covers too much ground to aim.
-std::optional<VoxelHit> Editor::ground_under(const Ray& ray) const {
-    if (ray.origin.z <= 0.0f || ray.direction.z > -kGrazing) return std::nullopt;
-    const float t = -ray.origin.z / ray.direction.z;
+std::optional<WorkPlane> Editor::sheet() const { return plane || !ground ? plane : WorkPlane{}; }
+
+// Toward the horizon a pixel covers too much of it to aim. The ground is only met from above.
+std::optional<VoxelHit> Editor::sheet_under(const Ray& ray) const {
+    const auto s = sheet();
+    if (!s) return std::nullopt;
+    const float toward = ray.direction[s->axis], t = (static_cast<float>(s->at) - ray.origin[s->axis]) / toward;
+    if (std::abs(toward) < kGrazing || t <= 0.0f || (!plane && toward > 0.0f)) return std::nullopt;
     Vec3i cell = floor_to_int(ray.origin + ray.direction * t);
-    cell.z = -1;
-    return VoxelHit{model_cell(placed(), base().size(), cell), scene_to_model() * Vec3i{0, 0, 1}, t};
+    cell[s->axis] = s->at - 1;
+    const VoxelHit hit{model_cell(placed(), base().size(), cell), scene_to_model() * unit_axis(s->axis), t};
+    return grows() || base().contains(hit.cell + hit.normal) ? std::optional(hit) : std::nullopt;
 }
 
-bool Editor::is_on_ground(const VoxelHit& hit) const {
-    return active_->transform.rotation * hit.normal == Vec3i{0, 0, 1} && world_cell(*active_, model().size(), hit.cell).z == -1;
+bool Editor::is_on_sheet(const VoxelHit& hit) const {
+    const auto s = sheet();
+    return s && active_->transform.rotation * hit.normal == unit_axis(s->axis) && world_cell(*active_, model().size(), hit.cell)[s->axis] == s->at - 1;
 }
 
 // As far as the object may grow in a stroke that starts here: not through the wall or ground it starts on, nor into the ground from above.
@@ -372,8 +405,9 @@ Box Editor::room_around(const VoxelHit& hit) const {
         if (away[axis] > 0) room.lo[axis] = std::max(room.lo[axis], cell[axis] + 1);
         else room.hi[axis] = std::min(room.hi[axis], cell[axis]);
     };
-    if (!model().contains(hit.cell)) stop_at(hit.cell, hit.normal);
-    if (ground && instance_bounds(document(), *active_).lo.z >= 0) stop_at(model_cell(*active_, size, {0, 0, -1}), scene_to_model() * Vec3i{0, 0, 1});
+    if (!model().contains(hit.cell) && !(plane && is_on_sheet(hit))) stop_at(hit.cell, hit.normal);
+    const bool above = instance_bounds(document(), *active_).lo.z >= 0 && world_cell(*active_, size, brush_cell(hit)).z >= 0;
+    if (ground && above) stop_at(model_cell(*active_, size, {0, 0, -1}), scene_to_model() * Vec3i{0, 0, 1});
     const std::array<bool, 3> mirrored = mirror_axes();
     const Box image{size - room.hi, size - room.lo};
     for (int a = 0; a < 3; ++a)
@@ -593,8 +627,8 @@ void Editor::begin_stroke(const Ray& ray) {
     if (!hit) return;
     floating_.reset();
     stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, brush_cell(*hit), hit->normal, brush_cell(*hit), hit->normal};
-    stroke_->on_ground = is_on_ground(*hit);
     stroke_->room = room_around(*hit);
+    stroke_->on_sheet = is_on_sheet(*hit);
     try {
         continue_stroke(ray);
     } catch (const std::exception&) {

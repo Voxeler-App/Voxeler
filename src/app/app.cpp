@@ -288,6 +288,7 @@ void App::draw_sculpt() {
     EditViewOptions options = view_options_;
     options.show_walls = editor_.walls && editor_.active_node() >= 0;
     options.show_ground = editor_.ground;
+    options.plane = editor_.plane;
     // Objects under edit stand out. While arranging, all count the same.
     options.fade_surroundings = arranging() ? 0.0f : 0.4f;
     const SculptShot shot{view_texture_.get(), editor_.revision(), camera_, options};

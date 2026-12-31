@@ -789,6 +789,79 @@ TEST_CASE("moved and pasted voxels make the object grow, and shrink again on the
     CHECK(e.selected_count() == 2);
 }
 
+TEST_CASE("the work plane takes voxels in mid-air") {
+    Editor e = empty_editor();
+    e.brush.color = 5;
+    e.place_plane(2);
+    CHECK(e.plane == WorkPlane{2, 8});
+    // The same layer from above and from below, inside the walls and outside.
+    const Ray up{{-4.5f, -4.5f, -50.0f}, {0.0f, 0.0f, 1.0f}};
+    CHECK(e.hover(down(3.5f, 3.5f)).boxes == Boxes{box_between({-5, -5, 8}, {-5, -5, 8})});
+    CHECK(e.hover(up).boxes == Boxes{box_between({-5, -5, 8}, {-5, -5, 8})});
+    stroke(e, {down(3.5f, 3.5f), down(-4.5f, 3.5f)});
+    CHECK(scene_voxels(e) == Placed{{-5, -5, 8, 5}, {-13, -5, 8, 5}});
+    // A voxel in front of it comes first, one behind it does not.
+    CHECK(e.hover(down(3.5f, 3.5f)).boxes == Boxes{box_between({-5, -5, 9}, {-5, -5, 9})});
+    e.plane->at = 12;
+    CHECK(e.hover(down(3.5f, 3.5f)).boxes == Boxes{box_between({-5, -5, 12}, {-5, -5, 12})});
+    // Erasing goes through.
+    e.brush.action = Action::Erase;
+    CHECK(e.hover(down(3.5f, 3.5f)).boxes == Boxes{box_between({-5, -5, 8}, {-5, -5, 8})});
+    e.brush.action = Action::Attach;
+
+    // Below the ground, and wide brushes reach to both sides.
+    e.plane->at = -4;
+    e.brush.size = 3;
+    e.brush.color = 6;
+    stroke(e, {down(3.5f, 3.5f), down(3.5f, 3.5f)});
+    CHECK_FALSE(scene_voxels(e).contains({-5, -5, -4, 6}));  // the voxel at 8 was in front
+    stroke(e, {down(8.5f, 8.5f)});
+    CHECK(scene_voxels(e).contains({0, 0, -5, 6}));
+    CHECK(scene_voxels(e).contains({1, 1, -3, 6}));
+    e.undo();
+    e.undo();
+
+    SUBCASE("across another axis, on a turned object") {
+        e.turn_nodes(quarter_turn(0));
+        e.turn_nodes(quarter_turn(2));
+        e.plane = WorkPlane{0, 3};
+        e.brush = {};
+        e.brush.tool = Tool::Box;
+        e.brush.color = 7;
+        const auto from_side = [](float y, float z) { return Ray{{90.0f, y, z}, {-1.0f, 0.0f, 0.0f}}; };
+        Placed expected = scene_voxels(e);
+        stroke(e, {from_side(30.5f, 40.5f), from_side(28.5f, 41.5f)});
+        for (int y = 28; y <= 30; ++y)
+            for (int z = 40; z <= 41; ++z) expected.insert({3, y, z, 7});
+        CHECK(scene_voxels(e) == expected);
+    }
+    SUBCASE("cuts off what is above or below") {
+        for (const bool turned : {false, true}) {
+            Editor cut = Editor(with_model(new_document({6, 6, 6}), 0, solid({6, 6, 6}, 3)));
+            if (turned) cut.turn_nodes(quarter_turn(1)), cut.turn_nodes(reflection(2));
+            const Box whole = *cut.selected_bounds();
+            cut.clear_above_plane();
+            CHECK(count(cut.model()) == 216);
+            cut.plane = WorkPlane{2, whole.lo.z + 2};
+            cut.clear_above_plane();
+            CHECK(count(cut.model()) == 36 * 3);
+            cut.clear_below_plane();
+            CHECK(count(cut.model()) == 36);
+            for (const auto& [x, y, z, c] : scene_voxels(cut)) CHECK(z == whole.lo.z + 2);
+            CHECK(cut.selected_bounds()->lo.z == whole.lo.z);
+            cut.plane->at = 100;
+            cut.clear_below_plane();
+            CHECK(count(cut.model()) == 0);
+        }
+    }
+    SUBCASE("only inside the walls when the object must keep its size") {
+        e.apply(with_model_key(e.document(), e.active_node(), 5));
+        e.plane->at = 5;
+        CHECK(e.hover(down(8.5f, 8.5f)).boxes == Boxes{box_between({-1, -1, 4}, {1, 1, 6})});
+        CHECK(e.hover(down(40.5f, 0.5f)).boxes.empty());
+    }
+}
+
 TEST_CASE("the cursor shows every mirror image") {
     Editor e = empty_editor();
     e.brush.size = 2;

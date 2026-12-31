@@ -13,6 +13,13 @@ struct Patch {
     VoxelModel voxels;
 };
 
+// A layer of cells across one axis of the scene.
+struct WorkPlane {
+    int axis = 2;
+    int at = 0;
+    friend bool operator==(const WorkPlane&, const WorkPlane&) = default;
+};
+
 std::optional<Box> content_bounds(const VoxelModel& model);
 // Turns about the center.
 VoxelModel transformed(const VoxelModel& model, const Rotation& rotation);
@@ -24,6 +31,8 @@ Rotation turn_from_up(Vec3i normal);
 Rotation turn_onto_face(Vec3i normal);
 VoxelModel shifted_wrapping(const VoxelModel& model, Vec3i delta);
 VoxelModel resized(const VoxelModel& model, Vec3i size, Vec3i content_offset);
+// Only the voxels in the box, in the same space.
+VoxelModel cropped(const VoxelModel& model, const Box& kept);
 // Grown so that these cells fit as well, as far as a model can.
 Patch with_room(Patch patch, const Box& cells);
 VoxelModel fitted(const VoxelModel& model);

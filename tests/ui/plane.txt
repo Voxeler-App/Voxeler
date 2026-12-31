@@ -1,0 +1,25 @@
+# The work plane takes voxels in mid-air, and cuts the object.
+size 1000 800
+expect size 32 32 32
+frames 2
+shot no_plane.png
+press Z##plane
+frames 2
+shot plane.png
+different no_plane.png plane.png
+key B
+drag 0 45% 45% 60% 55%
+expect error no
+shot drawn.png
+press X##plane
+frames 2
+shot across.png
+different drawn.png across.png
+press Above
+press Below
+frames 2
+shot cut.png
+different across.png cut.png
+press X##plane
+frames 2
+expect error no

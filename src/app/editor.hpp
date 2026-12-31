@@ -74,6 +74,12 @@ public:
     BrushSettings brush;
     // What a brush can build on where there are no voxels: the walls of the edited object, and the ground of the scene.
     bool walls = true, ground = true;
+    // Takes the place of both while it is on. It is met from either side, and a voxel in front of it comes first.
+    std::optional<WorkPlane> plane;
+    void place_plane(int axis);  // through the middle of the object
+    // Everything in the object on that side of the layer. The layer itself stays.
+    void clear_above_plane();
+    void clear_below_plane();
     int frame() const { return frame_; }
     void set_frame(int frame);
 
@@ -180,7 +186,7 @@ private:
         std::optional<VoxelModel> marks{};  // the cells a script may change
         Vec3i moved{};
         Vec3i low{};  // of the object with the moved voxels, in the background
-        bool on_ground = false;
+        bool on_sheet = false;
         Box room{};
     };
     struct Floating {
@@ -200,8 +206,11 @@ private:
     const Instance& placed() const { return stroke_ ? stroke_->placed : *active_; }
     const VoxelModel& base() const { return stroke_ ? *stroke_->base : model(); }
     Ray to_model(const Ray& ray) const { return model_ray(placed(), base().size(), ray); }
-    std::optional<VoxelHit> ground_under(const Ray& ray) const;
-    bool is_on_ground(const VoxelHit& hit) const;
+    // The work plane, or the ground of the scene.
+    std::optional<WorkPlane> sheet() const;
+    std::optional<VoxelHit> sheet_under(const Ray& ray) const;
+    bool is_on_sheet(const VoxelHit& hit) const;
+    void keep_layers(int first, int last);
     Box room_around(const VoxelHit& hit) const;
     // Whether the object gets larger where the brush or the moved voxels leave it.
     bool grows() const { return growable_ && (brush.tool == Tool::Move || (is_brush(brush.tool) && brush.action == Action::Attach)); }

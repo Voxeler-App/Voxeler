@@ -20,6 +20,7 @@ layout(set = 1, binding = 0, std140) uniform View {
     ivec4 other_bricks;
     vec4 other_shift;   // added to positions, w: how far the surroundings fade
     vec4 corner;        // low corner of the working volume in the scene, w: 1 to draw the ground
+    vec4 sheet;         // x: axis of the work plane, y: where it is from the low corner, w: 1 to draw it
 };
 layout(location = 0) out vec4 result;
 
@@ -109,6 +110,17 @@ vec3 with_ground(vec3 color, vec3 origin, vec3 direction, float far, float pixel
     return mix(color, vec3(0.95), 1.0 - smoothstep(3.5, 4.5, length(point / pixel)));
 }
 
+// A sheet of blue glass with a line around every cell, fainter away from the object.
+vec3 with_sheet(vec3 color, vec3 origin, vec3 direction, int axis, float far, float pixel_angle) {
+    vec3 normal = vec3(axis == 0, axis == 1, axis == 2);
+    vec2 point = in_plane(origin + corner.xyz + direction * far, normal), slope = in_plane(direction, normal) / direction[axis];
+    vec2 pixel = pixel_angle * (eye.w > 0.5 ? 1.0 : far) * sqrt(1.0 + slope * slope);
+    float lines = 0.10 * ground_lines(point, 1.0, pixel) + 0.18 * ground_lines(point, 8.0, pixel);
+    vec2 low = in_plane(corner.xyz, normal), beyond = max(max(low - point, point - low - in_plane(box.xyz, normal)), 0.0);
+    float near = mix(0.3, 1.0, 1.0 - smoothstep(0.0, 24.0, length(beyond)));
+    return mix(color, vec3(0.42, 0.68, 1.0), near * (0.10 + smoothstep(0.05, 0.3, abs(direction[axis])) * lines));
+}
+
 void main() {
     vec2 screen = (gl_FragCoord.xy / resolution.xy * 2.0 - 1.0) * vec2(1.0, -1.0);
     vec3 offset = right.xyz * screen.x + up.xyz * screen.y;
@@ -141,5 +153,10 @@ void main() {
         if (seen) color = wall_color(origin, direction, leave, pixel_angle, around ? mix(color, background.rgb, 0.35) : color);
     }
     if (ground) color = with_ground(color, origin, direction, ground_at, pixel_angle);
+    if (sheet.w > 0.5) {
+        int axis = int(sheet.x);
+        float at = (sheet.y - origin[axis]) / direction[axis];
+        if (at > 0.0 && !(around && other.t < at + 0.01) && !(own && !around && hit.t < at + 0.01)) color = with_sheet(color, origin, direction, axis, at, pixel_angle);
+    }
     result = vec4(color, 1.0);
 }

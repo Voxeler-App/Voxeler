@@ -226,7 +226,36 @@ void App::sculpt_tools() {
         bool& on = b.mirror[static_cast<size_t>(a.axis)];
         if (choice((std::string(a.label) + "##mirror").c_str(), on, {third, 0.0f})) on = !on;
     }
+    plane_controls();
     end_groups();
+}
+
+void App::plane_controls() {
+    ImGui::SeparatorText("Work plane");
+    std::optional<WorkPlane>& plane = editor_.plane;
+    const float third = column_width(3);
+    for (const AxisButton& a : kAxes) {
+        if (a.axis > 0) ImGui::SameLine();
+        const bool on = plane && plane->axis == a.axis;
+        if (choice((std::string(a.label) + "##plane").c_str(), on, {third, 0.0f})) {
+            if (on) plane.reset();
+            else editor_.place_plane(a.axis);
+        }
+        ImGui::SetItemTooltip("A plane across %s to draw on in mid-air. Click again to remove it", a.label);
+    }
+    if (!plane) return;
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputInt("##plane at", &plane->at);
+    ImGui::SetItemTooltip("Where the plane is along %s. Brushes draw on this layer", kAxes[static_cast<size_t>(plane->axis)].label);
+    plane->at = std::clamp(plane->at, -kMaxModelSize, kMaxModelSize);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Clear");
+    ImGui::SameLine();
+    if (ImGui::Button("Above", {column_width(2), 0.0f})) editor_.clear_above_plane();
+    explain("Removes everything in the object above this layer");
+    ImGui::SameLine();
+    if (ImGui::Button("Below", {-1.0f, 0.0f})) editor_.clear_below_plane();
+    explain("Removes everything in the object below this layer");
 }
 
 void App::animation_panel() {

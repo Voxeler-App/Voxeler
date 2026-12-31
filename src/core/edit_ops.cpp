@@ -114,6 +114,20 @@ VoxelModel resized(const VoxelModel& model, Vec3i size, Vec3i content_offset) {
     return out;
 }
 
+VoxelModel cropped(const VoxelModel& model, const Box& kept) {
+    VoxelModel out(model.size());
+    CellWriter write(out);
+    for (const PlacedBlock& b : blocks_of(model)) {
+        const Box all = overlap(block_box(b.at), model.box()), part = overlap(all, kept);
+        if (part == all) out.share_block(b.at, model, b.at);
+        else if (touches(all, kept))
+            for_each_cell(part.size(), [&](Vec3i q) {
+                if (const uint8_t color = (*b.cells)[cell_in_block(part.lo + q)]) write.set(part.lo + q, color);
+            });
+    }
+    return out;
+}
+
 Patch with_room(Patch patch, const Box& cells) {
     const Box now = moved(patch.voxels.box(), patch.origin);
     Box grown = joined(now, cells);

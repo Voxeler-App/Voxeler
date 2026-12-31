@@ -108,6 +108,7 @@ private:
     void combine_controls();
     void align_controls();
     const std::string& label_of(int node);
+    void plane_controls();
     void animation_panel();
     void key_marks(int last) const;
     void render_inspector();
