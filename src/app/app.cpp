@@ -93,11 +93,15 @@ App::App(gpu::Device& device, platform::Host& host)
     read_keyboard();
     guarded([&] { keys_.restore(host_.load_setting("shortcuts")); });
     guarded([&] {
-        std::istringstream hidden(host_.load_setting("hidden_panels"));
-        for (std::string name; std::getline(hidden, name);) hidden_panels_.insert(name);
-        if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
         std::istringstream recent(host_.load_setting("recent_files"));
         for (std::string name; std::getline(recent, name);) recent_.push_back(from_utf8(name));
+    });
+    guarded([&] {
+        std::istringstream hidden(host_.load_setting("hidden_panels"));
+        for (std::string name; std::getline(hidden, name);) hidden_panels_.insert(name);
+    });
+    guarded([&] {
+        if (const std::string layout = host_.load_setting("layout"); !layout.empty()) restore_layout(layout);
     });
     editor_.brush.color = 82;
     use_script(script_library().front().name, script_library().front().source);
@@ -105,11 +109,16 @@ App::App(gpu::Device& device, platform::Host& host)
     update_title();
 }
 
+void App::report(const std::string& problem) {
+    if (error_.empty()) error_ = problem;
+    else if (error_.find(problem) == std::string::npos) error_ += "\n\n" + problem;
+}
+
 void App::guarded(const std::function<void()>& action) {
     try {
         action();
     } catch (const std::exception& e) {
-        error_ = e.what();
+        report(e.what());
     }
 }
 
@@ -120,7 +129,7 @@ void App::guarded_ui(const std::function<void()>& action) {
     try {
         action();
     } catch (const std::exception& e) {
-        error_ = e.what();
+        report(e.what());
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigErrorRecoveryEnableAssert = io.ConfigErrorRecoveryEnableTooltip = io.ConfigErrorRecoveryEnableDebugLog = false;
         ImGui::ErrorRecoveryTryToRecoverState(&before);

@@ -83,3 +83,15 @@ shot damaged.png
 key Escape
 expect error no
 expect view 198 23 0  807 551 0
+# Nothing else is lost with it.
+press File
+press Open recent
+press scene.vox
+frames 2
+expect title scene.vox - Voxeler
+# Several problems are told together.
+setting shortcuts Voxel=Ctrl+Banana
+setting interface_size 33
+layout scene.vox
+expect error yes
+shot two.png

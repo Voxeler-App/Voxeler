@@ -212,6 +212,8 @@ private:
     void toggle_projection();
 
     // Files
+    // Several at once are shown together.
+    void report(const std::string& problem);
     void guarded(const std::function<void()>& action);
     // Also closes any UI scope the failed action left open.
     void guarded_ui(const std::function<void()>& action);
