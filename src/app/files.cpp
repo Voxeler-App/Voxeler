@@ -169,9 +169,7 @@ void App::open_pattern(const std::filesystem::path& path) {
     const std::array<bool, 256> used = used_colors(other);
     for (size_t i = 1; i < 256; ++i)
         if (used[i]) map[i] = nearest_color(editor_.document().palette, other.palette[i]);
-    VoxelModel pattern = *other.models.front();
-    for (uint8_t& c : pattern.cells()) c = map[c];
-    editor_.brush.pattern = std::make_shared<VoxelModel>(fitted(pattern));
+    editor_.brush.pattern = std::make_shared<VoxelModel>(fitted(remapped(*other.models.front(), map)));
     editor_.brush.stamp_kind = StampKind::Solid;
 }
 

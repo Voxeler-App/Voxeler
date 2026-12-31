@@ -6,12 +6,14 @@
 #include <numbers>
 #include <optional>
 
+#include "edit_ops.hpp"
 #include "parallel.hpp"
 #include "random.hpp"
 
 namespace vxl {
 namespace {
 
+constexpr int64_t kMaxScriptCells = int64_t{1} << 28;
 constexpr int kMaxSteps = 1024, kMaxNesting = 128, kMaxArguments = 16;
 
 enum Op {
@@ -347,11 +349,11 @@ float cell_distance(float x, float y, float z) {
 }
 
 // Works on a whole row of voxels per step, which keeps interpretation overhead small.
-// Runs a script on the rows of one y.
+// Runs a script on the rows of one y, or a stretch of them.
 class RowMachine {
 public:
-    RowMachine(const Script& script, const VoxelModel& model, const ScriptInputs& inputs, int y)
-        : script_(script), model_(model), inputs_(inputs), y_(y), width_(static_cast<size_t>(model.size().x)), rows_(script.steps.size() * width_), varies_with_z_(script.steps.size()) {
+    RowMachine(const Script& script, const VoxelModel& model, const ScriptInputs& inputs, int first_x, int width, int y)
+        : script_(script), model_(model), inputs_(inputs), first_x_(first_x), y_(y), width_(static_cast<size_t>(width)), rows_(script.steps.size() * width_), varies_with_z_(script.steps.size()) {
         for (size_t i = 0; i < script.steps.size(); ++i) {
             const ScriptStep& s = script.steps[i];
             varies_with_z_[i] = s.op == kZ || s.op == kOld;
@@ -386,7 +388,7 @@ private:
         switch (static_cast<Op>(s.op)) {
             case kNumber: return fill(s.number);
             case kArgument: return fill(inputs_.arguments[static_cast<size_t>(s.a)]);
-            case kX: return each(out, [](size_t i) { return static_cast<float>(i); });
+            case kX: return each(out, [&](size_t i) { return static_cast<float>(first_x_ + static_cast<int>(i)); });
             case kY: return fill(static_cast<float>(y_));
             case kZ: return fill(static_cast<float>(z));
             case kSizeX: return fill(static_cast<float>(model_.size().x));
@@ -394,7 +396,7 @@ private:
             case kSizeZ: return fill(static_cast<float>(model_.size().z));
             case kColor: return fill(static_cast<float>(inputs_.color));
             case kFrame: return fill(static_cast<float>(inputs_.frame));
-            case kOld: return each(out, [&](size_t i) { return static_cast<float>(model_.at({static_cast<int>(i), y_, z})); });
+            case kOld: return each(out, [&](size_t i) { return static_cast<float>(model_.at({first_x_ + static_cast<int>(i), y_, z})); });
             case kNegate: return each(out, [&](size_t i) { return -a[i]; });
             case kNot: return each(out, [&](size_t i) { return truth(a[i] == 0.0f); });
             case kAdd: return each(out, [&](size_t i) { return a[i] + b[i]; });
@@ -445,7 +447,7 @@ private:
     const Script& script_;
     const VoxelModel& model_;
     const ScriptInputs& inputs_;
-    int y_;
+    int first_x_, y_;
     size_t width_;
     std::vector<float> rows_;
     std::vector<bool> varies_with_z_;
@@ -458,24 +460,42 @@ uint8_t palette_index(float v) { return std::isfinite(v) ? static_cast<uint8_t>(
 
 Script compile_script(const std::string& source) { return Parser(source).parse(); }
 
-VoxelModel run_script(const Script& script, const VoxelModel& model, std::span<const uint8_t> mask, const ScriptInputs& inputs) {
+VoxelModel run_script(const Script& script, const VoxelModel& model, const VoxelModel* marks, const ScriptInputs& inputs) {
     if (inputs.arguments.size() != script.arguments.size()) throw InvalidArgument("the script needs " + std::to_string(script.arguments.size()) + " arguments");
-    if (!mask.empty() && mask.size() != model.cells().size()) throw InvalidArgument("the mask does not match the model");
+    if (marks && marks->size() != model.size()) throw InvalidArgument("the marks do not match the model");
+    const std::optional<Box> region = marks ? content_bounds(*marks) : model.box();
     VoxelModel out = model;
-    const Vec3i size = model.size();
-    parallel_for(size.y, [&](int y) {
-        RowMachine machine(script, model, inputs, y);
-        for (int z = 0; z < size.z; ++z) {
-            const size_t first = model.offset({0, y, z});
-            const auto selected = [&](size_t x) { return mask.empty() || mask[first + x] != 0; };
-            bool any = mask.empty();
-            for (size_t x = 0; x < static_cast<size_t>(size.x) && !any; ++x) any = selected(x);
-            if (!any) continue;
-            const std::span<const float> row = machine.run(z);
-            for (size_t x = 0; x < row.size(); ++x)
-                if (selected(x)) out.cells()[first + x] = palette_index(row[x]);
-        }
-    });
+    if (!region) return out;
+    const Vec3i size = region->size();
+    if (volume(size) > kMaxScriptCells) throw InvalidArgument("the object is too large to run a script on all of it. Select a part");
+    const size_t width = static_cast<size_t>(size.x);
+    // Some rows at a time, since only one thread may write to a model.
+    const int batch = std::min(32, size.y);
+    std::vector<uint8_t> done(width * static_cast<size_t>(batch) * static_cast<size_t>(size.z));
+    CellWriter write(out);
+    for (int first = 0; first < size.y; first += batch) {
+        const int rows = std::min(batch, size.y - first);
+        const auto place = [&](int row, int z) { return width * (static_cast<size_t>(row) + static_cast<size_t>(batch) * static_cast<size_t>(z)); };
+        const auto selected = [&](int row, int z, int x) { return !marks || marks->at(region->lo + Vec3i{x, first + row, z}) != 0; };
+        parallel_for(rows, [&](int row) {
+            RowMachine machine(script, model, inputs, region->lo.x, size.x, region->lo.y + first + row);
+            for (int z = 0; z < size.z; ++z) {
+                bool any = !marks;
+                for (int x = 0; x < size.x && !any; ++x) any = selected(row, z, x);
+                if (!any) continue;
+                const std::span<const float> values = machine.run(region->lo.z + z);
+                std::transform(values.begin(), values.end(), done.begin() + static_cast<std::ptrdiff_t>(place(row, z)), palette_index);
+            }
+        });
+        for (int z = 0; z < size.z; ++z)
+            for (int row = 0; row < rows; ++row)
+                for (int x = 0; x < size.x; ++x) {
+                    if (!selected(row, z, x)) continue;
+                    const Vec3i p = region->lo + Vec3i{x, first + row, z};
+                    const uint8_t color = done[place(row, z) + static_cast<size_t>(x)];
+                    if (color != 0 || out.at(p) != 0) write.set(p, color);
+                }
+    }
     return out;
 }
 

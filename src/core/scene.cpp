@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <limits>
 
 #include "edit_ops.hpp"
 #include "tags.hpp"
@@ -441,10 +440,9 @@ std::vector<int> parts_of(const Document& doc, std::span<const int> nodes) {
 Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame, Boolean how) {
     const std::vector<int> parts = parts_of(doc, nodes);
     if (parts.empty()) throw SceneError("there is nothing to combine");
-    if (parts.size() > std::numeric_limits<uint16_t>::max()) throw SceneError("too many objects to combine");
-    std::map<int, uint16_t> part_of;  // by leaf, from 1
+    std::map<int, size_t> part_of;  // by leaf, from 1
     for (size_t i = 0; i < parts.size(); ++i)
-        for (const int leaf : leaf_nodes(doc, parts[i])) part_of[leaf] = static_cast<uint16_t>(i + 1);
+        for (const int leaf : leaf_nodes(doc, parts[i])) part_of[leaf] = i + 1;
 
     std::vector<Instance> shown;
     std::optional<Box> room;
@@ -457,33 +455,31 @@ Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame,
     }
     if (!room) throw SceneError(inside_first ? "the first object is hidden or empty" : "there is nothing visible to combine");
     const Vec3i size = room->size();
-    if (std::max({size.x, size.y, size.z}) > kMaxModelSize) throw SceneError("the result would be larger than " + std::to_string(kMaxModelSize) + " voxels");
-
-    VoxelModel result(size);
-    std::vector<uint16_t> last(result.cells().size()), covered(result.cells().size());
-    for (const Instance& i : shown) {
+    const auto add = [&](VoxelModel& to, const Instance& i) {
         const VoxelModel& m = *doc.models[static_cast<size_t>(i.model)];
-        const uint16_t part = part_of.at(i.node);
+        CellWriter write(to);
         for_each_voxel(m, [&](Vec3i p, uint8_t color) {
-            const Vec3i cell = world_cell(i, m.size(), p) - room->lo;
-            if (!result.contains(cell)) return;
-            const size_t at = result.offset(cell);
-            if (how == Boolean::Union || part == 1 || covered[at] == 0) result.set(cell, color);
-            if (last[at] != part) ++covered[at];
-            last[at] = part;
+            if (const Vec3i cell = world_cell(i, m.size(), p) - room->lo; to.contains(cell)) write.set(cell, color);
         });
-    }
-    const auto kept = [&](size_t at) {
-        switch (how) {
-            case Boolean::Union: return true;
-            case Boolean::Subtract: return covered[at] == 1 && last[at] == 1;
-            case Boolean::Intersect: return covered[at] == parts.size();
-            case Boolean::Exclude: return covered[at] == 1;
-        }
-        return false;
     };
-    for (size_t at = 0; at < covered.size(); ++at)
-        if (!kept(at)) result.cells()[at] = 0;
+    VoxelModel result(size);
+    if (how == Boolean::Union) {
+        for (const Instance& i : shown) add(result, i);
+    } else {
+        VoxelModel covered(size);
+        for (size_t part = 1; part <= parts.size(); ++part) {
+            VoxelModel own(size);
+            for (const Instance& i : shown)
+                if (part_of.at(i.node) == part) add(own, i);
+            if (part == 1) result = covered = own;
+            else if (how == Boolean::Subtract) result = without_marked(result, own);
+            else if (how == Boolean::Intersect) result = with_marked(VoxelModel(size), result, own, [](uint8_t c) { return c; });
+            else {
+                result = without_marked(pasted(result, {{}, without_marked(own, covered)}), with_marked(VoxelModel(size), own, covered, [](uint8_t c) { return c; }));
+                covered = pasted(covered, {{}, own});
+            }
+        }
+    }
     if (how != Boolean::Union && !content_bounds(result)) throw SceneError("nothing would be left");
 
     Added r = add_instance(doc, std::move(result), room->lo + size / 2);

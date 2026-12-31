@@ -3,6 +3,7 @@
 #include "paths.hpp"
 #include "scene.hpp"
 #include "tags.hpp"
+#include "tiles.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -19,7 +20,7 @@
 namespace vxl {
 namespace {
 
-constexpr int64_t kMaxTotalCells = int64_t{1} << 31;
+constexpr size_t kMaxTotalBytes = size_t{1} << 31;
 constexpr int kMaxNodeDepth = 256;
 // Far beyond any real scene, and small enough that adding a few never overflows.
 constexpr int kMaxNodeId = 1 << 24, kMaxDistance = 1 << 24, kMaxFrame = 1 << 20;
@@ -200,13 +201,14 @@ Dict transform_key_dict(const TransformKey& key) {
 
 ModelPtr parse_voxels(Vec3i size, Reader r) {
     auto model = std::make_shared<VoxelModel>(size);
+    CellWriter write(*model);
     const int32_t n = r.count(4, "voxels");
     const auto data = r.take(int64_t{n} * 4, "voxels");
     for (size_t i = 0; i < data.size(); i += 4) {
         const Vec3i p{std::to_integer<int>(data[i]), std::to_integer<int>(data[i + 1]), std::to_integer<int>(data[i + 2])};
         if (!model->contains(p))
             throw VoxFormatError("voxel outside model: " + std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z));
-        model->set(p, std::to_integer<uint8_t>(data[i + 3]));
+        write.set(p, std::to_integer<uint8_t>(data[i + 3]));
     }
     return model;
 }
@@ -372,7 +374,7 @@ Document read_vox(std::span<const std::byte> bytes) {
     if (main.id != "MAIN") throw VoxFormatError("expected MAIN chunk, found '" + main.id + "'");
 
     std::vector<Vec3i> sizes;
-    int64_t total_cells = 0;
+    size_t total_bytes = 0;
     bool has_palette = false;
     Materials materials{};
     Layers layers;
@@ -384,14 +386,14 @@ Document read_vox(std::span<const std::byte> bytes) {
             Vec3i size;
             for (int a = 0; a < 3; ++a) {
                 size[a] = content.i32("model size");
-                if (size[a] < 1 || size[a] > kMaxModelSize) throw VoxFormatError("model size out of range: " + std::to_string(size[a]));
+                if (size[a] < 1 || size[a] > kMaxTileSize) throw VoxFormatError("model size out of range: " + std::to_string(size[a]));
             }
-            total_cells += volume(size);
-            if (total_cells > kMaxTotalCells) throw VoxFormatError("models exceed total cell limit");
             sizes.push_back(size);
         } else if (c.id == "XYZI") {
             if (doc.models.size() >= sizes.size()) throw VoxFormatError("XYZI chunk without SIZE");
             doc.models.push_back(parse_voxels(sizes[doc.models.size()], content));
+            total_bytes += doc.models.back()->bytes();
+            if (total_bytes > kMaxTotalBytes) throw VoxFormatError("the models need too much memory");
         } else if (c.id == "RGBA") {
             const auto data = content.take(1024, "palette");
             for (size_t i = 0; i < 256; ++i) {
@@ -427,7 +429,7 @@ Document read_vox(std::span<const std::byte> bytes) {
     turn_layers_into_tags(doc, layers);
     give_root_a_group(doc);
     doc.materials = std::make_shared<Materials>(std::move(materials));
-    return doc;
+    return without_tiles(doc);
 }
 
 namespace {
@@ -481,10 +483,8 @@ void write_node(Writer& w, int id, const ShapeNode& s) {
 
 }  // namespace
 
-std::vector<std::byte> write_vox(const Document& doc) {
-    int64_t cells = 0;
-    for (const ModelPtr& m : doc.models) cells += volume(m->size());
-    if (cells > kMaxTotalCells) throw VoxFormatError("the objects are too large together for a .vox file");
+std::vector<std::byte> write_vox(const Document& whole) {
+    const Document doc = with_tiles(whole);
     Writer w;
     w.text("VOX ");
     w.i32(doc.version);

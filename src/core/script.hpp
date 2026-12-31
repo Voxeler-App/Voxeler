@@ -1,6 +1,5 @@
 #pragma once
 
-#include <span>
 #include <string>
 #include <vector>
 
@@ -47,8 +46,8 @@ struct ScriptInputs {
 };
 
 Script compile_script(const std::string& source);
-// `mask` limits the cells written. Empty means all.
-VoxelModel run_script(const Script& script, const VoxelModel& model, std::span<const uint8_t> mask, const ScriptInputs& inputs);
+// Only writes the marked cells, or all of them without marks.
+VoxelModel run_script(const Script& script, const VoxelModel& model, const VoxelModel* marks, const ScriptInputs& inputs);
 
 struct NamedScript {
     std::string name, source;

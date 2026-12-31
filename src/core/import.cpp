@@ -8,14 +8,14 @@
 #include <optional>
 #include <sstream>
 
+#include "edit_ops.hpp"
 #include "scene.hpp"
 
 namespace vxl {
 namespace {
 
 constexpr size_t kMaxVoxels = 32u << 20;
-constexpr int kMaxExtent = 4096;
-constexpr size_t kMaxCells = 512u << 20;
+constexpr int kMaxExtent = kMaxModelSize;
 
 class ByteReader {
 public:
@@ -264,7 +264,7 @@ std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest
 
 std::vector<ColoredVoxel> voxels_from_heights(const Image& heights, int max_height) {
     if (heights.width > kMaxExtent || heights.height > kMaxExtent) throw ImportError("the image is larger than " + std::to_string(kMaxExtent) + " pixels");
-    if (max_height < 1 || max_height > kMaxModelSize) throw InvalidArgument("height out of range: " + std::to_string(max_height));
+    if (max_height < 1 || max_height > kMaxExtent) throw InvalidArgument("height out of range: " + std::to_string(max_height));
     const auto level = [&](int x, int y) {
         if (x < 0 || y < 0 || x >= heights.width || y >= heights.height) return 0;
         const Rgba c = heights.at(x, y);
@@ -304,33 +304,13 @@ Document document_from_voxels(std::span<const ColoredVoxel> voxels) {
     const Vec3i extent = high - low + Vec3i{1, 1, 1};
     if (std::max({extent.x, extent.y, extent.z}) > kMaxExtent) throw ImportError("the scene spans more than " + std::to_string(kMaxExtent) + " voxels");
     Quantized q = quantize(colors, vox_fallback_palette());
-    constexpr Vec3i kTile{kMaxModelSize, kMaxModelSize, kMaxModelSize};
-    const Vec3i counts = (extent + kTile - Vec3i{1, 1, 1}) / kMaxModelSize;
-    const auto index_of = [&](Vec3i tile) { return static_cast<size_t>(tile.x + counts.x * (tile.y + counts.y * tile.z)); };
-    std::vector<std::optional<VoxelModel>> tiles(static_cast<size_t>(volume(counts)));
-    size_t cells = 0;
-    for (size_t i = 0; i < voxels.size(); ++i) {
-        const Vec3i p = voxels[i].cell - low, tile = p / kMaxModelSize;
-        std::optional<VoxelModel>& model = tiles[index_of(tile)];
-        if (!model) {
-            const Vec3i size = min(extent - tile * kMaxModelSize, kTile);
-            cells += static_cast<size_t>(volume(size));
-            if (cells > kMaxCells) throw ImportError("the voxels are spread over too much space. Import them at a smaller size.");
-            model.emplace(size);
-        }
-        model->set(p - tile * kMaxModelSize, q.indices[i]);
-    }
-    Document doc = new_document({1, 1, 1});
-    doc = remove_nodes(doc, std::vector<int>{2});
+    VoxelModel model(extent);
+    CellWriter write(model);
+    for (size_t i = 0; i < voxels.size(); ++i) write.set(voxels[i].cell - low, q.indices[i]);
+    Document doc = remove_nodes(new_document({1, 1, 1}), std::vector<int>{2});
     doc.models.clear();
     doc.palette = q.palette;
-    for_each_cell(counts, [&](Vec3i tile) {
-        std::optional<VoxelModel>& model = tiles[index_of(tile)];
-        if (!model) return;
-        const Vec3i corner = tile * kMaxModelSize - Vec3i{extent.x / 2, extent.y / 2, 0}, pivot = model->size() / 2;
-        doc = add_instance(doc, std::move(*model), corner + pivot).doc;
-    });
-    return doc;
+    return add_instance(doc, std::move(model), {0, 0, extent.z / 2}).doc;
 }
 
 Document with_scene(const Document& doc, const Document& other, const std::string& name) {
@@ -367,11 +347,7 @@ Document with_scene(const Document& doc, const Document& other, const std::strin
     out.materials = std::make_shared<Materials>(std::move(materials));
 
     const int first_model = static_cast<int>(out.models.size());
-    for (const ModelPtr& m : other.models) {
-        VoxelModel copy = *m;
-        for (uint8_t& c : copy.cells()) c = map[c];
-        out.models.push_back(std::make_shared<VoxelModel>(std::move(copy)));
-    }
+    for (const ModelPtr& m : other.models) out.models.push_back(std::make_shared<VoxelModel>(remapped(*m, map)));
     const int first_node = next_node_id(out);
     for (const auto& [id, node] : other.nodes) {
         SceneNode copy = node;

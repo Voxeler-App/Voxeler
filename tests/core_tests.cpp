@@ -16,6 +16,7 @@
 #include "core/scene.hpp"
 #include "core/stamp.hpp"
 #include "core/tags.hpp"
+#include "core/tiles.hpp"
 #include "core/vox_io.hpp"
 #include "fixtures.hpp"
 
@@ -26,8 +27,9 @@ namespace {
 VoxelModel random_model(Vec3i size, unsigned seed, int percent) {
     std::mt19937 rng(seed);
     VoxelModel m(size);
-    for (uint8_t& c : m.cells())
-        if (static_cast<int>(rng() % 100) < percent) c = static_cast<uint8_t>(1 + rng() % 255);
+    for_each_cell(size, [&](Vec3i p) {
+        if (static_cast<int>(rng() % 100) < percent) m.set(p, static_cast<uint8_t>(1 + rng() % 255));
+    });
     return m;
 }
 
@@ -44,7 +46,8 @@ std::vector<Rotation> all_rotations() {
 
 TEST_CASE("model rejects bad sizes") {
     CHECK_THROWS_AS(VoxelModel({0, 1, 1}), InvalidArgument);
-    CHECK_THROWS_AS(VoxelModel({1, 257, 1}), InvalidArgument);
+    CHECK_THROWS_AS(VoxelModel({1, kMaxModelSize + 1, 1}), InvalidArgument);
+    CHECK_THROWS_AS(VoxelModel({kMaxModelSize, kMaxModelSize, 1024}), InvalidArgument);
 }
 
 TEST_CASE("rotation byte round-trips for all 48 signed permutations") {
@@ -97,7 +100,7 @@ TEST_CASE("brush shapes") {
     CHECK(cells_in(ball_boxes(1)) == 1);
     CHECK(cells_in(ball_boxes(3)) == 19);
     CHECK_THROWS_AS(cube_boxes(0), InvalidArgument);
-    CHECK_THROWS_AS(ball_boxes(kMaxModelSize + 1), InvalidArgument);
+    CHECK_THROWS_AS(ball_boxes(kMaxBrushSize + 1), InvalidArgument);
 }
 
 TEST_CASE("balls hold the cells within their radius") {
@@ -241,6 +244,103 @@ TEST_CASE("bricks patched after an edit are those of a fresh build") {
         for (size_t n = 0; n < a.index.size(); ++n) REQUIRE(((a.index[n] & kBrickOccupied) != 0 ? kBrickOccupied : a.index[n]) == ((b.index[n] & kBrickOccupied) != 0 ? kBrickOccupied : b.index[n]));
         for_each_cell(size, [&](Vec3i p) { REQUIRE(texel_at(a, p) == texel_at(b, p)); });
         for_each_voxel(*model, [&](Vec3i p, uint8_t c) { REQUIRE(texel_at(a, p) == Texel{c, static_cast<uint8_t>(marks && marks->at(p) ? 1 : 0)}); });
+    }
+}
+
+TEST_CASE("bricks of a large object never let a ray skip a voxel") {
+    const Vec3i size{1200, 900, 300};
+    VoxelModel model(size);
+    std::mt19937 rng(3);
+    const auto any_cell = [&] { return Vec3i{static_cast<int>(rng() % 1200), static_cast<int>(rng() % 900), static_cast<int>(rng() % 300)}; };
+    for (int i = 0; i < 300; ++i) model.set(any_cell(), 5);
+    ModelBricks live;
+    live.show(std::make_shared<VoxelModel>(model), nullptr);
+    for (int i = 0; i < 12; ++i) {
+        const Vec3i a = any_cell();
+        const std::array box{colored({{a, min(a + Vec3i{60, 50, 40}, size)}}, 9)};
+        model = i % 3 == 2 ? erase(model, box) : attach(model, box);
+        live.show(std::make_shared<VoxelModel>(model), nullptr);
+    }
+    ModelBricks fresh;
+    fresh.show(std::make_shared<VoxelModel>(model), nullptr);
+    int wrong = 0;
+    for (size_t n = 0; n < live.map().index.size(); ++n) {
+        const uint32_t a = live.map().index[n], b = fresh.map().index[n];
+        wrong += (a & kBrickOccupied) != 0 ? (b & kBrickOccupied) == 0 : (b & kBrickOccupied) != 0 || a < 1 || a > b;
+    }
+    CHECK(wrong == 0);
+    for_each_voxel(model, [&](Vec3i p, uint8_t c) { wrong += texel_at(live.map(), p).color != c; });
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("a large object only takes the memory of its voxels") {
+    VoxelModel m({4096, 4096, 512});
+    m.set({}, 1);
+    m.set({4095, 4095, 511}, 2);
+    m.set({2000, 1000, 300}, 3);
+    CHECK(m.bytes() < 100000);
+    CHECK(count(m) == 3);
+    CHECK(content_bounds(m) == m.box());
+    const VoxelModel copy = with_box(m, {2000, 1000, 300}, {2010, 1000, 300}, 4);
+    CHECK(copy.bytes_beside(m) == sizeof(Block));
+    CHECK(copy.at({2000, 1000, 300}) == 3);
+    CHECK(m.at({2001, 1000, 300}) == 0);
+    CHECK(copy != m);
+    // Rubbed out again it is the same, though some of its blocks are empty now.
+    CHECK(erase(copy, std::array{colored({box_between({2001, 1000, 300}, {2010, 1000, 300})}, 1)}) == m);
+    const VoxelModel turned = transformed(m, quarter_turn(1));
+    CHECK(turned.size() == Vec3i{512, 4096, 4096});
+    CHECK(transformed(turned, quarter_turn(1).transposed()) == m);
+    CHECK(resized(resized(m, {4100, 4101, 600}, {3, 4, 5}), m.size(), {-3, -4, -5}) == m);
+    CHECK(count(dilated(m, 1).voxels) == 21);
+    CHECK_FALSE(content_bounds(eroded(m, 1)));
+    CHECK(greedy_mesh(m).size() == 18);
+    CHECK_THROWS_AS(solid({1100, 1100, 1100}, 1), InvalidArgument);
+}
+
+TEST_CASE("objects larger than a .vox model are saved in tiles and come back whole") {
+    VoxelModel large({700, 300, 90}), small = random_model({12, 7, 9}, 4, 40);
+    std::mt19937 rng(6);
+    for (int i = 0; i < 2000; ++i) large.set({static_cast<int>(rng() % 700), static_cast<int>(rng() % 300), static_cast<int>(rng() % 90)}, static_cast<uint8_t>(1 + rng() % 255));
+    VoxelModel larger({257, 31, 600});
+    larger.set({256, 30, 599}, 8);
+    Document doc = add_instance(with_model(new_document({4, 4, 4}), 0, large), small, {5, 6, 7}).doc;
+    doc = with_name(with_transform(doc, 2, 0, {quarter_turn(2) * quarter_turn(0), {11, -20, 33}}), 2, "terrain");
+    doc = duplicate_linked(doc, 2, 0, {900, 0, 0}).doc;
+    SUBCASE("still") {}
+    SUBCASE("with voxels of another size at a later frame") { doc = with_model(with_model_key(doc, 2, 4), 2, larger); }
+    SUBCASE("empty") {
+        doc = with_model(doc, 0, VoxelModel({300, 1, 1}));
+        CHECK(same_content(read_vox(write_vox(doc)), doc));
+        return;
+    }
+
+    const Document tiled = with_tiles(doc);
+    for (const ModelPtr& m : tiled.models) CHECK(std::max({m->size().x, m->size().y, m->size().z}) <= kMaxTileSize);
+    for (const int frame : {0, 4}) {
+        // Other programs see the same voxels in the same places.
+        const auto voxels = [&](const Document& d) {
+            std::map<std::array<int, 3>, uint8_t> out;
+            for (const Instance& i : flatten(d, frame)) {
+                const VoxelModel& m = *d.models[static_cast<size_t>(i.model)];
+                for_each_voxel(m, [&](Vec3i p, uint8_t c) { const Vec3i w = world_cell(i, m.size(), p); out[{w.x, w.y, w.z}] = c; });
+            }
+            return out;
+        };
+        CHECK(voxels(tiled) == voxels(doc));
+    }
+    CHECK(same_content(without_tiles(tiled), doc));
+    CHECK(same_content(read_vox(write_vox(doc)), doc));
+
+    // A tile that was moved, hidden or removed by another program is respected.
+    const int first = std::get<GroupNode>(tiled.nodes.at(transform_node(tiled, 2).child)).children.front();
+    const auto still_a_group = [&](const Document& changed) { return std::holds_alternative<GroupNode>(without_tiles(changed).nodes.at(transform_node(tiled, 2).child)); };
+    CHECK(still_a_group(with_transform(tiled, first, 0, {{}, {1, 2, 3}})));
+    CHECK(still_a_group(with_visibility(tiled, first, false)));
+    for (const char* text : {"", "700 300", "700 300 90 1", "0 300 90", "700 300 99999999", "16384 16384 16384", "x"}) {
+        Document damaged = tiled;
+        std::get<GroupNode>(damaged.nodes.at(transform_node(tiled, 2).child)).attributes["_vxl_sizes"] = text;
+        CHECK(still_a_group(damaged));
     }
 }
 
@@ -449,7 +549,7 @@ TEST_CASE("edges move by round distances") {
     CHECK(dilated(solid({4, 4, 4}, 3), 2).voxels.size() == Vec3i{8, 8, 8});
     CHECK(dilated(solid({4, 4, 4}, 3), 2).origin == Vec3i{-2, -2, -2});
     CHECK(dilated(with_box(VoxelModel({9, 9, 9}), {4, 4, 4}, {4, 4, 4}, 3), 2).voxels.size() == Vec3i{9, 9, 9});
-    CHECK(dilated(solid({256, 1, 255}, 3), 2).voxels.size() == Vec3i{256, 5, 256});
+    CHECK(dilated(solid({kMaxModelSize, 1, 3}, 3), 2).voxels.size() == Vec3i{kMaxModelSize, 5, 7});
     // Everything selected has no edge.
     const VoxelModel block = solid({5, 5, 5}, 2), all = solid({5, 5, 5}, 1);
     CHECK(eroded_marks(block, all, 3) == all);

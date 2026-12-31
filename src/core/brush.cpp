@@ -27,35 +27,44 @@ VoxelModel flood(const VoxelModel& model, Vec3i start, std::span<const Vec3i> st
 }
 
 void require_diameter(int diameter) {
-    if (diameter < 1 || diameter > kMaxModelSize) throw InvalidArgument("brush diameter out of range: " + std::to_string(diameter));
+    if (diameter < 1 || diameter > kMaxBrushSize) throw InvalidArgument("brush diameter out of range: " + std::to_string(diameter));
 }
 
 int wrapped(int i, int size) { return ((i % size) + size) % size; }
 
-// Applies write(cell, color) wherever the tile has a color.
+// Applies write(cell, color) wherever the tile has a color. Without `fills`, empty cells stay as they are.
 template <typename Write>
-VoxelModel printed(const VoxelModel& model, std::span<const Print> prints, const Write& write) {
+VoxelModel printed(const VoxelModel& model, std::span<const Print> prints, bool fills, const Write& write) {
     VoxelModel out = model;
     for (const Print& print : prints) {
         const Vec3i size = print.tile.size();
+        const bool plain = volume(size) == 1;
+        const uint8_t ink = print.tile.at({});
+        if (plain && ink == 0) continue;
         for (const Box& box : print.boxes) {
             const Box inside = overlap(box, out.box());
-            const int length = inside.size().x;
-            if (length <= 0) continue;
-            for (int z = inside.lo.z; z < inside.hi.z; ++z)
-                for (int y = inside.lo.y; y < inside.hi.y; ++y) {
-                    uint8_t* cells = out.row({inside.lo.x, y, z});
-                    const uint8_t* colors = print.tile.row({0, wrapped(y - print.origin.y, size.y), wrapped(z - print.origin.z, size.z)});
-                    if (size.x == 1) {
-                        if (const uint8_t color = *colors)
-                            for (int x = 0; x < length; ++x) cells[x] = write(cells[x], color);
-                        continue;
+            if (std::min({inside.size().x, inside.size().y, inside.size().z}) <= 0) continue;
+            const Vec3i low = block_of(inside.lo), high = block_of(inside.hi - Vec3i{1, 1, 1});
+            for_each_cell(high - low + Vec3i{1, 1, 1}, [&](Vec3i b) {
+                b = b + low;
+                if (!fills && !out.block(b)) return;
+                Block& cells = out.edit_block(b);
+                const Box part = overlap(block_box(b), inside);
+                for (int z = part.lo.z; z < part.hi.z; ++z)
+                    for (int y = part.lo.y; y < part.hi.y; ++y) {
+                        uint8_t* row = &cells[cell_in_block({0, y, z})];
+                        const int first = part.lo.x & 15, last = first + part.size().x;
+                        if (plain) {
+                            for (int x = first; x < last; ++x) row[x] = write(row[x], ink);
+                            continue;
+                        }
+                        Vec3i at{wrapped(part.lo.x - print.origin.x, size.x), wrapped(y - print.origin.y, size.y), wrapped(z - print.origin.z, size.z)};
+                        for (int x = first; x < last; ++x) {
+                            if (const uint8_t color = print.tile.at(at)) row[x] = write(row[x], color);
+                            if (++at.x == size.x) at.x = 0;
+                        }
                     }
-                    for (int x = 0, at = wrapped(inside.lo.x - print.origin.x, size.x); x < length; ++x) {
-                        if (const uint8_t color = colors[at]) cells[x] = write(cells[x], color);
-                        if (++at == size.x) at = 0;
-                    }
-                }
+            });
         }
     }
     return out;
@@ -109,9 +118,9 @@ VoxelModel region_marks(const VoxelModel& model, Vec3i cell) {
 }
 
 VoxelModel color_marks(const VoxelModel& model, uint8_t color) {
-    VoxelModel marks(model.size());
-    if (color != 0) std::transform(model.cells().begin(), model.cells().end(), marks.cells().begin(), [&](uint8_t c) { return c == color ? uint8_t{1} : uint8_t{0}; });
-    return marks;
+    std::array<uint8_t, 256> map{};
+    if (color != 0) map[color] = 1;
+    return remapped(model, map);
 }
 
 Boxes runs_of(const VoxelModel& model) {
@@ -149,16 +158,16 @@ std::vector<Print> with_mirrors(Print print, Vec3i model_size, std::array<bool, 
 }
 
 VoxelModel attach(const VoxelModel& model, std::span<const Print> prints) {
-    return printed(model, prints, [](uint8_t old, uint8_t color) { return old ? old : color; });
+    return printed(model, prints, true, [](uint8_t old, uint8_t color) { return old ? old : color; });
 }
 VoxelModel paint(const VoxelModel& model, std::span<const Print> prints) {
-    return printed(model, prints, [](uint8_t old, uint8_t color) { return old ? color : old; });
+    return printed(model, prints, false, [](uint8_t old, uint8_t color) { return old ? color : old; });
 }
 VoxelModel erase(const VoxelModel& model, std::span<const Print> prints) {
-    return printed(model, prints, [](uint8_t, uint8_t) { return uint8_t{0}; });
+    return printed(model, prints, false, [](uint8_t, uint8_t) { return uint8_t{0}; });
 }
 VoxelModel marked(const VoxelModel& marks, std::span<const Print> prints) {
-    return printed(marks, prints, [](uint8_t, uint8_t) { return uint8_t{1}; });
+    return printed(marks, prints, true, [](uint8_t, uint8_t) { return uint8_t{1}; });
 }
 
 }  // namespace vxl

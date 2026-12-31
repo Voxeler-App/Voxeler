@@ -22,13 +22,13 @@ int count(const VoxelModel& m) {
     return n;
 }
 
-VoxelModel run(const std::string& source, const VoxelModel& model, std::vector<uint8_t> mask = {}) {
+VoxelModel run(const std::string& source, const VoxelModel& model, const VoxelModel* marks = nullptr) {
     const Script s = compile_script(source);
     ScriptInputs inputs;
     inputs.color = 9;
     inputs.frame = 2;
     for (const ScriptArgument& a : s.arguments) inputs.arguments.push_back(a.value);
-    return run_script(s, model, mask, inputs);
+    return run_script(s, model, marks, inputs);
 }
 
 float evaluate(const std::string& source) { return static_cast<float>(run(source, VoxelModel({1, 1, 1})).at({0, 0, 0})); }
@@ -88,9 +88,9 @@ TEST_CASE("scripts read positions, the old model and their arguments") {
     const VoxelModel moved = run("voxel(x - 1, y, z)", m);
     CHECK(moved.at({3, 3, 1}) == 77);
     CHECK(count(moved) == 1);
-    std::vector<uint8_t> mask(m.cells().size());
-    mask[m.offset({0, 0, 0})] = 1;
-    const VoxelModel masked = run("5", m, mask);
+    VoxelModel mask(m.size());
+    mask.set({0, 0, 0}, 1);
+    const VoxelModel masked = run("5", m, &mask);
     CHECK(count(masked) == 2);
     CHECK(masked.at({0, 0, 0}) == 5);
     CHECK(masked.at({2, 3, 1}) == 77);
@@ -252,11 +252,11 @@ TEST_CASE("height map columns leave no visible gaps") {
     CHECK(bottom[1] == 0);
 }
 
-TEST_CASE("large imports are tiled and keep every voxel in place") {
+TEST_CASE("large imports are one object and keep every voxel in place") {
     std::vector<ColoredVoxel> v;
     for (int i = 0; i < 700; i += 7) v.push_back({{i - 300, i / 2, i / 3}, {static_cast<uint8_t>(i % 200), 9, 9, 255}});
     const Document doc = document_from_voxels(v);
-    CHECK(doc.models.size() == 3);
+    CHECK(doc.models.size() == 1);
     std::map<std::array<int, 3>, Rgba> seen;
     for (const Instance& i : flatten(doc, 0)) {
         const VoxelModel& m = *doc.models[static_cast<size_t>(i.model)];
@@ -329,7 +329,7 @@ TEST_CASE("scale and repeat") {
     CHECK(row.size() == Vec3i{6, 2, 1});
     CHECK(count(row) == 6);
     CHECK(row.at({5, 1, 0}) == 3);
-    CHECK_THROWS_AS(repeated(m, {200, 1, 1}), InvalidArgument);
+    CHECK_THROWS_AS(repeated(m, {kMaxModelSize, 1, 1}), InvalidArgument);
 }
 
 TEST_CASE("align, ground and merge") {
@@ -367,6 +367,7 @@ TEST_CASE("GLB structure") {
     CHECK(data == 12 * (4 * 12 * 2 + 6 * 4));
     CHECK_THROWS_AS(glb_bytes({}, starter_palette(), {}), InvalidArgument);
     const Image strip = slice_strip(m, starter_palette());
+    CHECK_THROWS_AS(slice_strip(VoxelModel({4096, 4096, 256}), starter_palette()), InvalidArgument);
     CHECK(strip.height == 9);
     CHECK(strip.at(0, 2).a == 255);
     CHECK(strip.at(2, 6).a == 255);

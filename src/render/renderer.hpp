@@ -112,7 +112,7 @@ private:
     };
 
     void ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc);
-    void upload_index(VoxelTextures& voxels, const BrickMap& map);
+    void upload_index(VoxelTextures& voxels, const BrickMap& map, const Box& changed);
     void upload_bricks(const gpu::TexturePtr& atlas, const BrickMap& map, std::span<const uint32_t> ids);
     void upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t room);  // room for this many bricks
     void upload_sky(Sky& sky, const SkyImage& image);

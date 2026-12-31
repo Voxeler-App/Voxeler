@@ -5,6 +5,8 @@
 #include <sstream>
 #include <unordered_map>
 
+#include "edit_ops.hpp"
+
 namespace vxl {
 namespace {
 
@@ -166,20 +168,19 @@ Document with_swapped_colors(const Document& doc, uint8_t a, uint8_t b) {
     Materials materials = *doc.materials;
     std::swap(materials[a], materials[b]);
     out.materials = std::make_shared<Materials>(std::move(materials));
-    for (ModelPtr& m : out.models) {
-        const auto cells = m->cells();
-        if (std::none_of(cells.begin(), cells.end(), [&](uint8_t c) { return c == a || c == b; })) continue;
-        VoxelModel swapped = *m;
-        for (uint8_t& c : swapped.cells()) c = c == a ? b : (c == b ? a : c);
-        m = std::make_shared<VoxelModel>(std::move(swapped));
-    }
+    std::array<uint8_t, 256> map{};
+    for (size_t i = 0; i < map.size(); ++i) map[i] = static_cast<uint8_t>(i);
+    std::swap(map[a], map[b]);
+    for (ModelPtr& m : out.models)
+        if (VoxelModel swapped = remapped(*m, map); swapped != *m) m = std::make_shared<VoxelModel>(std::move(swapped));
     return out;
 }
 
 std::array<bool, 256> used_colors(const Document& doc) {
     std::array<bool, 256> used{};
     for (const ModelPtr& m : doc.models)
-        for (const uint8_t c : m->cells()) used[c] = true;
+        for (const PlacedBlock& b : blocks_of(*m))
+            for (const uint8_t c : *b.cells) used[c] = true;
     used[0] = false;
     return used;
 }

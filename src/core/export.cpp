@@ -10,6 +10,8 @@
 namespace vxl {
 namespace {
 
+constexpr int64_t kMaxStripPixels = int64_t{1} << 27;
+
 std::string linear(uint8_t v) { return number_text(std::pow(static_cast<float>(v) / 255.0f, 2.2f)); }
 
 std::string material_json(size_t index, Rgba c, const Material& m) {
@@ -60,6 +62,7 @@ std::vector<std::byte> glb_bytes(const std::vector<Quad>& quads, const Palette& 
 
 Image slice_strip(const VoxelModel& model, const Palette& palette) {
     const Vec3i size = model.size();
+    if (volume(size) > kMaxStripPixels) throw InvalidArgument("the object is too large for one picture of all its slices");
     Image out{size.x, size.y * size.z, {}};
     out.pixels.resize(static_cast<size_t>(size.x) * static_cast<size_t>(size.y) * static_cast<size_t>(size.z));
     for_each_voxel(model, [&](Vec3i p, uint8_t c) {

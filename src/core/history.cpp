@@ -11,7 +11,7 @@ size_t added_bytes(const Document& before, const Document& after) {
         const ModelPtr& m = after.models[i];
         // Nearly always in the same place.
         const bool shared = (i < before.models.size() && before.models[i] == m) || std::find(before.models.begin(), before.models.end(), m) != before.models.end();
-        if (!shared) bytes += m->cells().size();
+        if (!shared) bytes += i < before.models.size() ? m->bytes_beside(*before.models[i]) : m->bytes();
     }
     return bytes;
 }

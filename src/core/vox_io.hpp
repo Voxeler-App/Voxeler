@@ -10,6 +10,7 @@
 
 namespace vxl {
 
+// Objects larger than a model can be in the file are cut into tiles, and put together again.
 Document read_vox(std::span<const std::byte> bytes);
 std::vector<std::byte> write_vox(const Document& doc);
 

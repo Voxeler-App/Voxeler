@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "scene.hpp"
@@ -10,6 +11,7 @@ namespace vxl {
 
 inline constexpr int kBrickSize = 8;
 inline constexpr uint32_t kBrickOccupied = 0x80000000u;
+inline constexpr size_t kMaxBricks = size_t{1} << 19;
 
 struct Texel {
     uint8_t color = 0;
@@ -20,7 +22,7 @@ struct Texel {
 using Brick = std::array<Texel, 512>;
 
 // Sparse grid for GPU traversal. Index cells hold kBrickOccupied | brick id, or for empty bricks
-// the Chebyshev distance to the nearest occupied one, which rays may skip.
+// how many bricks around them are empty as well, or fewer, which rays may skip.
 struct BrickMap {
     Vec3i origin;  // world cell of the grid's first cell
     Vec3i bricks;
@@ -44,7 +46,7 @@ Vec3i atlas_size(size_t bricks);
 class ModelBricks {
 public:
     struct Change {
-        bool index = false;
+        std::optional<Box> index;      // the entries that may differ
         std::vector<uint32_t> bricks;  // ids, ascending
     };
     // `marks` has the model's size and is not 0 on highlighted voxels. Both may be null.

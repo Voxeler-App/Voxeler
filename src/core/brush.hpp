@@ -10,6 +10,8 @@ namespace vxl {
 
 using Boxes = std::vector<Box>;
 
+inline constexpr int kMaxBrushSize = 256;
+
 // Around the origin. Even diameters reach one cell further down than up.
 Boxes cube_boxes(int diameter);
 Boxes ball_boxes(int diameter);

@@ -108,11 +108,20 @@ void Renderer::ensure(gpu::TexturePtr& texture, const gpu::TextureDesc& desc) {
     if (!texture || texture->desc().size != desc.size) texture = device_.create_texture(desc);
 }
 
-void Renderer::upload_index(VoxelTextures& voxels, const BrickMap& map) {
+void Renderer::upload_index(VoxelTextures& voxels, const BrickMap& map, const Box& changed) {
     ensure(voxels.index, {map.bricks, gpu::Format::R32Uint, true});
-    device_.upload_all(voxels.index, bytes(map.index));
     voxels.origin = map.origin;
     voxels.bricks = map.bricks;
+    if (changed == Box{{}, map.bricks}) return device_.upload_all(voxels.index, bytes(map.index));
+    const Vec3i size = changed.size();
+    std::vector<uint32_t> part;
+    part.reserve(static_cast<size_t>(volume(size)));
+    for (int z = changed.lo.z; z < changed.hi.z; ++z)
+        for (int y = changed.lo.y; y < changed.hi.y; ++y) {
+            const auto row = map.index.begin() + changed.lo.x + std::ptrdiff_t{map.bricks.x} * (y + std::ptrdiff_t{map.bricks.y} * z);
+            part.insert(part.end(), row, row + size.x);
+        }
+    device_.upload(voxels.index, std::array{gpu::TexelBlock{changed.lo, size, bytes(part)}});
 }
 
 // Bricks next to each other in the atlas go as one block. `ids` are ascending.
@@ -132,19 +141,21 @@ void Renderer::upload_voxels(VoxelTextures& voxels, const BrickMap& map, size_t 
     ensure(voxels.atlas, {atlas_size(room), gpu::Format::RG8Uint, true});
     std::vector<uint32_t> all(map.atlas.size());
     std::iota(all.begin(), all.end(), 0u);
-    upload_index(voxels, map);
+    upload_index(voxels, map, {{}, map.bricks});
     upload_bricks(voxels.atlas, map, all);
 }
 
 void Renderer::set_model(ModelPtr model, ModelPtr marks) {
     const ModelBricks::Change change = model_bricks_.show(std::move(model), std::move(marks));
     const BrickMap& map = model_bricks_.map();
-    if (!model_.atlas || model_.bricks != map.bricks) {
-        // Room for a full model, at most 32 MB, so strokes keep the texture.
-        upload_voxels(model_, map, static_cast<size_t>(volume(map.bricks)));
+    const size_t needed = map.atlas.size();
+    if (!model_.atlas || model_.bricks != map.bricks || volume(model_.atlas->desc().size) < static_cast<int64_t>(needed) * int64_t{kBrickSize} * kBrickSize * kBrickSize) {
+        // Room to grow, so that most strokes keep the texture: 32 MB, or a quarter more than there is.
+        const size_t room = std::max(size_t{1} << 15, needed + needed / 4);
+        upload_voxels(model_, map, std::min({room, static_cast<size_t>(volume(map.bricks)), kMaxBricks}));
         return;
     }
-    if (change.index) upload_index(model_, map);
+    if (change.index) upload_index(model_, map, *change.index);
     upload_bricks(model_.atlas, map, change.bricks);
 }
 

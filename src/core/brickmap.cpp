@@ -10,7 +10,6 @@ namespace vxl {
 namespace {
 
 constexpr int64_t kMaxIndexCells = int64_t{1} << 26;
-constexpr size_t kMaxBricks = size_t{1} << 19;
 constexpr uint32_t kMaxDistance = 64;
 
 Vec3i bricks_for(Vec3i size) { return (size + Vec3i{kBrickSize - 1, kBrickSize - 1, kBrickSize - 1}) / kBrickSize; }
@@ -62,30 +61,33 @@ void mark_gaps(Brick& brick) {
                 if (brick[i].color == 0) brick[i].mark = !(halves[z / 4][y / 4] >> x & 1u) ? 3 : (!(pairs[z / 2][y / 2] >> x & 1u) ? 1 : 0);
 }
 
-// Calls f(row start in the model, row start in the brick, cells) for the part of a brick inside the model. Stops when f returns true.
+// Bricks are eighths of a block.
+const uint8_t* brick_row(const Block& block, Vec3i brick, int y, int z) { return block.data() + cell_in_block(brick * kBrickSize + Vec3i{0, y, z}); }
+
+const Block* block_with(const VoxelModel* model, Vec3i brick) { return model ? model->block(block_of(brick * kBrickSize)) : nullptr; }
+
 template <typename F>
-bool any_row(const VoxelModel& model, Vec3i brick, const F& f) {
-    const Vec3i low = brick * kBrickSize, count = min(model.size() - low, Vec3i{kBrickSize, kBrickSize, kBrickSize});
-    for (int z = 0; z < count.z; ++z)
-        for (int y = 0; y < count.y; ++y)
-            if (f(model.offset(low + Vec3i{0, y, z}), brick_offset({0, y, z}), static_cast<size_t>(count.x))) return true;
+bool any_brick_row(const F& f) {
+    for (int z = 0; z < kBrickSize; ++z)
+        for (int y = 0; y < kBrickSize; ++y)
+            if (f(y, z)) return true;
     return false;
 }
 
 bool differs(const VoxelModel* before, const VoxelModel* after, Vec3i brick) {
-    if (before == after) return false;
+    const Block *a = block_with(before, brick), *b = block_with(after, brick);
     static constexpr std::array<uint8_t, kBrickSize> nothing{};
-    const VoxelModel& either = before ? *before : *after;
-    return any_row(either, brick, [&](size_t at, size_t, size_t count) {
-        return std::memcmp(before ? &before->cells()[at] : nothing.data(), after ? &after->cells()[at] : nothing.data(), count) != 0;
-    });
+    return a != b && any_brick_row([&](int y, int z) { return std::memcmp(a ? brick_row(*a, brick, y, z) : nothing.data(), b ? brick_row(*b, brick, y, z) : nothing.data(), kBrickSize) != 0; });
 }
 
 Brick brick_of(const VoxelModel& model, const VoxelModel* marks, Vec3i brick) {
     Brick out{};
-    any_row(model, brick, [&](size_t from, size_t to, size_t count) {
-        for (size_t x = 0; x < count; ++x)
-            if (const uint8_t color = model.cells()[from + x]) out[to + x] = {color, static_cast<uint8_t>(marks && marks->cells()[from + x] ? 1 : 0)};
+    const Block &block = *block_with(&model, brick), *marked = block_with(marks, brick);
+    any_brick_row([&](int y, int z) {
+        const uint8_t *colors = brick_row(block, brick, y, z), *chosen = marked ? brick_row(*marked, brick, y, z) : nullptr;
+        const size_t to = brick_offset({0, y, z});
+        for (size_t x = 0; x < kBrickSize; ++x)
+            if (colors[x]) out[to + x] = {colors[x], static_cast<uint8_t>(chosen && chosen[x] ? 1 : 0)};
         return false;
     });
     mark_gaps(out);
@@ -93,10 +95,31 @@ Brick brick_of(const VoxelModel& model, const VoxelModel* marks, Vec3i brick) {
 }
 
 bool is_empty(const VoxelModel* model, Vec3i brick) {
-    return !model || !any_row(*model, brick, [&](size_t at, size_t, size_t count) {
-        const auto row = model->cells().subspan(at, count);
-        return std::any_of(row.begin(), row.end(), [](uint8_t c) { return c != 0; });
-    });
+    const Block* block = block_with(model, brick);
+    static constexpr std::array<uint8_t, kBrickSize> nothing{};
+    return !block || !any_brick_row([&](int y, int z) { return std::memcmp(brick_row(*block, brick, y, z), nothing.data(), kBrickSize) != 0; });
+}
+
+// Full passes over the index take too long for every stroke on a larger one.
+constexpr int64_t kSmallIndex = int64_t{1} << 16;
+
+// Corrects the distances around bricks that were just filled. Returns where entries changed.
+Box bring_closer(BrickMap& map, std::vector<Vec3i> open) {
+    Box changed = box_between(open.front(), open.front());
+    const Box all{{}, map.bricks};
+    for (size_t next = 0; next < open.size(); ++next) {
+        const Vec3i from = open[next];
+        changed = joined(changed, box_between(from, from));
+        const uint32_t entry = map.index[index_offset(map.bricks, from)], further = (entry & kBrickOccupied ? 0u : entry) + 1u;
+        const Box around = overlap({from - Vec3i{1, 1, 1}, from + Vec3i{2, 2, 2}}, all);
+        for_each_cell(around.size(), [&](Vec3i q) {
+            uint32_t& other = map.index[index_offset(map.bricks, around.lo + q)];
+            if (other & kBrickOccupied || other <= further) return;
+            other = further;
+            open.push_back(around.lo + q);
+        });
+    }
+    return changed;
 }
 
 }  // namespace
@@ -112,57 +135,86 @@ Vec3i atlas_size(size_t bricks) {
 }
 
 ModelBricks::Change ModelBricks::show(ModelPtr model, ModelPtr marks) {
-    if (model && marks && marks->size() != model->size()) throw InvalidArgument("highlight marks do not match the model");
+    if (!model) marks = nullptr;
+    if (marks && marks->size() != model->size()) throw InvalidArgument("highlight marks do not match the model");
     const Vec3i bricks = model ? bricks_for(model->size()) : Vec3i{1, 1, 1};
     Change change;
-    if (!model || !model_ || model->size() != model_->size()) {
-        map_ = {{}, bricks, std::vector<uint32_t>(static_cast<size_t>(volume(bricks))), {}};
-        map_.atlas.reserve(map_.index.size());
+    const bool starts_over = !model || !model_ || model->size() != model_->size();
+    if (starts_over) {
+        map_ = {{}, bricks, std::vector<uint32_t>(static_cast<size_t>(volume(bricks)), kMaxDistance), {}};
         unused_.clear();
         model_ = marks_ = nullptr;
-        change.index = true;
+        change.index = Box{{}, bricks};
     }
 
+    std::vector<Vec3i> changed = changed_blocks(model_.get(), model.get());
+    const auto same_block = [&](Vec3i block) { return (model_ ? model_->block(block) : nullptr) == (model ? model->block(block) : nullptr); };
+    for (const Vec3i block : changed_blocks(marks_.get(), marks.get()))
+        if (same_block(block)) changed.push_back(block);
+
     enum class Fate : uint8_t { Same, Emptied, Filled };
-    std::vector<Fate> fates(map_.index.size(), Fate::Same);
-    parallel_for(bricks.z, [&](int z) {
-        for_each_cell({bricks.x, bricks.y, 1}, [&](Vec3i b) {
-            b.z = z;
-            if (differs(model_.get(), model.get(), b) || differs(marks_.get(), marks.get(), b)) fates[index_offset(bricks, b)] = is_empty(model.get(), b) ? Fate::Emptied : Fate::Filled;
-        });
+    std::vector<std::array<Fate, 8>> fates(changed.size());
+    const auto brick_in = [&](Vec3i block, size_t i) { return block * 2 + Vec3i{static_cast<int>(i & 1), static_cast<int>(i >> 1 & 1), static_cast<int>(i >> 2)}; };
+    parallel_for(static_cast<int>(changed.size() + 63) / 64, [&](int batch) {
+        const size_t first = static_cast<size_t>(batch) * 64;
+        for (size_t c = first; c < std::min(first + 64, changed.size()); ++c)
+            for (size_t i = 0; i < 8; ++i) {
+                const Vec3i b = brick_in(changed[c], i);
+                if (b.x < bricks.x && b.y < bricks.y && b.z < bricks.z && (differs(model_.get(), model.get(), b) || differs(marks_.get(), marks.get(), b)))
+                    fates[c][i] = is_empty(model.get(), b) ? Fate::Emptied : Fate::Filled;
+            }
     });
     struct Update {
         Vec3i brick;
         uint32_t id;
     };
     std::vector<Update> updates;
-    size_t at = 0;
-    for_each_cell(bricks, [&](Vec3i b) {
-        uint32_t& entry = map_.index[at];
-        const Fate fate = fates[at++];
-        const bool was_filled = entry & kBrickOccupied;
-        if (fate == Fate::Emptied && was_filled) {
-            unused_.push_back(entry & ~kBrickOccupied);
-            entry = 0;
-            change.index = true;
-        }
-        if (fate != Fate::Filled) return;
-        if (!was_filled) {
-            if (unused_.empty()) {
-                unused_.push_back(static_cast<uint32_t>(map_.atlas.size()));
-                map_.atlas.emplace_back();
+    std::vector<Vec3i> added;
+    std::optional<Box> touched;
+    for (size_t c = 0; c < changed.size(); ++c)
+        for (size_t i = 0; i < 8; ++i) {
+            const Fate fate = fates[c][i];
+            if (fate == Fate::Same) continue;
+            const Vec3i b = brick_in(changed[c], i);
+            uint32_t& entry = map_.index[index_offset(bricks, b)];
+            const bool was_filled = entry & kBrickOccupied;
+            if (fate == Fate::Emptied) {
+                if (!was_filled) continue;
+                unused_.push_back(entry & ~kBrickOccupied);
+                // Never too far, which is all that rays need.
+                entry = 1;
+                touched = joined(touched, box_between(b, b));
+                continue;
             }
-            entry = kBrickOccupied | unused_.back();
-            unused_.pop_back();
-            change.index = true;
+            if (!was_filled) {
+                if (unused_.empty()) {
+                    if (map_.atlas.size() == kMaxBricks) {
+                        *this = {};
+                        throw InvalidArgument("the object has too many voxels to display");
+                    }
+                    unused_.push_back(static_cast<uint32_t>(map_.atlas.size()));
+                    map_.atlas.emplace_back();
+                }
+                entry = kBrickOccupied | unused_.back();
+                unused_.pop_back();
+                added.push_back(b);
+                touched = joined(touched, box_between(b, b));
+            }
+            updates.push_back({b, entry & ~kBrickOccupied});
         }
-        updates.push_back({b, entry & ~kBrickOccupied});
-    });
     parallel_for(static_cast<int>(updates.size() + 63) / 64, [&](int batch) {
         const size_t first = static_cast<size_t>(batch) * 64;
         for (size_t i = first; i < std::min(first + 64, updates.size()); ++i) map_.atlas[updates[i].id] = brick_of(*model, marks.get(), updates[i].brick);
     });
-    if (change.index) fill_distances(map_);
+    if (touched) {
+        if (starts_over || volume(bricks) <= kSmallIndex) {
+            fill_distances(map_);
+            touched = Box{{}, bricks};
+        } else if (!added.empty()) {
+            touched = joined(touched, bring_closer(map_, std::move(added)));
+        }
+        change.index = touched;
+    }
     for (const Update& u : updates) change.bricks.push_back(u.id);
     std::sort(change.bricks.begin(), change.bricks.end());
     model_ = std::move(model);

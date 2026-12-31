@@ -24,7 +24,7 @@ std::vector<ColoredVoxel> voxels_from_heights(const Image& heights, int max_heig
 // One voxel per opaque pixel, standing upright.
 std::vector<ColoredVoxel> voxels_from_picture(const Image& picture);
 
-// Picks a palette and splits anything larger than a model into tiles. Rests on the ground, centered.
+// One object with a palette of its own. Rests on the ground, centered.
 Document document_from_voxels(std::span<const ColoredVoxel> voxels);
 // Adds another scene as one group. Colors are matched, then given free palette entries, then approximated.
 Document with_scene(const Document& doc, const Document& other, const std::string& name);

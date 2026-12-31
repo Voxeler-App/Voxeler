@@ -157,14 +157,9 @@ std::optional<Box> Editor::selection_box() const {
 void Editor::select(const VoxelModel& marks, Combine combine) {
     const VoxelModel& m = model();
     if (marks.size() != m.size()) throw InvalidArgument("the marks do not fit the object");
-    VoxelModel next = combine == Combine::Replace || !has_selection() ? VoxelModel(m.size()) : *selection_;
-    bool any = false;
-    for (size_t i = 0; i < next.cells().size(); ++i) {
-        uint8_t& cell = next.cells()[i];
-        if (marks.cells()[i] && m.cells()[i]) cell = combine == Combine::Subtract ? 0 : 1;
-        any = any || cell;
-    }
-    selection_ = any ? std::make_shared<VoxelModel>(std::move(next)) : nullptr;
+    const uint8_t chosen = combine == Combine::Subtract ? 0 : 1;
+    VoxelModel next = with_marked(combine == Combine::Replace || !has_selection() ? VoxelModel(m.size()) : *selection_, m, marks, [&](uint8_t) { return chosen; });
+    selection_ = content_bounds(next) ? std::make_shared<VoxelModel>(std::move(next)) : nullptr;
     floating_.reset();
     ++revision_;
 }
@@ -428,7 +423,7 @@ VoxelModel Editor::scripted(const VoxelModel& m, const VoxelModel* marks, int fr
     const ScriptInputs inputs = script_inputs(frame);
     const Rotation& turn = active_->transform.rotation;
     const std::optional<VoxelModel> seen = marks ? std::optional(transformed(*marks, turn)) : std::nullopt;
-    return transformed(run_script(*brush.script, transformed(m, turn), seen ? std::as_const(*seen).cells() : std::span<const uint8_t>{}, inputs), scene_to_model());
+    return transformed(run_script(*brush.script, transformed(m, turn), seen ? &*seen : nullptr, inputs), scene_to_model());
 }
 
 Print Editor::inked(Boxes boxes, Vec3i normal) const {

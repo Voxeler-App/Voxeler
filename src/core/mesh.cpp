@@ -105,24 +105,33 @@ std::string y_up(Vec3i p) { return std::to_string(p.x) + " " + std::to_string(p.
 std::vector<Quad> greedy_mesh(const VoxelModel& model) {
     std::vector<Quad> quads;
     const Vec3i size = model.size();
+    const std::vector<PlacedBlock> blocks = blocks_of(model);
     for (int axis = 0; axis < 3; ++axis) {
         const int u = (axis + 1) % 3, v = (axis + 2) % 3;
-        const int nu = size[u], nv = size[v];
-        std::vector<uint8_t> mask(static_cast<size_t>(nu) * static_cast<size_t>(nv));
-        const auto at = [&](int i, int j) -> uint8_t& { return mask[static_cast<size_t>(i) + static_cast<size_t>(j) * static_cast<size_t>(nu)]; };
+        std::vector<std::vector<PlacedBlock>> layers(static_cast<size_t>(model.blocks()[axis]));
+        for (const PlacedBlock& b : blocks) layers[static_cast<size_t>(b.at[axis])].push_back(b);
         for (const bool positive : {false, true}) {
             const Vec3i outward = unit_axis(axis) * (positive ? 1 : -1);
             for (int k = 0; k < size[axis]; ++k) {
-                for (int j = 0; j < nv; ++j)
-                    for (int i = 0; i < nu; ++i) {
-                        Vec3i p;
-                        p[axis] = k;
-                        p[u] = i;
-                        p[v] = j;
-                        const uint8_t color = model.at(p);
-                        at(i, j) = color != 0 && model.get(p + outward) == 0 ? color : uint8_t{0};
-                    }
-                take_rectangles(mask, nu, nv, [&](int i, int j, int w, int h, uint8_t color) { quads.push_back(make_quad(axis, positive, k + (positive ? 1 : 0), i, j, w, h, color)); });
+                const std::vector<PlacedBlock>& layer = layers[static_cast<size_t>(k / kBlockSize)];
+                if (layer.empty()) continue;
+                Box around = block_box(layer.front().at);
+                for (const PlacedBlock& b : layer) around = joined(around, block_box(b.at));
+                const int low_u = around.lo[u], low_v = around.lo[v], nu = around.size()[u], nv = around.size()[v];
+                std::vector<uint8_t> mask(static_cast<size_t>(nu) * static_cast<size_t>(nv));
+                for (const PlacedBlock& b : layer) {
+                    const Vec3i low = b.at * kBlockSize;
+                    for (int j = 0; j < kBlockSize; ++j)
+                        for (int i = 0; i < kBlockSize; ++i) {
+                            Vec3i p = low;
+                            p[axis] = k;
+                            p[u] += i;
+                            p[v] += j;
+                            const uint8_t color = (*b.cells)[cell_in_block(p)];
+                            if (color != 0 && model.get(p + outward) == 0) mask[static_cast<size_t>(p[u] - low_u) + static_cast<size_t>(p[v] - low_v) * static_cast<size_t>(nu)] = color;
+                        }
+                }
+                take_rectangles(mask, nu, nv, [&](int i, int j, int w, int h, uint8_t color) { quads.push_back(make_quad(axis, positive, k + (positive ? 1 : 0), low_u + i, low_v + j, w, h, color)); });
             }
         }
     }

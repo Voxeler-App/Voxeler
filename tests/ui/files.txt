@@ -35,16 +35,20 @@ press PLY...
 exists mesh.ply
 expect error no
 # An impossible request inside a panel reports an error and the panel keeps working.
+press Clear
 press x2
 press x2
 press x2
-expect size 256 256 256
+press x2
+press x2
+press x2
+expect size 2048 2048 2048
 expect error no
 press x2
 frames 2
 expect error yes
 shot too_big.png
 key Escape
-expect size 256 256 256
+expect size 2048 2048 2048
 chord Command+Z
-expect size 128 128 128
+expect size 1024 1024 1024

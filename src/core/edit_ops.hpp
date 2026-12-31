@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 
 #include "voxel_model.hpp"
@@ -29,9 +30,26 @@ VoxelModel hollowed(const VoxelModel& model);
 VoxelModel scaled(const VoxelModel& model, Vec3i size);
 // Copies side by side along each axis.
 VoxelModel repeated(const VoxelModel& model, Vec3i counts);
+// Gives every color another one. Empty space stays empty.
+VoxelModel remapped(const VoxelModel& model, const std::array<uint8_t, 256>& map);
 VoxelModel recolored(const VoxelModel& model, uint8_t from, uint8_t to);
 
 // Marks are a model of the same size, with 1 where a cell is meant.
+// Writes `change(color)` into `onto` for every marked voxel of the model. All three have the same size.
+template <typename F>
+VoxelModel with_marked(VoxelModel onto, const VoxelModel& model, const VoxelModel& marks, const F& change) {
+    if (marks.size() != model.size() || onto.size() != model.size()) throw InvalidArgument("the marks do not fit the object");
+    for (const PlacedBlock& m : blocks_of(marks)) {
+        const Block* from = model.block(m.at);
+        if (!from) continue;
+        // Kept apart, since `onto` may share the block.
+        const Block colors = *from;
+        Block& to = onto.edit_block(m.at);
+        for (size_t i = 0; i < colors.size(); ++i)
+            if ((*m.cells)[i] && colors[i]) to[i] = change(colors[i]);
+    }
+    return onto;
+}
 std::optional<Patch> lifted(const VoxelModel& model, const VoxelModel& marks);
 VoxelModel without_marked(const VoxelModel& model, const VoxelModel& marks);
 VoxelModel painted(const VoxelModel& model, const VoxelModel& marks, uint8_t color);
