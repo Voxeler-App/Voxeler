@@ -1,0 +1,42 @@
+# Quality is a number of samples. How they are taken can be changed.
+size 1280 1100
+key B
+drag 0 45.4% 49.5% 62.4% 49.5%
+press Render
+press Sampling
+set ##width = 64
+set ##height = 64
+press Best
+dialog best.png
+press Save image...
+finish_export
+press Good
+dialog good.png
+press Save image...
+finish_export
+different best.png good.png
+dialog again.png
+press Save image...
+finish_export
+same good.png again.png
+
+# Without either help the light is another one, and the view starts over.
+press Even samples
+dialog random.png
+press Save image...
+finish_export
+different good.png random.png
+press Even samples
+press Adaptive
+dialog all.png
+press Save image...
+finish_export
+frames 70
+expect resting yes
+press Adaptive
+expect resting no
+dialog back.png
+press Save image...
+finish_export
+same good.png back.png
+expect error no

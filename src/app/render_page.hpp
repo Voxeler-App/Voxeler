@@ -101,7 +101,7 @@ private:
     const std::filesystem::path& path_;
 
     LiveRender live_{device_, renderer_};
-    Sampling sampling_{256};
+    Sampling sampling_{};
     int image_width_ = 1920, image_height_ = 1080;
     RendererStore renderers_{host_};
     std::optional<ImageExport> exporting_;

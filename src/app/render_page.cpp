@@ -41,7 +41,7 @@ struct QualityEntry {
     const char* name;
     int samples;
 };
-constexpr QualityEntry kQualities[]{{"Draft", 64}, {"Good", 256}, {"Best", 1024}};
+constexpr QualityEntry kQualities[]{{"Draft", 16}, {"Good", 64}, {"Best", 256}};
 
 struct SizeEntry {
     const char* name;
@@ -203,7 +203,7 @@ void RenderPage::result_controls(Vec3i view_pixels) {
     const float quality = row_width(3);
     for (const QualityEntry& q : kQualities) {
         if (choice(q.name, sampling_.most == q.samples, {quality, 0.0f})) sampling_.most = q.samples;
-        ImGui::SetItemTooltip("%d samples per pixel", q.samples);
+        ImGui::SetItemTooltip("Up to %d samples per pixel", q.samples);
         if (&q != std::end(kQualities) - 1) ImGui::SameLine();
     }
     row_label("Quality");
