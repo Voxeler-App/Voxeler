@@ -447,7 +447,8 @@ bool App::render_shot() {
     ImageExport& job = *exporting_;
     const auto& [camera, frame] = job.shots[job.done];
     if (!offline_) {
-        const auto renderers = renderers_with(*job.engine);
+        renderer_files_.clear();
+        const auto& renderers = files_of(*job.engine).folder;
         if (!renderers) throw ProgramError(std::string(job.engine->name) + " is not on this computer yet. Download it under Renderer first.");
         const std::optional<SkyImage> sky = job.settings.sky == SkyKind::Image && !sky_path_.empty() ? std::optional(read_hdr(sky_path_)) : std::nullopt;
         const OfflineScene scene = offline_scene(job.doc, frame, {camera, job.width, job.height, job.samples, job.denoise}, job.settings, sky);

@@ -138,7 +138,6 @@ private:
     Document document_with(const RenderSettings& s) const;
     void camera_controls();
     void download_controls();
-    void remove_dialog();
     void export_progress();
     // One dialog at a time, the first that is due. The others wait, and come back after it.
     struct Dialog {
@@ -273,9 +272,13 @@ private:
     void export_animation();
     void export_sprites();
     void render_offline();
-    // The folder that has everything this renderer needs.
-    std::optional<std::filesystem::path> renderers_with(const OfflineEngine& engine);
-    std::vector<RendererPart> missing_parts(const OfflineEngine& engine);
+    struct RendererFiles {
+        std::optional<std::filesystem::path> folder;  // the one that has everything the renderer needs
+        std::vector<RendererPart> missing;            // in the user's own folder
+    };
+    // Read from disk again only when the list opens, a picture starts, or a download or removal ends.
+    const RendererFiles& files_of(const OfflineEngine& engine);
+    void stop_download();
     void start_download(const OfflineEngine& engine);
     void update_download();
     void remove_renderer(const OfflineEngine& engine);
@@ -399,6 +402,7 @@ private:
     std::optional<ProgramRun> offline_;     // the shot being exported
     std::optional<Picture> made_;           // by another program, shown until the scene or view change
     std::optional<RendererDownload> download_;
+    std::map<const OfflineEngine*, RendererFiles> renderer_files_;
     std::filesystem::path sky_path_;
     GameWindow games_{device_};
     Output output_ = Output::Image;

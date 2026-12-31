@@ -447,34 +447,39 @@ void App::finish_shot() {
     stop_export();
 }
 
-std::optional<std::filesystem::path> App::renderers_with(const OfflineEngine& engine) {
+const App::RendererFiles& App::files_of(const OfflineEngine& engine) {
+    if (const auto known = renderer_files_.find(&engine); known != renderer_files_.end()) return known->second;
+    RendererFiles files;
     const RendererPart *python = renderer_part(kPythonPart), *part = renderer_part(engine.part);
-    if (!python || !part) return std::nullopt;
-    for (const std::filesystem::path& folder : host_.renderer_folders())
-        if (has_part(folder, *python) && has_part(folder, *part)) return folder;
-    return std::nullopt;
+    if (python && part) {
+        const std::vector<std::filesystem::path> folders = host_.renderer_folders();
+        const auto complete = std::find_if(folders.begin(), folders.end(), [&](const auto& folder) { return has_part(folder, *python) && has_part(folder, *part); });
+        if (complete != folders.end()) files.folder = *complete;
+        for (const RendererPart* p : {python, part})
+            if (!has_part(folders.front(), *p)) files.missing.push_back(*p);
+    }
+    return renderer_files_.emplace(&engine, std::move(files)).first->second;
 }
 
-std::vector<RendererPart> App::missing_parts(const OfflineEngine& engine) {
-    std::vector<RendererPart> out;
-    for (const char* name : {kPythonPart, engine.part})
-        if (const RendererPart* part = renderer_part(name); part && !has_part(host_.renderer_folders().front(), *part)) out.push_back(*part);
-    return out;
-}
+void App::start_download(const OfflineEngine& engine) { download_.emplace(host_, engine.name, host_.renderer_folders().front(), files_of(engine).missing); }
 
-void App::start_download(const OfflineEngine& engine) { download_.emplace(host_, engine.name, host_.renderer_folders().front(), missing_parts(engine)); }
+void App::stop_download() {
+    download_.reset();
+    renderer_files_.clear();
+}
 
 void App::update_download() {
     if (!download_) return;
     try {
-        if (download_->update()) download_.reset();
+        if (download_->update()) stop_download();
     } catch (const std::exception&) {
-        download_.reset();
+        stop_download();
         throw;
     }
 }
 
 void App::remove_renderer(const OfflineEngine& engine) {
+    renderer_files_.clear();
     const std::filesystem::path folder = host_.renderer_folders().front();
     std::filesystem::remove_all(folder / engine.part);
     const auto engines = offline_engines();
