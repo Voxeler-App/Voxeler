@@ -18,6 +18,7 @@
 #include "core/import.hpp"
 #include "core/material.hpp"
 #include "core/mesh.hpp"
+#include "core/mp4.hpp"
 #include "core/paths.hpp"
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
@@ -663,6 +664,29 @@ TEST_CASE("a video plays an animation over and over") {
 }
 
 namespace {
+
+std::vector<std::byte> bytes_of(std::initializer_list<int> values) {
+    std::vector<std::byte> out;
+    for (const int v : values) out.push_back(static_cast<std::byte>(v));
+    return out;
+}
+
+TEST_CASE("the units of a video stream are told apart") {
+    const auto stream = bytes_of({0, 0, 0, 1, 0x67, 1, 0, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 0, 0, 3, 1});
+    const auto units = h264_units(stream);
+    REQUIRE(units.size() == 3);
+    CHECK(std::vector(units[0].begin(), units[0].end()) == bytes_of({0x67, 1, 0, 2}));
+    CHECK(std::vector(units[1].begin(), units[1].end()) == bytes_of({0x68, 3}));
+    CHECK(std::vector(units[2].begin(), units[2].end()) == bytes_of({0x65, 0, 0, 3, 1}));
+    CHECK(h264_units(bytes_of({1, 2, 3})).empty());
+}
+
+TEST_CASE("a video says which colors it has") {
+    CHECK(with_bt709(bytes_of({0x67, 0x42, 0xc0, 0x0a, 0xa6, 0x85, 0x27, 0x88, 0x88, 0x40})) == bytes_of({0x67, 0x42, 0xc0, 0x0a, 0xa6, 0x85, 0x27, 0x88, 0x88, 0x9a, 0x80, 0x80, 0x80, 0x81}));
+    CHECK(with_bt709(bytes_of({0x67, 0x42, 0, 0, 3, 1, 0x88, 0x40})) == bytes_of({0x67, 0x42, 0, 0, 3, 1, 0x88, 0x9a, 0x80, 0x80, 0x80, 0x81}));
+    CHECK_THROWS_AS(with_bt709(bytes_of({0x67, 0, 0, 0})), InvalidArgument);
+    CHECK_THROWS_AS(mp4_index({64, 48, 30, {}, {}, {}, {}}), InvalidArgument);
+}
 
 ReadGif gif_of(int width, int height, int rate, bool see_through, const std::vector<std::vector<Rgba>>& pictures) {
     GifEncoder gif(width, height, rate, see_through);

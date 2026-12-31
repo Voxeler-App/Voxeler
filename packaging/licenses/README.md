@@ -1,5 +1,7 @@
 # Software that comes with Voxeler
 
+Voxeler itself is under the GPL 3.0.
+
 Voxeler starts the renderers below as separate programs. They are either inside the offline release or downloaded from
 their makers when the user asks for one. They are unmodified, except that files they do not need to make a picture are left out.
 
@@ -18,5 +20,7 @@ Blender's licence and those of the libraries inside it are in `blender/`. The ot
 The scripts Voxeler gives to the renderers are under the MIT licence.
 
 Inside Voxeler itself: Dear ImGui (MIT), GLFW (zlib), stb (MIT or public domain). Their licences are here too.
+In the versions for Windows and Linux also: minih264 (public domain, CC0).
+In the version for Windows also: the runtime of mingw-w64 and its winpthreads (MIT, BSD and public domain). Their licences are here too.
 
 Inside the plugin for Godot: godot-cpp (MIT). Its licence is here and beside the plugin.

@@ -872,7 +872,6 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
     }
     SUBCASE("the server ends before the work does") { d.call("export_turntable", with({{"path", "turn"}, {"pictures", 1000}})); }
     SUBCASE("as a video") {
-#ifdef __APPLE__
         d.call("export_turntable", with({{"path", "turn.mp4"}, {"pictures", 6}}));
         CHECK(ended().at("file").text() == (d.folder.path / "turn.mp4").string());
         CHECK(content(d.folder.path / "turn.mp4").substr(4, 4) == "ftyp");
@@ -880,9 +879,6 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         d.call("export_turntable", with({{"path", "half.mp4"}, {"pictures", 1000}}));
         d.call("stop_turntable");
         CHECK(std::distance(fs::directory_iterator(d.folder.path), {}) == 1);
-#else
-        CHECK(d.failure("export_turntable", with({{"path", "turn.mp4"}})).find("cannot write videos") != std::string::npos);
-#endif
     }
     SUBCASE("as a GIF") {
         d.call("export_turntable", with({{"path", "turn.gif"}, {"pictures", 6}, {"width", 65}}));

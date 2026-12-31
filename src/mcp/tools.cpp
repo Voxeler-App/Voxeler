@@ -708,7 +708,7 @@ const std::vector<Tool>& tools() {
                       {}),
          false, true, take_picture},
         {"export_turntable", "Export turntable", "Films the scene from all around, once, as a video or as numbered pictures. It works in the background, so other tools can be used meanwhile, on the scene as it is now. Ask turntable_progress until it is finished. One at a time, and it ends with the server. Take a picture first to check the view and the look.",
-         frame_schema({{"path", path_schema("A .gif file, an .mp4 file, which needs macOS, or a folder without an ending for .png files. The folder is made when it is missing")},
+         frame_schema({{"path", path_schema("A .gif file, an .mp4 file, or a folder without an ending for .png files. The folder is made when it is missing")},
                        {"object", id_schema("Aims at this object or group instead of all that is visible")},
                        {"only", with_default(flag_schema("Leaves out everything but the object, which is shown even when it is hidden"), false)},
                        {"zoom", zoom_schema()},

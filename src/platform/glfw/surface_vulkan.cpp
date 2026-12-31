@@ -1,5 +1,6 @@
 #include <vulkan/vulkan.h>
 // Keep before GLFW, which adds its surface functions when it sees Vulkan types.
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
 #include "core/errors.hpp"

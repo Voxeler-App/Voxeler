@@ -2,6 +2,8 @@
 #include <doctest.h>
 
 #include <filesystem>
+#include <set>
+#include <string>
 #include <vector>
 
 #include "core/errors.hpp"
@@ -34,6 +36,31 @@ TEST_CASE("a finished video is the only file left") {
     video->finish();
     CHECK(files_in(folder) == 1);
     CHECK(std::filesystem::file_size(folder / "turn é.mp4") > 500);
+}
+
+TEST_CASE("the parts of a video fill its file") {
+    const auto folder = empty_folder();
+    const auto video = platform::create_video(folder / "turn.mp4", {62, 34, 30});
+    for (int i = 0; i < 40; ++i) video->add(std::span(kImage).first(62 * 34 * 4));
+    video->finish();
+    const std::vector<std::byte> file = read_file(folder / "turn.mp4");
+    const auto number = [&](size_t at, size_t bytes) {
+        size_t value = 0;
+        for (size_t i = 0; i < bytes; ++i) value = value * 256 + std::to_integer<size_t>(file.at(at + i));
+        return value;
+    };
+    std::set<std::string> names;
+    size_t at = 0;
+    while (at < file.size()) {
+        std::string name;
+        for (size_t i = 4; i < 8; ++i) name += std::to_integer<char>(file.at(at + i));
+        names.insert(name);
+        const size_t size = number(at, 4) == 1 ? number(at + 8, 8) : number(at, 4);
+        REQUIRE(size >= 8);
+        at += size;
+    }
+    CHECK(at == file.size());
+    for (const char* name : {"ftyp", "mdat", "moov"}) CHECK(names.contains(name));
 }
 
 TEST_CASE("a stopped video leaves nothing, and an older one as it was") {
