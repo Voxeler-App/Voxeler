@@ -10,6 +10,7 @@
 // "@/" at the start of a path is the folder of the script.
 // "Command" in chords is Cmd on Apple systems and Ctrl elsewhere.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -100,7 +101,11 @@ public:
         ++passes_;
     }
     void draw_ui(const gpu::TexturePtr& target, const gpu::Pipeline& pipeline, const gpu::UiDraw& draw) override { working().draw_ui(target, pipeline, draw); }
-    gpu::WorkTime submit() override { return real_->submit(); }
+    // Always the same, since the window says how long images will take, and scripts compare pictures of it.
+    gpu::WorkTime submit() override {
+        real_->submit();
+        return work_time_;
+    }
     std::vector<std::byte> read_back(const gpu::TexturePtr& texture) override { return working().read_back(texture); }
     gpu::TexturePtr acquire_backbuffer(Vec3i window_pixels) override { return real_->acquire_backbuffer(window_pixels); }
     gpu::Format backbuffer_format() const override { return real_->backbuffer_format(); }
@@ -117,6 +122,7 @@ private:
 
     std::unique_ptr<gpu::Device> real_ = gpu::create_offscreen_device();
     std::vector<std::weak_ptr<gpu::Texture>> textures_;
+    gpu::WorkTime work_time_ = std::make_shared<const std::atomic<double>>(0.001);
     bool broken_ = false;
     int passes_ = 0;
 };
