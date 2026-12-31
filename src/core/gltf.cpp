@@ -16,7 +16,13 @@ void append(std::vector<std::byte>& out, uint32_t value) {
     out.insert(out.end(), bytes.begin(), bytes.end());
 }
 
-// How many bytes the UTF-8 character at the start takes, or 0 when it is none.
+uint32_t size_in_file(size_t bytes) {
+    if (bytes > std::numeric_limits<uint32_t>::max()) throw InvalidArgument("the model is too large for a glTF file, which can hold 4 GB");
+    return static_cast<uint32_t>(bytes);
+}
+
+}  // namespace
+
 size_t length_of_character(std::string_view text) {
     const auto byte = [&](size_t i) { return static_cast<uint8_t>(text[i]); };
     const auto length = static_cast<size_t>(std::countl_one(byte(0)));
@@ -31,13 +37,6 @@ size_t length_of_character(std::string_view text) {
     const bool half_of_a_pair = code >= 0xd800 && code < 0xe000;
     return code < kFirst[length] || code > 0x10ffff || half_of_a_pair ? 0 : length;
 }
-
-uint32_t size_in_file(size_t bytes) {
-    if (bytes > std::numeric_limits<uint32_t>::max()) throw InvalidArgument("the model is too large for a glTF file, which can hold 4 GB");
-    return static_cast<uint32_t>(bytes);
-}
-
-}  // namespace
 
 std::string json_text(std::string_view text) {
     std::string out = "\"";

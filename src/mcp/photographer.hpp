@@ -1,0 +1,37 @@
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "format/document.hpp"
+#include "render/renderer.hpp"
+
+namespace vxl::mcp {
+
+struct Shot {
+    int frame = 0;
+    std::optional<int> object;  // fills the picture. All that is visible without one
+    float yaw = 0.0f, pitch = 0.0f;  // of the camera, in radians
+    int width = 0, height = 0;
+    int samples = 0;  // 0 draws the plain view of the editor, without light
+};
+struct Photo {
+    std::vector<std::byte> png;
+    int samples = 0;  // fewer than asked for when it took too long
+};
+
+// Takes pictures without a window. The graphics chip is only asked for with the first one.
+class Photographer {
+public:
+    Photo take(const Document& doc, const Shot& shot);
+
+private:
+    struct Studio {
+        std::unique_ptr<gpu::Device> device;
+        Renderer renderer;
+    };
+    std::optional<Studio> studio_;
+};
+
+}  // namespace vxl::mcp

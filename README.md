@@ -139,6 +139,22 @@ File > Export > For games. Shows the result before saving.
 
 Levels are nodes named `_LOD0`, `_LOD1` and so on. How they are grouped depends on the engine's importer.
 
+## Assistants
+
+`voxeler_mcp` lets an AI assistant build and change scenes, over the Model Context Protocol. It needs no window, and works on files, not on
+what is open in the app. The assistant starts it by itself. Name the folders it may use:
+
+    claude mcp add voxeler -- /path/to/build/voxeler_mcp ~/models
+
+Other assistants take the same in their settings, with full paths:
+
+    {"mcpServers": {"voxeler": {"command": "/path/to/build/voxeler_mcp", "args": ["/Users/me/models"]}}}
+
+- It makes, opens and saves `.vxlr` and `.vox` scenes, edits voxels, objects, colors and materials, runs scripts, undoes, takes pictures and exports.
+- It reads and writes only inside these folders. It replaces a file only when the scene came from it or was saved to it, or when the call says `overwrite`.
+- It opens no port and never goes online. What the assistant reads, pictures included, goes wherever that assistant sends it.
+- Scenes are gone when it stops, except what was saved.
+
 ## Tests
 
     ctest --test-dir build -j6

@@ -1,0 +1,526 @@
+#include "tools.hpp"
+
+#include <algorithm>
+#include <array>
+#include <numbers>
+#include <set>
+
+#include "core/paths.hpp"
+#include "core/tags.hpp"
+#include "core/vox_io.hpp"
+#include "exports.hpp"
+#include "materials.hpp"
+#include "scene_facts.hpp"
+#include "scene_file.hpp"
+#include "schema.hpp"
+
+namespace vxl::mcp {
+namespace {
+
+constexpr int64_t kMaxCellsChanged = int64_t{1} << 26;  // in one call
+constexpr size_t kMaxSteps = 256, kMaxSingles = 8192, kMaxObjects = 1024, kObjectsAtOnce = 100;
+constexpr size_t kLongestName = 200, kLongestPath = 4096, kLongestScript = 16384;
+
+// Reading arguments
+
+Vec3i cell_in(const Json& v) { return {v.list()[0].whole(), v.list()[1].whole(), v.list()[2].whole()}; }
+float number_in(const Json& arguments, std::string_view name) { return static_cast<float>(arguments.at(name).number()); }
+
+OpenScene& scene_in(Workshop& workshop, const Json& arguments) {
+    OpenScene& scene = workshop.scene(arguments.at("scene").text());
+    if (const Json* frame = arguments.find("frame")) scene.editor.set_frame(frame->whole());
+    return scene;
+}
+
+int node_in(const Document& doc, const Json& v) {
+    const int node = v.whole();
+    if (node == kRootNode || !parents_of(doc).contains(node)) throw InvalidArgument("the scene has no object " + std::to_string(node));
+    return node;
+}
+
+Instance object_in(const Editor& editor, const Json& v) {
+    const int node = node_in(editor.document(), v);
+    for (const Instance& i : flatten(editor.document(), editor.frame()))
+        if (i.node == node) return i;
+    throw InvalidArgument(std::to_string(node) + " is a group. Name one of the objects in it");
+}
+
+// Those of a list, none of them twice, also not as part of a group.
+std::vector<int> nodes_in(const Document& doc, const Json& v) {
+    const Parents parents = parents_of(doc);
+    std::vector<int> out;
+    std::set<int> named;
+    for (const Json& item : v.list()) {
+        const int node = item.whole();
+        if (node == kRootNode || !parents.contains(node)) throw InvalidArgument("the scene has no object " + std::to_string(node));
+        if (!named.insert(node).second) throw InvalidArgument(std::to_string(node) + " is named twice");
+        out.push_back(node);
+    }
+    for (const int node : out)
+        for (auto up = parents.find(node); up != parents.end(); up = parents.find(up->second))
+            if (named.contains(up->second)) throw InvalidArgument(std::to_string(node) + " is in group " + std::to_string(up->second) + ", which already stands for it");
+    return out;
+}
+
+// Answers
+
+Json state_of(const OpenScene& scene) {
+    const Editor& e = scene.editor;
+    return Json::Members{{"unsaved", e.modified()}, {"can_undo", e.can_undo()}, {"can_redo", e.can_redo()}, {"file", scene.file ? Json(to_utf8(scene.file->place)) : Json()}};
+}
+
+Answer opened(Workshop& workshop, const std::string& name) {
+    const Document& doc = workshop.scene(name).editor.document();
+    return {Json::Members{{"scene", name}, {"objects_and_groups", nodes_in_order(doc).size()}, {"last_frame", last_frame(doc)}}};
+}
+
+Answer changed(const OpenScene& scene, const std::vector<int>& nodes) {
+    const size_t told = std::min(nodes.size(), kObjectsAtOnce);
+    Json facts = Json::Members{{"objects", node_facts(scene.editor.document(), scene.editor.frame(), std::span(nodes).first(told))}};
+    if (told < nodes.size()) facts.set("not_listed", nodes.size() - told);
+    return {std::move(facts)};
+}
+
+// Files and scenes
+
+Answer new_scene(Workshop& workshop, const Json&) {
+    Document doc = new_document({1, 1, 1});
+    doc = remove_nodes(doc, root_group(doc).children);
+    doc.render_objects = with_render_settings({}, {});
+    return opened(workshop, workshop.add(std::move(doc), std::nullopt));
+}
+
+Answer open_scene(Workshop& workshop, const Json& a) {
+    const std::filesystem::path place = workshop.folders.place_of(a.at("path").text());
+    check_readable(place);
+    const KnownFile file = known_file(place);
+    return opened(workshop, workshop.add(read_scene(place), file));
+}
+
+Answer save_scene(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Json* path = a.find("path");
+    if (!path && !scene.file) throw InvalidArgument("the scene has no file yet. Give a path");
+    // Also for its own file, whose folder may have been exchanged for a link.
+    const std::filesystem::path place = workshop.folders.place_of(path ? path->text() : to_utf8(scene.file->place));
+    std::error_code gone;
+    const bool own = scene.file && scene.file->place == place, still_there = own && std::filesystem::exists(place, gone);
+    if (still_there && *scene.file != known_file(place) && !a.at("overwrite").flag()) throw FileError(to_utf8(place) + " was changed by someone else since. Save under another name, or set \"overwrite\" to replace it");
+    check_writable(std::array{place}, a.at("overwrite").flag(), own ? place : std::filesystem::path());
+    write_scene(place, scene.editor.document());
+    scene.editor.mark_saved();
+    scene.file = known_file(place);
+    return {Json::Members{{"file", to_utf8(place)}, {"bytes", scene.file->bytes}}};
+}
+
+Answer close_scene(Workshop& workshop, const Json& a) {
+    const std::string& name = a.at("scene").text();
+    if (workshop.scene(name).editor.modified() && !a.at("discard_changes").flag()) throw InvalidArgument("the scene has changes that are not saved. Save it first, or set \"discard_changes\"");
+    workshop.close(name);
+    return {Json::Members{{"closed", name}}};
+}
+
+// Reading
+
+Answer read_objects(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Document& doc = scene.editor.document();
+    const std::vector<int> nodes = nodes_in_order(doc);
+    const size_t first = std::min(static_cast<size_t>(a.at("first").whole()), nodes.size()), count = std::min(nodes.size() - first, kObjectsAtOnce);
+    Json out = state_of(scene);
+    out.set("objects", node_facts(doc, scene.editor.frame(), std::span(nodes).subspan(first, count)));
+    out.set("objects_and_groups", nodes.size());
+    if (first + count < nodes.size()) out.set("next_first", first + count);
+    out.set("frame", scene.editor.frame());
+    out.set("last_frame", last_frame(doc));
+    return {std::move(out)};
+}
+
+Answer read_palette(Workshop& workshop, const Json& a) { return {palette_facts(scene_in(workshop, a).editor.document())}; }
+
+Answer read_voxels(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    const Json* object = a.find("object");
+    return {voxel_facts(e.document(), e.frame(), object ? std::optional(object_in(e, *object).node) : std::nullopt, box_between(cell_in(a.at("from")), cell_in(a.at("to"))))};
+}
+
+// Voxels
+
+struct Shape {
+    std::string name;
+    std::vector<std::string> needs;
+    Boxes (*boxes)(const Json& step);  // in the scene
+};
+
+Boxes boxes_of_line(const Json& step) {
+    const Vec3i from = cell_in(step.at("from")), to = cell_in(step.at("to")), way = to - from;
+    if (std::max({std::abs(way.x), std::abs(way.y), std::abs(way.z)}) >= kMaxModelSize) throw InvalidArgument("a line can be " + std::to_string(kMaxModelSize) + " voxels long");
+    const Box tip = cube_boxes(step.at("diameter").whole()).front();
+    Boxes out;
+    for (const Vec3i c : line_cells(from, to)) out.push_back(moved(tip, c));
+    return out;
+}
+Boxes boxes_of_ball(const Json& step) {
+    Boxes out = ball_boxes(step.at("diameter").whole());
+    for (Box& b : out) b = moved(b, cell_in(step.at("center")));
+    return out;
+}
+Boxes boxes_of_cells(const Json& step) {
+    Boxes out;
+    for (const Json& cell : step.at("cells").list()) out.push_back(box_between(cell_in(cell), cell_in(cell)));
+    return out;
+}
+
+const std::array<Shape, 4> kShapes{{
+    {"box", {"from", "to"}, [](const Json& step) { return Boxes{box_between(cell_in(step.at("from")), cell_in(step.at("to")))}; }},
+    {"ball", {"center", "diameter"}, boxes_of_ball},
+    {"line", {"from", "to", "diameter"}, boxes_of_line},
+    {"voxels", {"cells"}, boxes_of_cells},
+}};
+
+Boxes boxes_of(const Json& step) {
+    const auto shape = std::find_if(kShapes.begin(), kShapes.end(), [&](const Shape& s) { return s.name == step.at("shape").text(); });
+    const std::string is = "a " + shape->name + " step ";
+    for (const std::string& need : shape->needs)
+        if (!step.find(need)) throw InvalidArgument(is + "needs \"" + need + "\"");
+    for (const char* name : {"from", "to", "center", "diameter", "cells"})
+        if (step.find(name) && std::find(shape->needs.begin(), shape->needs.end(), name) == shape->needs.end()) throw InvalidArgument(is + "has no use for \"" + name + "\"");
+    return shape->boxes(step);
+}
+
+bool places(const Json& step) { return step.at("action").text() == "place"; }
+
+Print print_of(const Json& step, Boxes boxes) {
+    const Json* color = step.find("color");
+    const bool erases = step.at("action").text() == "erase";
+    if (erases == (color != nullptr)) throw InvalidArgument(erases ? "erasing has no use for \"color\"" : "placing and painting need \"color\"");
+    return colored(std::move(boxes), erases ? uint8_t{1} : static_cast<uint8_t>(color->whole()));
+}
+
+Box in_model(const Instance& i, Vec3i size, const Box& scene) { return box_between(model_cell(i, size, scene.lo), model_cell(i, size, scene.hi - Vec3i{1, 1, 1})); }
+
+VoxelModel with_step(const VoxelModel& model, const Json& step, const Print& print) {
+    const std::span<const Print> prints(&print, 1);
+    if (places(step)) return paint(add(model, prints), prints);
+    return step.at("action").text() == "paint" ? paint(model, prints) : erase(model, prints);
+}
+
+Answer edit_voxels(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Editor& e = scene.editor;
+    const Instance object = object_in(e, a.at("object"));
+    const VoxelModel& before = model_at(e.document(), object.model);
+    const auto to_model = [&](const Box& box) { return in_model(object, before.size(), box); };
+
+    std::optional<Box> needed;
+    for (const Json& step : a.at("steps").list())
+        if (places(step))
+            for (const Box& box : boxes_of(step)) needed = joined(needed, to_model(box));
+    Patch room{{}, before};
+    if (needed && joined(before.box(), *needed) != before.box()) {
+        if (!can_resize_in_place(e.document(), object.model)) throw InvalidArgument("the object shows other voxels at other frames, so it cannot grow. Stay inside of it");
+        room = with_room(std::move(room), *needed);
+        if (const Box now = moved(room.voxels.box(), room.origin); joined(now, *needed) != now) throw InvalidArgument("the object would become too large. A side can have " + std::to_string(kMaxModelSize) + " voxels. Use another object");
+    }
+
+    VoxelModel voxels = std::move(room.voxels);
+    int64_t cells = 0;
+    for (const Json& step : a.at("steps").list()) {
+        Boxes boxes = boxes_of(step);
+        for (Box& box : boxes) {
+            box = overlap(moved(to_model(box), -room.origin), voxels.box());
+            if (!is_empty(box)) cells += volume(box.size());
+        }
+        if (cells > kMaxCellsChanged) throw InvalidArgument("one call can change " + std::to_string(kMaxCellsChanged) + " cells. Use several");
+        voxels = with_step(voxels, step, print_of(step, std::move(boxes)));
+    }
+    workshop.apply(scene, with_resized_model(e.document(), object.model, std::move(voxels), {}, -room.origin));
+    return changed(scene, {object.node});
+}
+
+Answer run_script_on(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Editor& e = scene.editor;
+    const Instance object = object_in(e, a.at("object"));
+    const VoxelModel& model = model_at(e.document(), object.model);
+    const Json *from = a.find("from"), *to = a.find("to");
+    if (!from != !to) throw InvalidArgument("a part needs both \"from\" and \"to\"");
+    std::optional<VoxelModel> marks;
+    if (from) {
+        const Box part = overlap(in_model(object, model.size(), box_between(cell_in(*from), cell_in(*to))), model.box());
+        if (is_empty(part)) throw InvalidArgument("the part is outside of the object");
+        if (volume(part.size()) > kMaxCellsChanged) throw InvalidArgument("a part can have " + std::to_string(kMaxCellsChanged) + " cells");
+        marks = marked(VoxelModel(model.size()), std::array{colored({part}, 1)});
+    }
+    BrushSettings brush;
+    brush.color = static_cast<uint8_t>(a.at("color").whole());
+    brush.script = std::make_shared<Script>(compile_script(a.at("script").text()));
+    for (const ScriptArgument& argument : brush.script->arguments) brush.script_values.push_back(argument.value);
+    workshop.apply(scene, with_model(e.document(), object.model, Brushwork(brush, object, model, false, e.frame()).scripted(model, marks ? &*marks : nullptr, 1)));
+    return changed(scene, {object.node});
+}
+
+// Objects
+
+Answer add_object(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Vec3i size = cell_in(a.at("size"));
+    const Added r = add_instance(scene.editor.document(), VoxelModel(size), cell_in(a.at("low")) + size / 2, scene.editor.frame());
+    workshop.apply(scene, with_name(r.doc, r.node, a.at("name").text()));
+    return changed(scene, {r.node});
+}
+
+Document with_only_tags(Document doc, std::span<const int> nodes, const Json& tags) {
+    for (const int node : nodes)
+        for (const std::string& tag : tags_of(doc, node)) doc = without_tag(std::move(doc), std::array{node}, tag);
+    std::vector<std::string> names;
+    for (const Json& tag : tags.list()) names.push_back(tag.text());
+    return with_tags(std::move(doc), nodes, names);
+}
+
+Document turned(const Document& doc, std::span<const int> nodes, int frame, const Json& turn) {
+    const Rotation quarter = quarter_turn(turn.at("axis").text()[0] - 'x');
+    Rotation all;
+    for (int i = 0; i < turn.at("quarters").whole(); ++i) all = quarter * all;
+    const Vec3i pivot = compose(parent_transform(doc, nodes.front(), frame), key_at(transform_node(doc, nodes.front()), frame).transform).translation;
+    return turned_nodes(doc, nodes, frame, all, pivot);
+}
+
+Answer change_objects(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const int frame = scene.editor.frame();
+    Document doc = scene.editor.document();
+    const std::vector<int> nodes = nodes_in(doc, a.at("objects"));
+    const Json *turn = a.find("turn"), *move = a.find("move"), *name = a.find("name"), *visible = a.find("visible"), *tags = a.find("tags");
+    if (!turn && !move && !name && !visible && !tags) throw InvalidArgument("say what to change: move, turn, name, visible or tags");
+    if (name && nodes.size() > 1) throw InvalidArgument("only one object at a time can be given a name");
+    if (turn) doc = turned(doc, nodes, frame, *turn);
+    if (move) doc = moved_nodes(doc, nodes, frame, cell_in(*move));
+    if (name) doc = with_name(doc, nodes.front(), name->text());
+    if (visible)
+        for (const int node : nodes) doc = with_visibility(std::move(doc), node, visible->flag());
+    if (tags) doc = with_only_tags(std::move(doc), nodes, *tags);
+    workshop.apply(scene, std::move(doc));
+    return changed(scene, nodes);
+}
+
+Answer duplicate_objects(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    Document doc = scene.editor.document();
+    std::vector<int> copies;
+    for (const int node : nodes_in(doc, a.at("objects"))) {
+        Added r = (a.at("linked").flag() ? duplicate_linked : duplicate_unique)(doc, node, scene.editor.frame(), cell_in(a.at("move")));
+        doc = std::move(r.doc);
+        copies.push_back(r.node);
+    }
+    workshop.apply(scene, std::move(doc));
+    return changed(scene, copies);
+}
+
+Answer delete_objects(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Document& doc = scene.editor.document();
+    workshop.apply(scene, remove_nodes(doc, nodes_in(doc, a.at("objects"))));
+    return {Json::Members{{"objects_and_groups", nodes_in_order(scene.editor.document()).size()}}};
+}
+
+Answer group_objects(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    const Document& doc = scene.editor.document();
+    const Added r = group_nodes(doc, nodes_in(doc, a.at("objects")));
+    workshop.apply(scene, with_name(r.doc, r.node, a.at("name").text()));
+    return changed(scene, {r.node});
+}
+
+// Colors
+
+Answer set_colors(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    workshop.apply(scene, with_color_changes(scene.editor.document(), a.at("colors")));
+    return {Json::Members{{"changed", a.at("colors").list().size()}}};
+}
+
+// Steps
+
+Answer undo(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    if (!scene.editor.can_undo()) throw InvalidArgument("there is nothing to undo");
+    scene.editor.undo();
+    return {state_of(scene)};
+}
+Answer redo(Workshop& workshop, const Json& a) {
+    OpenScene& scene = scene_in(workshop, a);
+    if (!scene.editor.can_redo()) throw InvalidArgument("there is nothing to redo");
+    scene.editor.redo();
+    return {state_of(scene)};
+}
+
+// Results
+
+Answer take_picture(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
+    const Json* object = a.find("object");
+    const bool lit = a.at("style").text() == "rendered";
+    const Shot shot{e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, a.at("width").whole(), a.at("height").whole(), lit ? a.at("samples").whole() : 0};
+    Photo photo = workshop.photographer.take(e.document(), shot);
+    Json facts = Json::Members{{"width", shot.width}, {"height", shot.height}};
+    if (lit) facts.set("samples", photo.samples);
+    return {std::move(facts), std::move(photo.png)};
+}
+
+Json written(const ExportedFiles& files, bool overwrite) {
+    std::vector<std::filesystem::path> places;
+    for (const ExportedFile& f : files) places.push_back(f.place);
+    check_writable(places, overwrite);
+    Json::List out;
+    for (const ExportedFile& f : files) {
+        write_file(f.place, f.content);
+        out.push_back(Json::Members{{"file", to_utf8(f.place)}, {"bytes", f.content.size()}});
+    }
+    return out;
+}
+
+// Checked before the work as well, so that it is not done for nothing.
+std::filesystem::path export_place(const Workshop& workshop, const Json& a) {
+    const std::filesystem::path place = workshop.folders.place_of(a.at("path").text());
+    check_writable(std::array{place}, a.at("overwrite").flag());
+    return place;
+}
+
+Answer export_mesh(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    return {Json::Members{{"files", written(mesh_files(e.document(), e.frame(), export_place(workshop, a), a.at("rounded").flag()), a.at("overwrite").flag())}}};
+}
+
+constexpr std::array<std::pair<const char*, Pivot>, 3> kPivots{{{"feet", Pivot::Feet}, {"center", Pivot::Center}, {"scene", Pivot::Scene}}};
+
+Answer export_game(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    const auto pivot = std::find_if(kPivots.begin(), kPivots.end(), [&](const auto& p) { return a.at("pivot").text() == p.first; });
+    const GameOrder order{{number_in(a, "detail"), a.at("levels").whole(), a.at("pixels_per_voxel").whole(), a.at("separate_objects").flag()}, pivot->second, number_in(a, "voxel_size")};
+    const GameExport made = game_files(e.document(), e.frame(), export_place(workshop, a), order);
+    return {Json::Members{{"files", written(made.files, a.at("overwrite").flag())}, {"triangles", Json::List(made.triangles.begin(), made.triangles.end())}, {"texture", Json::List{made.texture_width, made.texture_height}}}};
+}
+
+// What clients read
+
+Json cell_schema(const std::string& about) { return list_schema(whole_schema(-kMaxPosition, kMaxPosition), 3, 3, about + ", as [x, y, z]"); }
+Json id_schema(const std::string& about = "") { return whole_schema(0, std::numeric_limits<int>::max(), about); }
+Json ids_schema() { return list_schema(id_schema(), 1, kMaxObjects, "Which objects or groups, by id. A group stands for all that is in it"); }
+Json name_schema(const std::string& about = "") { return text_schema(kLongestName, about); }
+Json path_schema(const std::string& about) { return text_schema(kLongestPath, about + ". Absolute, or from the first folder the server was given"); }
+Json overwrite_schema() { return with_default(flag_schema("Replace files that are already there"), false); }
+Json color_schema(const std::string& about) { return whole_schema(1, 255, about); }
+
+// For a tool that works on an open scene.
+Json scene_schema(Json::Members more, std::vector<std::string> required) {
+    more.emplace("scene", text_schema(40, "Name of the open scene, from new_scene or open_scene"));
+    required.push_back("scene");
+    return object_schema(std::move(more), required);
+}
+// The same, at one frame of its animation.
+Json frame_schema(Json::Members more, std::vector<std::string> required) {
+    more.emplace("frame", with_default(whole_schema(0, kMaxFrame, "Frame of the animation to work on"), 0));
+    return scene_schema(std::move(more), std::move(required));
+}
+
+std::vector<std::string> shape_names() {
+    std::vector<std::string> out;
+    for (const Shape& s : kShapes) out.push_back(s.name);
+    return out;
+}
+
+Json step_schema() {
+    return object_schema({{"shape", choice_schema(shape_names(), "box needs from and to. ball needs center and diameter. line needs from, to and diameter. voxels needs cells")},
+                          {"action", choice_schema({"place", "paint", "erase"}, "place fills cells and replaces what is there. paint only colors voxels that are there. erase removes them")},
+                          {"color", color_schema("Palette color, for place and paint")},
+                          {"from", cell_schema("One corner or end, included")},
+                          {"to", cell_schema("The other corner or end, included")},
+                          {"center", cell_schema("Middle of a ball. With an even diameter it reaches one cell further down than up")},
+                          {"diameter", whole_schema(1, kMaxBrushSize, "Of a ball, or how thick a line is. 1 is a thin line")},
+                          {"cells", list_schema(cell_schema("A voxel"), 1, kMaxSingles, "Single voxels")}},
+                         {"shape", "action"});
+}
+
+const std::string kScriptHelp =
+    "Computes every cell of an object with one formula, in one undo step. The object keeps its size, so give it enough room first. "
+    "The last line gives the palette color of the cell. 0 leaves it empty. Lines before it can name values, as in \"top = sz / 3 + noise(x / 28, y / 28) * 12\", then \"z < top ? color : old\". "
+    "Known values: x y z (the cell, counted from the low corner of the object), sx sy sz (its size), color, old (what is in the cell now), frame, pi. "
+    "Operators: + - * / % < <= > >= == != && || ! and a ? b : c. # starts a comment. There are no loops. "
+    "voxel(x, y, z) reads another cell, noise and fbm give -1 to 1, random 0 to 1, cells the distance to scattered points. All functions: ";
+
+}  // namespace
+
+const std::vector<Tool>& tools() {
+    static const std::vector<Tool> all{
+        {"new_scene", "New scene", "Opens an empty scene and returns its name, which all other tools need. It stays open until close_scene, or until the server stops, and is only kept when saved. " + std::to_string(kMaxScenes) + " scenes can be open.",
+         object_schema({}, {}), false, false, new_scene},
+        {"open_scene", "Open scene", "Opens a .vxlr or .vox file and returns the name of the scene, which all other tools need. It stays open until close_scene, or until the server stops. Changes are only kept when saved.",
+         object_schema({{"path", path_schema("The file")}}, {"path"}), false, false, open_scene},
+        {"save_scene", "Save scene", "Saves a scene as a .vxlr file, or as a .vox file for other programs. Without a path it goes to the file it was opened from or last saved to.",
+         scene_schema({{"path", path_schema("Where to, ending in .vxlr or .vox")}, {"overwrite", overwrite_schema()}}, {}), false, true, save_scene},
+        {"close_scene", "Close scene", "Closes a scene. The file stays as it was last saved.",
+         scene_schema({{"discard_changes", with_default(flag_schema("Close it although changes are not saved"), false)}}, {}), false, true, close_scene},
+        {"read_scene", "Read scene", "Lists objects and groups with id, name, low corner, size, number of voxels, tags and group, up to " + std::to_string(kObjectsAtOnce) + " at a time. size is the room an object has. When its voxels take less, filled_low and filled_size say where they are. Linked objects share their voxels, so editing one changes all.",
+         frame_schema({{"first", with_default(whole_schema(0, std::numeric_limits<int>::max(), "How many to skip"), 0)}}, {}), true, false, read_objects},
+        {"read_palette", "Read palette", "The 255 colors, starting with color 1, which of them are in use, and the materials that are not matte.",
+         scene_schema({}, {}), true, false, read_palette},
+        {"read_voxels", "Read voxels", "Shows the cells of a box, up to " + std::to_string(kMaxCellsRead) + ". Each layer has one row of text for each y, starting with the lowest, and one sign for each x. A dot is empty, colors says which palette color the other signs are. Empty layers are left out.",
+         frame_schema({{"object", id_schema("Only this object, also when it is hidden. Without it, all that is visible")}, {"from", cell_schema("One corner, included")}, {"to", cell_schema("The other corner, included")}}, {"from", "to"}), true, false, read_voxels},
+        {"edit_voxels", "Edit voxels", "Places, paints or erases voxels of one object, step by step, as one undo step. Placing outside of the object makes it larger. Positions are whole numbers in the scene, with z up, also for objects that were moved or turned.",
+         frame_schema({{"object", id_schema("The object to edit")}, {"steps", list_schema(step_schema(), 1, kMaxSteps, "What to do, in this order")}}, {"object", "steps"}), false, false, edit_voxels},
+        {"run_script", "Run script", kScriptHelp + script_functions() + ".",
+         frame_schema({{"object", id_schema("The object to fill")},
+                       {"script", lines_schema(kLongestScript, "The formula, with the lines before it")},
+                       {"color", with_default(color_schema("What color means in the script"), 1)},
+                       {"from", cell_schema("One corner of the part to compute. Without it, all of the object")},
+                       {"to", cell_schema("The other corner, included")}},
+                      {"object", "script"}),
+         false, false, run_script_on},
+        {"add_object", "Add object", "Adds an object without voxels. Edit it with edit_voxels or run_script. It grows when voxels are placed outside of it.",
+         frame_schema({{"name", name_schema("What it is called")}, {"low", cell_schema("Its lowest corner")}, {"size", list_schema(whole_schema(1, kMaxModelSize), 3, 3, "Room in cells, as [x, y, z]")}}, {"name", "low", "size"}), false, false, add_object},
+        {"change_objects", "Change objects", "Moves, turns, names, hides or shows, or tags objects and groups, as one undo step. Turns come before moves.",
+         frame_schema({{"objects", ids_schema()},
+                       {"move", cell_schema("By how much")},
+                       {"turn", object_schema({{"axis", choice_schema({"x", "y", "z"}, "Around which axis, through the middle of the first object")}, {"quarters", whole_schema(1, 3, "Quarter turns, counterclockwise when the axis points at you")}}, {"axis", "quarters"})},
+                       {"name", name_schema("New name, for one object")},
+                       {"visible", flag_schema("Whether they are shown. Hidden ones are not in pictures and exports")},
+                       {"tags", list_schema(name_schema(), 0, 32, "All tags they have from now on")}},
+                      {"objects"}),
+         false, false, change_objects},
+        {"duplicate_objects", "Duplicate objects", "Copies objects or groups, and returns the copies.",
+         frame_schema({{"objects", ids_schema()}, {"move", cell_schema("From the original to its copy")}, {"linked", with_default(flag_schema("Copies share their voxels with the original, so that editing one changes all"), false)}}, {"objects", "move"}), false, false, duplicate_objects},
+        {"delete_objects", "Delete objects", "Removes objects, or groups with all that is in them. undo brings them back.", scene_schema({{"objects", ids_schema()}}, {"objects"}), false, false, delete_objects},
+        {"group_objects", "Group objects", "Puts objects or groups into a new group. They must be in the same group, or in none.",
+         scene_schema({{"objects", ids_schema()}, {"name", name_schema("What the group is called")}}, {"objects", "name"}), false, false, group_objects},
+        {"set_colors", "Set colors", "Changes palette colors and their materials, for all voxels that use them.", scene_schema({{"colors", list_schema(color_change_schema(), 1, 255, "What to change")}}, {"colors"}), false, false, set_colors},
+        {"undo", "Undo", "Takes back the last edit of a scene.", scene_schema({}, {}), false, false, undo},
+        {"redo", "Redo", "Does again what was undone last.", scene_schema({}, {}), false, false, redo},
+        {"take_picture", "Take picture", "Shows the scene as a picture, framed so that all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer.",
+         frame_schema({{"object", id_schema("Only frames this object or group. The others stay visible")},
+                       {"style", with_default(choice_schema({"plain", "rendered"}, "How it is drawn"), "plain")},
+                       {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera stands around the scene, in degrees: 0 is at the end of X, 90 at the end of Y, -90 in front, with X to the right"), -50)},
+                       {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, in degrees: 0 is level, 90 looks straight down"), 25)},
+                       {"width", with_default(whole_schema(64, 2048, "Pixels"), 800)},
+                       {"height", with_default(whole_schema(64, 2048, "Pixels"), 600)},
+                       {"samples", with_default(whole_schema(1, 1024, "Quality of a rendered picture. It stops earlier when it takes too long"), 64)}},
+                      {}),
+         true, false, take_picture},
+        {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
+         frame_schema({{"path", path_schema("The file")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
+        {"export_game", "Export for games", "Writes all visible voxels as a closed mesh with few triangles, levels of detail and textures, in meters and with Y up. The ending decides: .glb has all in one file, .obj has .mtl and .png files beside it.",
+         frame_schema({{"path", path_schema("The file")},
+                       {"detail", with_default(number_schema(0.01, 1.0, "Share of the triangles to keep. 1 is the exact shape"), 1)},
+                       {"levels", with_default(whole_schema(1, 5, "Levels of detail, each with half the triangles of the one before"), 1)},
+                       {"pixels_per_voxel", with_default(whole_schema(1, 8, "Of the texture"), 1)},
+                       {"separate_objects", with_default(flag_schema("Keep the objects of the scene apart, instead of one mesh"), false)},
+                       {"pivot", with_default(choice_schema({"feet", "center", "scene"}, "Where the mesh has its origin: middle of the underside, middle, or origin of the scene"), "feet")},
+                       {"voxel_size", with_default(number_schema(0.001, 100.0, "Meters"), Json(0.1f))},
+                       {"overwrite", overwrite_schema()}},
+                      {"path"}),
+         false, true, export_game}};
+    return all;
+}
+
+}  // namespace vxl::mcp

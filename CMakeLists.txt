@@ -154,6 +154,13 @@ target_link_libraries(voxeler_replay PRIVATE voxeler_app voxeler_program voxeler
 add_executable(voxeler_shot tools/shot.cpp)
 target_link_libraries(voxeler_shot PRIVATE voxeler_render voxeler_options)
 
+add_library(voxeler_mcp_server STATIC src/mcp/exports.cpp src/mcp/folders.cpp src/mcp/json.cpp src/mcp/materials.cpp src/mcp/photographer.cpp src/mcp/scene_facts.cpp src/mcp/scene_file.cpp
+  src/mcp/schema.cpp src/mcp/server.cpp src/mcp/tools.cpp src/mcp/workshop.cpp)
+target_compile_definitions(voxeler_mcp_server PRIVATE VOXELER_VERSION="${PROJECT_VERSION}")
+target_link_libraries(voxeler_mcp_server PUBLIC voxeler_editor PRIVATE voxeler_options)
+add_executable(voxeler_mcp src/mcp/main.cpp)
+target_link_libraries(voxeler_mcp PRIVATE voxeler_mcp_server voxeler_options)
+
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
 target_include_directories(core_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
@@ -223,6 +230,26 @@ add_executable(editor_tests tests/editor_tests.cpp)
 target_include_directories(editor_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 target_link_libraries(editor_tests PRIVATE voxeler_editor voxeler_options)
 add_test(NAME editor COMMAND editor_tests)
+
+add_executable(mcp_tests tests/mcp_tests.cpp)
+target_include_directories(mcp_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+target_link_libraries(mcp_tests PRIVATE voxeler_mcp_server voxeler_options)
+add_test(NAME mcp COMMAND mcp_tests)
+
+if(UNIX)
+  add_executable(mcp_run_tests tests/mcp_run_tests.cpp)
+  target_link_libraries(mcp_run_tests PRIVATE voxeler_mcp_server voxeler_options)
+  target_compile_definitions(mcp_run_tests PRIVATE MCP_PROGRAM="$<TARGET_FILE:voxeler_mcp>")
+  target_include_directories(mcp_run_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+  add_dependencies(mcp_run_tests voxeler_mcp)
+  add_test(NAME mcp_run COMMAND mcp_run_tests)
+endif()
+
+add_executable(mcp_fuzz tests/mcp_fuzz.cpp)
+target_link_libraries(mcp_fuzz PRIVATE voxeler_mcp_server voxeler_options)
+foreach(seed RANGE 1 4)
+  add_test(NAME mcp_fuzz_${seed} COMMAND mcp_fuzz 4000 ${seed})
+endforeach()
 
 file(GLOB ui_scripts CONFIGURE_DEPENDS tests/ui/*.txt)
 if(NOT APPLE)

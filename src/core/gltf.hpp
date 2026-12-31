@@ -33,6 +33,8 @@ private:
     int view_count_ = 0, accessor_count_ = 0, image_count_ = 0;
 };
 
+// How many bytes the UTF-8 character at the start takes, or 0 when it is none. The text must not be empty.
+size_t length_of_character(std::string_view text);
 std::string json_text(std::string_view text);  // quoted
 void add_item(std::string& list, const std::string& item);  // with a comma in between
 std::string json_list(std::span<const float> values);
