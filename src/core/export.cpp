@@ -27,7 +27,7 @@ std::string material_json(size_t index, Rgba c, const Material& m) {
 }  // namespace
 
 std::vector<std::byte> glb_bytes(const std::vector<Quad>& quads, const Palette& palette, const Materials& materials) {
-    if (quads.empty()) throw InvalidArgument("there is nothing to export");
+    check_not_empty(quads.size());
     std::map<uint8_t, std::vector<const Quad*>> by_color;
     for (const Quad& q : quads) by_color[q.color].push_back(&q);
 

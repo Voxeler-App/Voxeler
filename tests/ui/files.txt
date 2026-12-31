@@ -52,3 +52,42 @@ key Escape
 expect size 2048 2048 2048
 chord Command+Z
 expect size 1024 1024 1024
+
+# Points come back the way they stood. Those of a file from Voxeler have y up.
+press Clear
+key B
+drag 0 45% 60% 60% 70%
+press Fit
+expect size 22 2 1
+dialog block.ply
+press File
+press Export
+press PLY...
+drop block.ply
+frames 2
+press Y is up
+shot points_dialog.png
+press Add points
+expect error no
+# The far corners lie at the end of the last voxel.
+expect size 23 3 2
+
+# A scene without voxels has nothing to save.
+chord Command+N
+frames 2
+press Don't save
+dialog empty.obj
+press File
+press Export
+press OBJ...
+expect error yes
+key Escape
+missing empty.obj
+missing empty.mtl
+dialog empty.ply
+press File
+press Export
+press PLY...
+expect error yes
+key Escape
+missing empty.ply

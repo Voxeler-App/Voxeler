@@ -40,9 +40,11 @@ struct SmoothMesh {
 };
 SmoothMesh smooth_mesh(const BrickMap& map);
 
-// Z-up voxel space becomes Y-up. Colors come from a 256x1 palette image referenced by the material.
+// Refuses to write a file without a single face.
+void check_not_empty(size_t faces);
 // Opens every .obj file of voxels, so that they come back at their own size.
 inline const std::string kVoxelUnits = "# One unit is one voxel\n";
+// Z-up voxel space becomes Y-up. Colors come from a 256x1 palette image referenced by the material.
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file);
 std::string obj_text(const SmoothMesh& mesh, const std::string& material_file);
 std::string mtl_text(const std::string& palette_image);

@@ -255,7 +255,12 @@ SmoothMesh smooth_mesh(const BrickMap& map) {
     return out;
 }
 
+void check_not_empty(size_t faces) {
+    if (faces == 0) throw InvalidArgument("there is nothing to export");
+}
+
 std::string obj_text(const SmoothMesh& mesh, const std::string& material_file) {
+    check_not_empty(mesh.faces.size());
     std::string out = kVoxelUnits + "mtllib " + material_file + "\nusemtl palette\n" + palette_places();
     std::array<char, 96> line{};
     const auto add = [&](const char* format, Vec3f v) {
@@ -276,6 +281,7 @@ std::string obj_text(const SmoothMesh& mesh, const std::string& material_file) {
 }
 
 std::string obj_text(const std::vector<Quad>& quads, const std::string& material_file) {
+    check_not_empty(quads.size());
     VertexTable vertices;
     VertexTable normals;
     std::string faces;
@@ -297,6 +303,7 @@ std::string mtl_text(const std::string& palette_image) {
 }
 
 std::string ply_text(const std::vector<Quad>& quads, const Palette& palette) {
+    check_not_empty(quads.size());
     std::string out = "ply\nformat ascii 1.0\nelement vertex " + std::to_string(quads.size() * 4) +
                       "\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nelement face " +
                       std::to_string(quads.size()) + "\nproperty list uchar int vertex_indices\nend_header\n";

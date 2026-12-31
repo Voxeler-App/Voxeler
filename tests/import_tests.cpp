@@ -381,6 +381,9 @@ TEST_CASE("GLB structure") {
     CHECK(28 + json + data == glb.size());
     CHECK(data == 12 * (4 * 12 * 2 + 6 * 4));
     CHECK_THROWS_AS(glb_bytes({}, starter_palette(), {}), InvalidArgument);
+    CHECK_THROWS_AS(ply_text({}, starter_palette()), InvalidArgument);
+    CHECK_THROWS_AS(obj_text(std::vector<Quad>{}, "a.mtl"), InvalidArgument);
+    CHECK_THROWS_AS(obj_text(SmoothMesh{}, "a.mtl"), InvalidArgument);
     const Image strip = slice_strip(m, starter_palette());
     CHECK_THROWS_AS(slice_strip(VoxelModel({4096, 4096, 256}), starter_palette()), InvalidArgument);
     CHECK(strip.height == 9);
