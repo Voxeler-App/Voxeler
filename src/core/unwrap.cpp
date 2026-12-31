@@ -378,7 +378,7 @@ void fill_free(Unwrapped& image) {
 // Finds places in an image.
 class Sheet {
 public:
-    Sheet(int width, int height) : width_(width), height_(height), free_(width, height), next_(free_.row(0).size()) {
+    Sheet(int width, int height) : width_(width), height_(height), free_(width, height) {
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x) free_.set(x, y);
     }
@@ -387,21 +387,16 @@ public:
         std::vector<Bits::Run> runs = piece.covered.runs();
         // Long ones leave the fewest places to look at.
         std::stable_sort(runs.begin(), runs.end(), [](const Bits::Run& a, const Bits::Run& b) { return a.length > b.length; });
-        // A place that was too small for a piece of this size stays too small for the next.
-        auto& [x, y] = tried_[{piece.width, piece.height}];
         const int step = std::max(1, std::min(piece.width, piece.height) / 32);
-        const auto places_from = [&](int first) {
-            Bits places(width_, 1);
-            for (int i = first; i + piece.width <= width_; i += step) places.set(i, 0);
-            return places;
-        };
-        Bits places = places_from(x);
-        for (; y + piece.height <= height_; y += step) {
-            const std::optional<int> found = first_place(places, runs, y);
-            if (x != 0) {
-                x = 0;
-                places = places_from(0);
-            }
+        const auto [size, added] = sizes_.try_emplace({piece.width, piece.height});
+        // A place that was too small for a piece of this size stays too small for the next.
+        auto& [x, y, row] = size->second;
+        if (added) {
+            row.resize(free_.row(0).size());
+            for (int i = 0; i + piece.width <= width_; i += step) row[static_cast<size_t>(i) / 64] |= uint64_t{1} << (i % 64);
+        }
+        for (; y + piece.height <= height_; y += step, x = 0) {
+            const std::optional<int> found = first_place(row, runs, x, y, piece.width < kSmall ? 8 : row.size());
             if (!found) continue;
             piece.x = x = *found;
             piece.y = y;
@@ -412,29 +407,47 @@ public:
     }
 
 private:
-    // The first of these places in a row where all runs fit.
-    std::optional<int> first_place(Bits places, const std::vector<Bits::Run>& runs, int y) {
-        for (const Bits::Run& run : runs) {
-            // One bit wherever a run of this length can begin.
-            const std::span<const uint64_t> row = free_.row(y + run.y);
-            begins_.assign(row.begin(), row.end());
-            for (int length = 1; length < run.length;) {
-                const int more = std::min(length, run.length - length);
-                common(begins_, begins_, more, next_);
-                std::swap(begins_, next_);
-                length += more;
-            }
-            common(places.row(0), begins_, run.x, next_);
-            if (std::all_of(next_.begin(), next_.end(), [](uint64_t bits) { return bits == 0; })) return std::nullopt;
-            std::copy(next_.begin(), next_.end(), places.row(0).begin());
+    static constexpr int kSmall = 128;
+    struct Tried {
+        int x = 0, y = 0;
+        std::vector<uint64_t> row;  // the places to try in each row
+    };
+
+    // The first of these places in a row, from `first` on, where all runs fit. Takes some words at a time, since small pieces mostly end up side by side.
+    std::optional<int> first_place(const std::vector<uint64_t>& row, const std::vector<Bits::Run>& runs, int first, int y, size_t together) {
+        const size_t words = std::min(together + kSmall / 64 + 1, row.size());
+        for (std::vector<uint64_t>* bits : {&places_, &begins_, &next_}) bits->resize(words);
+        for (size_t word = static_cast<size_t>(first) / 64; word < row.size(); word += together) {
+            std::fill(std::copy_n(row.begin() + static_cast<std::ptrdiff_t>(word), std::min(together, row.size() - word), places_.begin()), places_.end(), 0);
+            if (word == static_cast<size_t>(first) / 64) places_.front() &= ~uint64_t{0} << (first % 64);
+            if (!std::all_of(runs.begin(), runs.end(), [&](const Bits::Run& run) { return keep_fitting(run, y, word); })) continue;
+            const auto found = std::find_if(places_.begin(), places_.end(), [](uint64_t bits) { return bits != 0; });
+            return static_cast<int>(word + static_cast<size_t>(found - places_.begin())) * 64 + std::countr_zero(*found);
         }
-        return places.runs().front().x;
+        return std::nullopt;
+    }
+
+    // Leaves the places, counted from this word on, where the run fits too. False when there are none.
+    bool keep_fitting(const Bits::Run& run, int y, size_t word) {
+        // One bit wherever a run of this length can begin.
+        const std::span<const uint64_t> row = free_.row(y + run.y);
+        const size_t from = std::min(word + static_cast<size_t>(run.x) / 64, row.size()), there = std::min(begins_.size(), row.size() - from);
+        std::fill(std::copy_n(row.begin() + static_cast<std::ptrdiff_t>(from), there, begins_.begin()), begins_.end(), 0);
+        for (int length = 1; length < run.length;) {
+            const int more = std::min(length, run.length - length);
+            common(begins_, begins_, more, next_);
+            std::swap(begins_, next_);
+            length += more;
+        }
+        common(places_, begins_, run.x % 64, next_);
+        std::swap(places_, next_);
+        return std::any_of(places_.begin(), places_.end(), [](uint64_t bits) { return bits != 0; });
     }
 
     int width_, height_;
     Bits free_;
-    std::vector<uint64_t> begins_, next_;
-    std::map<std::pair<int, int>, std::pair<int, int>> tried_;
+    std::vector<uint64_t> places_, begins_, next_;
+    std::map<std::pair<int, int>, Tried> sizes_;
 };
 
 // Finds the smallest image that holds all pieces, and their places in it.
