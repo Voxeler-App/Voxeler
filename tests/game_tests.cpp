@@ -260,4 +260,19 @@ TEST_CASE("no light of a damaged file is brighter than a file can say") {
     CHECK(radiance_of(material_from({{"_type", "_emit"}, {"_emit", "0.5"}, {"_flux", "4"}})) == 128.0f);
 }
 
-TEST_CASE("quotes in names do not break the file") { CHECK(json_text("a \"b\" \\ \n") == "\"a \\\"b\\\" \\\\ \\u000a\""); }
+TEST_CASE("no name breaks the file") {
+    CHECK(json_text("a \"b\" \\ \n") == "\"a \\\"b\\\" \\\\ \\u000a\"");
+    CHECK(json_text("M\xc3\xbcller \xe6\xa3\xae \xf0\x9f\x8c\xb2") == "\"M\xc3\xbcller \xe6\xa3\xae \xf0\x9f\x8c\xb2\"");
+    // From a program that does not write UTF-8, cut off, longer than needed, and half of a pair.
+    CHECK(json_text("M\xfcller") == "\"M\\ufffdller\"");
+    CHECK(json_text("a\xe6\xa3") == "\"a\\ufffd\\ufffd\"");
+    CHECK(json_text("\xc0\xaf") == "\"\\ufffd\\ufffd\"");
+    CHECK(json_text("\xed\xa0\x80") == "\"\\ufffd\\ufffd\\ufffd\"");
+}
+
+TEST_CASE("a model larger than a file can say is refused") {
+    const std::byte first{};
+    GlbWriter glb;
+    // Only the size counts here, nothing is read.
+    CHECK_THROWS_AS(glb.add_picture(std::span(&first, size_t{1} << 32)), InvalidArgument);
+}

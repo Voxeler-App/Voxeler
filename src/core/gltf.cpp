@@ -1,7 +1,11 @@
 #include "gltf.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <cstdio>
+#include <limits>
 
+#include "errors.hpp"
 #include "material.hpp"
 
 namespace vxl {
@@ -12,12 +16,37 @@ void append(std::vector<std::byte>& out, uint32_t value) {
     out.insert(out.end(), bytes.begin(), bytes.end());
 }
 
+// How many bytes the UTF-8 character at the start takes, or 0 when it is none.
+size_t length_of_character(std::string_view text) {
+    const auto byte = [&](size_t i) { return static_cast<uint8_t>(text[i]); };
+    const auto length = static_cast<size_t>(std::countl_one(byte(0)));
+    if (length == 0) return 1;
+    if (length == 1 || length > 4 || length > text.size()) return 0;
+    uint32_t code = byte(0) & (0x7fu >> length);
+    for (size_t i = 1; i < length; ++i) {
+        if (byte(i) >> 6 != 2) return 0;
+        code = code << 6 | (byte(i) & 0x3fu);
+    }
+    constexpr std::array<uint32_t, 5> kFirst{0, 0, 0x80, 0x800, 0x10000};
+    const bool half_of_a_pair = code >= 0xd800 && code < 0xe000;
+    return code < kFirst[length] || code > 0x10ffff || half_of_a_pair ? 0 : length;
+}
+
+uint32_t size_in_file(size_t bytes) {
+    if (bytes > std::numeric_limits<uint32_t>::max()) throw InvalidArgument("the model is too large for a glTF file, which can hold 4 GB");
+    return static_cast<uint32_t>(bytes);
+}
+
 }  // namespace
 
 std::string json_text(std::string_view text) {
     std::string out = "\"";
-    for (const char c : text) {
-        if (c == '"' || c == '\\') {
+    for (size_t i = 0, length = 1; i < text.size(); i += std::max(length, size_t{1})) {
+        const char c = text[i];
+        length = length_of_character(text.substr(i));
+        if (length == 0) {
+            out += "\\ufffd";
+        } else if (c == '"' || c == '\\') {
             out += '\\';
             out += c;
         } else if (static_cast<unsigned char>(c) < 0x20) {
@@ -25,7 +54,7 @@ std::string json_text(std::string_view text) {
             std::snprintf(code.data(), code.size(), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
             out += code.data();
         } else {
-            out += c;
+            out += text.substr(i, length);
         }
     }
     return out + "\"";
@@ -40,6 +69,7 @@ std::string json_list(std::span<const float> values) {
 }
 
 int GlbWriter::add_view(std::span<const std::byte> bytes, const std::string& target) {
+    size_in_file(data_.size() + bytes.size());
     add_item(views_, "{\"buffer\":0,\"byteOffset\":" + std::to_string(data_.size()) + ",\"byteLength\":" + std::to_string(bytes.size()) + target + "}");
     data_.insert(data_.end(), bytes.begin(), bytes.end());
     data_.resize((data_.size() + 3) / 4 * 4);
@@ -87,10 +117,10 @@ std::vector<std::byte> GlbWriter::file(const std::string& scene, const std::vect
                        (images_.empty() ? std::string{} : ",\"images\":[" + images_ + "]") + ",\"accessors\":[" + accessors_ + "],\"bufferViews\":[" + views_ + "],\"buffers\":[{\"byteLength\":" + std::to_string(data_.size()) + "}]}";
     json.resize((json.size() + 3) / 4 * 4, ' ');
     std::vector<std::byte> out;
-    for (const uint32_t v : {0x46546c67u, 2u, static_cast<uint32_t>(28 + json.size() + data_.size()), static_cast<uint32_t>(json.size()), 0x4e4f534au}) append(out, v);
+    for (const uint32_t v : {0x46546c67u, 2u, size_in_file(28 + json.size() + data_.size()), size_in_file(json.size()), 0x4e4f534au}) append(out, v);
     const auto text = std::as_bytes(std::span(json));
     out.insert(out.end(), text.begin(), text.end());
-    append(out, static_cast<uint32_t>(data_.size()));
+    append(out, size_in_file(data_.size()));
     append(out, 0x004e4942u);
     out.insert(out.end(), data_.begin(), data_.end());
     return out;
