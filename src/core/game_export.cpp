@@ -37,9 +37,9 @@ std::vector<TriangleMesh> levels_of(const TriangleMesh& surface, const GameOptio
     return out;
 }
 
-Vec3f pivot_of(Vec3f low, Vec3f high, Pivot pivot) {
+Vec3f pivot_of(Vec3f low, Vec3f high, Vec3f scene, Pivot pivot) {
     const Vec3f middle = (low + high) * 0.5f;
-    if (pivot == Pivot::Scene) return {};
+    if (pivot == Pivot::Scene) return scene;
     return pivot == Pivot::Center ? middle : Vec3f{middle.x, middle.y, low.z};
 }
 
@@ -73,6 +73,10 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options)
         out.objects.push_back({{{"model", {}}}, {}});
         maps.push_back(brickmap_of_instances(doc, shown));
     }
+
+    // A float holds every whole number up to here.
+    for (const BrickMap& map : maps)
+        if (std::max({map.bricks.x, map.bricks.y, map.bricks.z}) > (1 << 24) / kBrickSize) throw InvalidArgument("the objects are too far apart for one mesh. Keep them separate instead.");
 
     std::array<bool, 256> solid{}, clear{};
     for (size_t c = 1; c < 256; ++c) {
@@ -109,21 +113,22 @@ GameModel game_model(const Document& doc, int frame, const GameOptions& options)
         GameLevel& level = out.objects[part.object].levels[i % levels];
         (part.clear ? level.clear : level.solid) = std::move(flat.meshes[i]);
     }
-    std::erase_if(out.objects, [](const GameObject& o) { return o.levels.front().triangles() == 0; });
-    for (GameObject& object : out.objects) {
+    for (size_t i = 0; i < out.objects.size(); ++i) {
+        GameObject& object = out.objects[i];
         Vec3f low{1e30f, 1e30f, 1e30f}, high = -low;
         for (const TexturedMesh* mesh : {&object.levels.front().solid, &object.levels.front().clear})
             for (const Vec3f p : mesh->points) {
                 low = min(low, p);
                 high = max(high, p);
             }
-        const Vec3f pivot = pivot_of(low, high, options.pivot);
+        const Vec3f origin = to_float(maps[i].origin), pivot = pivot_of(low, high, -origin, options.pivot);
         for (GameLevel& level : object.levels)
             for (TexturedMesh* mesh : {&level.solid, &level.clear})
                 for (Vec3f& p : mesh->points) p = p - pivot;
         if (!options.separate) continue;
-        for (GameObject::Place& place : object.places) place.at = place.at + pivot;
+        for (GameObject::Place& place : object.places) place.at = place.at + origin + pivot;
     }
+    std::erase_if(out.objects, [](const GameObject& o) { return o.levels.front().triangles() == 0; });
     return out;
 }
 

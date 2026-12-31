@@ -183,6 +183,26 @@ TEST_CASE("pieces of the texture do not overlap") {
     }
 }
 
+TEST_CASE("objects far from the middle of the world keep their shape") {
+    const VoxelModel m = noise(6, 0.6, 4);
+    const auto scene_of = [&](std::vector<Vec3i> places) {
+        Document doc = remove_nodes(new_document({1, 1, 1}), std::vector<int>{2});
+        for (const Vec3i at : places) doc = add_instance(doc, m, at).doc;
+        return doc;
+    };
+    const Document near = scene_of({{3, 3, 0}}), far = scene_of({{16777219, -16777213, 0}});
+    for (const bool separate : {false, true})
+        for (const Pivot pivot : {Pivot::Feet, Pivot::Center}) {
+            const GameOptions options{.separate = separate, .pivot = pivot};
+            const GameModel a = game_model(near, 0, options), b = game_model(far, 0, options);
+            CHECK(a.objects[0].levels[0].solid.points == b.objects[0].levels[0].solid.points);
+            CHECK(a.colors == b.colors);
+        }
+    CHECK(triangles_of(game_model(far, 0, {.pivot = Pivot::Scene}), 0) == triangles_of(game_model(near, 0, {}), 0));
+    CHECK_THROWS_AS(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {}), InvalidArgument);
+    CHECK(game_model(scene_of({{0, 0, 0}, {40000000, 0, 0}}), 0, {.separate = true}).objects.size() == 2);
+}
+
 TEST_CASE("a texture that gets too large is refused before it is painted") {
     const BrickMap map = brickmap_of_model(solid({1, 1, 1}, 1));
     const auto square = [&](float side) {

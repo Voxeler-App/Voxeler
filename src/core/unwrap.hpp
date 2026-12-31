@@ -16,7 +16,7 @@ struct TexturedMesh {
     std::vector<uint32_t> indices;
 };
 struct TextureSource {
-    TriangleMesh mesh;
+    TriangleMesh mesh;              // from the origin of the map
     const BrickMap* map = nullptr;  // where its colors come from
     std::array<bool, 256> inside{};
 };

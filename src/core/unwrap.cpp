@@ -256,7 +256,7 @@ private:
 
     // Of the nearest voxel that shows.
     uint8_t color_near(Vec3f p, Vec3f normal) const {
-        const Vec3f at = p - normal * 0.5f - to_float(source_.map->origin);
+        const Vec3f at = p - normal * 0.5f;
         const Vec3i middle = floor_to_int(at);
         // No other one is nearer than the voxel around the place itself.
         if (is_surface(middle)) return color_at(*source_.map, middle);

@@ -14,7 +14,8 @@ struct TriangleMesh {
     std::vector<std::array<uint32_t, 3>> triangles;  // counter-clockwise seen from outside
 };
 
-// The surface all around the voxels of these colors. Watertight, and colors do not split it. In world cells.
+// The surface all around the voxels of these colors. Watertight, and colors do not split it.
+// Counted from the origin of the map, since a float cannot tell two cells far from the middle of the world apart.
 TriangleMesh surface_of(const BrickMap& map, const std::array<bool, 256>& inside);
 
 // Merges points, those that change the shape least first. Stops early where nothing can go without tearing or folding the surface.

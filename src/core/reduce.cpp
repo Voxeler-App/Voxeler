@@ -58,7 +58,7 @@ TriangleMesh surface_of(const BrickMap& map, const std::array<bool, 256>& inside
     TriangleMesh out;
     for (const Quad& q : quads)
         for (const Vec3i c : q.corners)
-            if (ids.try_emplace(c, static_cast<uint32_t>(out.points.size())).second) out.points.push_back(to_float(c));
+            if (ids.try_emplace(c, static_cast<uint32_t>(out.points.size())).second) out.points.push_back(to_float(c - map.origin));
     std::vector<Vec3i> corners;
     std::vector<uint32_t> used;
     for (const Quad& q : quads) {
