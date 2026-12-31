@@ -26,7 +26,5 @@ std::vector<ColoredVoxel> voxels_from_picture(const Image& picture);
 
 // One object with a palette of its own. Rests on the ground, centered.
 Document document_from_voxels(std::span<const ColoredVoxel> voxels);
-// Adds another scene as one group. Colors are matched, then given free palette entries, then approximated.
-Document with_scene(const Document& doc, const Document& other, const std::string& name);
 
 }  // namespace vxl

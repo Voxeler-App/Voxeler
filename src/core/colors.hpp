@@ -14,6 +14,7 @@ struct Image {
     Rgba at(int x, int y) const { return pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)]; }
 };
 
+uint8_t channel_of(double v);  // rounds to 0..255, and 0 for what is no number
 uint8_t nearest_color(const Palette& palette, Rgba color);
 
 struct Quantized {

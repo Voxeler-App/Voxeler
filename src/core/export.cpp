@@ -35,24 +35,21 @@ std::vector<std::byte> glb_bytes(const std::vector<Quad>& quads, const Palette& 
     std::string primitives, material_list;
     bool emissive = false, glass = false;
     int material_index = 0;
-    const auto y_up = [](Vec3i p) { return Vec3f{static_cast<float>(p.x), static_cast<float>(p.z), static_cast<float>(-p.y)}; };
     for (const auto& [color, faces] : by_color) {
         std::vector<Vec3f> points, normals;
         std::vector<uint32_t> indices;
         for (const Quad* q : faces) {
             for (const uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) indices.push_back(static_cast<uint32_t>(points.size()) + k);
             for (const Vec3i c : q->corners) {
-                points.push_back(y_up(c));
-                normals.push_back(y_up(q->normal));
+                points.push_back(to_float(y_up(c)));
+                normals.push_back(to_float(y_up(q->normal)));
             }
         }
-        const std::string comma = primitives.empty() ? "" : ",";
-        const int point_accessor = glb.add_vectors(points, true), normal_accessor = glb.add_vectors(normals, false), index_accessor = glb.add_indices(indices);
-        primitives += comma + "{\"attributes\":{\"POSITION\":" + std::to_string(point_accessor) + ",\"NORMAL\":" + std::to_string(normal_accessor) + "},\"indices\":" + std::to_string(index_accessor) + ",\"material\":" + std::to_string(material_index++) + "}";
+        add_item(primitives, glb.add_primitive(points, normals, {}, indices, material_index++));
         const Material m = material_from(materials[color]);
         emissive |= m.kind == MaterialKind::Emissive;
         glass |= m.kind == MaterialKind::Glass;
-        material_list += comma + material_json(color, palette[color], m);
+        add_item(material_list, material_json(color, palette[color], m));
     }
     std::vector<std::string> extensions;
     if (emissive) extensions.push_back("KHR_materials_emissive_strength");

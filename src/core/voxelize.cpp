@@ -2,12 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <optional>
-#include <sstream>
 
 #include "mesh.hpp"
 #include "parallel.hpp"
+#include "readers.hpp"
 
 namespace vxl {
 namespace {
@@ -17,76 +15,11 @@ using Point = std::array<double, 3>;
 constexpr size_t kMaxPoints = size_t{1} << 25, kMaxSamples = size_t{1} << 26;
 constexpr size_t kMaxCorners = 4096;  // of one face
 
-// Text of a file, one line at a time.
-class Lines {
-public:
-    explicit Lines(const std::string& text) : in_(text) {}
-    bool next() {
-        if (!std::getline(in_, line_)) return false;
-        ++number_;
-        while (!line_.empty() && line_.back() == '\\') {
-            line_.back() = ' ';
-            std::string more;
-            if (!std::getline(in_, more)) break;
-            ++number_;
-            line_ += more;
-        }
-        while (!line_.empty() && std::isspace(static_cast<unsigned char>(line_.back()))) line_.pop_back();
-        at_ = line_.c_str();
-        return true;
-    }
-    std::string word() {
-        skip_spaces();
-        const char* start = at_;
-        while (*at_ && !std::isspace(static_cast<unsigned char>(*at_))) ++at_;
-        return {start, at_};
-    }
-    std::string rest() {
-        skip_spaces();
-        return at_;
-    }
-    std::optional<double> number() {
-        char* end = nullptr;
-        const double v = std::strtod(at_, &end);
-        if (end == at_) return std::nullopt;
-        at_ = end;
-        return v;
-    }
-    std::optional<long> whole() {
-        char* end = nullptr;
-        const long v = std::strtol(at_, &end, 10);
-        if (end == at_) return std::nullopt;
-        at_ = end;
-        return v;
-    }
-    bool take(char c) {
-        if (*at_ != c) return false;
-        ++at_;
-        return true;
-    }
-    bool at_end() {
-        skip_spaces();
-        return *at_ == '\0';
-    }
-    [[noreturn]] void fail(const std::string& what) const { throw ImportError("line " + std::to_string(number_) + ": " + what); }
-
-private:
-    void skip_spaces() {
-        while (std::isspace(static_cast<unsigned char>(*at_))) ++at_;
-    }
-    std::istringstream in_;
-    std::string line_;
-    const char* at_ = nullptr;
-    int number_ = 0;
-};
-
 bool is_option_value(const std::string& word) {
     char* end = nullptr;
     std::strtod(word.c_str(), &end);
     return word == "on" || word == "off" || (!word.empty() && *end == '\0');
 }
-
-uint8_t channel(double v) { return static_cast<uint8_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0, 0.0, 1.0) * 255.0)); }
 
 int surface_named(ColoredMesh& mesh, std::map<std::string, int>& known, const std::string& name) {
     const auto [it, added] = known.try_emplace(name, static_cast<int>(mesh.surfaces.size()));
@@ -303,7 +236,7 @@ ColoredMesh read_obj(const std::string& text, bool y_is_up) {
             mesh.points.push_back(y_is_up ? Vec3f{static_cast<float>(v[0]), static_cast<float>(-v[2]), static_cast<float>(v[1])} : Vec3f{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
             if (found == 6 || !mesh.point_colors.empty()) {
                 mesh.point_colors.resize(mesh.points.size(), {200, 200, 200, 255});
-                if (found == 6) mesh.point_colors.back() = {channel(v[3]), channel(v[4]), channel(v[5]), 255};
+                if (found == 6) mesh.point_colors.back() = {channel_of(v[3] * 255.0), channel_of(v[4] * 255.0), channel_of(v[5] * 255.0), 255};
             }
         } else if (what == "vt") {
             const auto u = in.number(), v = in.number();
@@ -347,7 +280,7 @@ ColoredMesh with_library(ColoredMesh mesh, const std::string& text) {
             current = it == mesh.surfaces.end() ? nullptr : &*it;
         } else if (what == "Kd" && current) {
             const auto r = in.number(), g = in.number(), b = in.number();
-            if (r) current->color = {channel(*r), channel(g.value_or(*r)), channel(b.value_or(*r)), 255};
+            if (r) current->color = {channel_of(*r * 255.0), channel_of(g.value_or(*r) * 255.0), channel_of(b.value_or(*r) * 255.0), 255};
         } else if (what == "map_Kd" && current) {
             // Options such as "-s 1 1 1" come before the name, which may have spaces.
             std::string name = in.rest();

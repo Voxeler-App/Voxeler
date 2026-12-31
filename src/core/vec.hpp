@@ -55,6 +55,17 @@ constexpr Vec3i unit_axis(int axis) { return {axis == 0 ? 1 : 0, axis == 1 ? 1 :
 constexpr int64_t volume(Vec3i v) { return int64_t{v.x} * v.y * v.z; }
 // Where a cell is in an array of this size, along x, then y, then z.
 constexpr size_t offset_in(Vec3i size, Vec3i p) { return static_cast<size_t>(p.x) + static_cast<size_t>(size.x) * (static_cast<size_t>(p.y) + static_cast<size_t>(size.y) * static_cast<size_t>(p.z)); }
+// Voxels have z up, files for other programs y.
+template <typename T>
+constexpr Vec3<T> y_up(Vec3<T> p) { return {p.x, p.z, -p.y}; }
+
+struct CellHash {
+    size_t operator()(Vec3i p) const {
+        uint64_t h = 0;
+        for (int a = 0; a < 3; ++a) h = (h ^ static_cast<uint32_t>(p[a])) * 0x9e3779b97f4a7c15u;
+        return static_cast<size_t>(h ^ h >> 32);
+    }
+};
 
 // Signed permutation matrix (one +-1 per row and column).
 struct Rotation {

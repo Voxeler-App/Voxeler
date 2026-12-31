@@ -4,6 +4,7 @@
 #include <array>
 #include <set>
 
+#include "colors.hpp"
 #include "edit_ops.hpp"
 #include "tags.hpp"
 
@@ -604,6 +605,55 @@ Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame,
     for (const int n : nodes) collect(collect, n);
     r.doc = remove_nodes(with_tags(std::move(r.doc), std::array{r.node}, tags), nodes);
     return r;
+}
+
+Document with_scene(const Document& doc, const Document& other, const std::string& name) {
+    std::array<bool, 256> taken = used_colors(doc);
+    const std::array<bool, 256> needed = used_colors(other);
+    Document out = doc;
+    Materials materials = *doc.materials;
+    std::array<uint8_t, 256> map{};
+    const auto same_look = [&](size_t mine, size_t theirs) {
+        const Rgba a = out.palette[mine], b = other.palette[theirs];
+        return a.r == b.r && a.g == b.g && a.b == b.b && materials[mine] == (*other.materials)[theirs];
+    };
+    std::vector<size_t> unmatched;
+    for (size_t i = 1; i < 256; ++i) {
+        if (!needed[i]) continue;
+        size_t match = 1;
+        while (match < 256 && !same_look(match, i)) ++match;
+        if (match == 256) unmatched.push_back(i);
+        else map[i] = static_cast<uint8_t>(match), taken[match] = true;
+    }
+    size_t free_slot = 255;
+    for (const size_t i : unmatched) {
+        while (free_slot > 0 && taken[free_slot]) --free_slot;
+        if (free_slot == 0) {
+            map[i] = nearest_color(out.palette, other.palette[i]);
+            continue;
+        }
+        out.palette[free_slot] = other.palette[i];
+        materials[free_slot] = (*other.materials)[i];
+        map[i] = static_cast<uint8_t>(free_slot);
+        taken[free_slot] = true;
+    }
+
+    out.materials = std::make_shared<Materials>(std::move(materials));
+
+    const int first_model = static_cast<int>(out.models.size());
+    for (const ModelPtr& m : other.models) out.models.push_back(std::make_shared<VoxelModel>(remapped(*m, map)));
+    const int first_node = next_node_id(out);
+    for (const auto& [id, node] : other.nodes) {
+        SceneNode copy = node;
+        if (auto* t = std::get_if<TransformNode>(&copy)) t->child += first_node;
+        if (auto* g = std::get_if<GroupNode>(&copy))
+            for (int& c : g->children) c += first_node;
+        if (auto* s = std::get_if<ShapeNode>(&copy))
+            for (ModelKey& k : s->keys) k.model += first_model;
+        out.nodes[id + first_node] = std::move(copy);
+    }
+    std::get<GroupNode>(out.nodes.at(transform_node(out, kRootNode).child)).children.push_back(kRootNode + first_node);
+    return within_limits(with_name(out, kRootNode + first_node, name));
 }
 
 }  // namespace vxl

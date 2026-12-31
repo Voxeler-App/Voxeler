@@ -63,6 +63,8 @@ std::vector<ColorBox> median_cut(std::vector<Weighted> colors, size_t limit) {
 
 }  // namespace
 
+uint8_t channel_of(double v) { return static_cast<uint8_t>(std::lround(std::isnan(v) ? 0.0 : std::clamp(v, 0.0, 255.0))); }
+
 uint8_t nearest_color(const Palette& palette, Rgba color) {
     size_t best = 1;
     for (size_t i = 2; i < 256; ++i)

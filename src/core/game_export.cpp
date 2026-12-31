@@ -43,8 +43,6 @@ Vec3f pivot_of(Vec3f low, Vec3f high, Pivot pivot) {
     return pivot == Pivot::Center ? middle : Vec3f{middle.x, middle.y, low.z};
 }
 
-Vec3f y_up(Vec3f p) { return {p.x, p.z, -p.y}; }
-
 std::string name_of_level(const std::string& name, size_t level) { return name + "_LOD" + std::to_string(level); }
 
 }  // namespace
@@ -141,7 +139,7 @@ GameTextures textures_of(const GameModel& model, const Palette& palette, const M
     float brightest = 0.0f;
     std::array<bool, 256> used{};
     for (const uint8_t c : model.colors) used[c] = true;
-    const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    const auto byte = [](float v) { return channel_of(static_cast<double>(v * 255.0f)); };
     for (size_t c = 1; c < 256; ++c) {
         const Material m = material_from(materials[c]);
         const bool metal = m.kind == MaterialKind::Metal, glass = m.kind == MaterialKind::Glass;
@@ -168,10 +166,9 @@ GameTextures textures_of(const GameModel& model, const Palette& palette, const M
 
 std::vector<std::byte> game_glb(const GameModel& model, const GamePictures& pictures, float glow_strength, float voxel_size) {
     GlbWriter glb;
-    const auto list = [](std::string& out, const std::string& item) { out += (out.empty() ? "" : ",") + item; };
     std::string textures, meshes, nodes, roots;
     for (const std::vector<std::byte>* png : {&pictures.color, &pictures.surface, &pictures.glow})
-        if (!png->empty()) list(textures, "{\"sampler\":0,\"source\":" + std::to_string(glb.add_picture(*png)) + "}");
+        if (!png->empty()) add_item(textures, "{\"sampler\":0,\"source\":" + std::to_string(glb.add_picture(*png)) + "}");
     const std::string look = "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicRoughnessTexture\":{\"index\":1}}" +
                              (pictures.glow.empty() ? std::string{} : ",\"emissiveTexture\":{\"index\":2},\"emissiveFactor\":[1,1,1],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":" + number_text(glow_strength) + "}}");
 
@@ -181,12 +178,11 @@ std::vector<std::byte> game_glb(const GameModel& model, const GamePictures& pict
         for (const Vec3f p : mesh.points) points.push_back(y_up(p) * voxel_size);
         for (const Vec3f n : mesh.normals) normals.push_back(y_up(n));
         for (const Uv uv : mesh.uvs) uvs.push_back({uv.x, uv.y});
-        const int point = glb.add_vectors(points, true), normal = glb.add_vectors(normals, false), pair = glb.add_pairs(uvs), index = glb.add_indices(mesh.indices);
-        return "{\"attributes\":{\"POSITION\":" + std::to_string(point) + ",\"NORMAL\":" + std::to_string(normal) + ",\"TEXCOORD_0\":" + std::to_string(pair) + "},\"indices\":" + std::to_string(index) + ",\"material\":" + std::to_string(material) + "}";
+        return glb.add_primitive(points, normals, uvs, mesh.indices, material);
     };
     int mesh_count = 0, node_count = 0;
     const auto add_node = [&](const std::string& members) {
-        list(nodes, "{" + members + "}");
+        add_item(nodes, "{" + members + "}");
         return node_count++;
     };
     for (const GameObject& object : model.objects) {
@@ -194,9 +190,9 @@ std::vector<std::byte> game_glb(const GameModel& model, const GamePictures& pict
         std::vector<int> shown;
         for (const GameLevel& level : object.levels) {
             std::string primitives;
-            if (!level.solid.indices.empty()) list(primitives, primitive(level.solid, 0));
-            if (!level.clear.indices.empty()) list(primitives, primitive(level.clear, 1));
-            list(meshes, "{\"name\":" + json_text(object.places.front().name) + ",\"primitives\":[" + primitives + "]}");
+            if (!level.solid.indices.empty()) add_item(primitives, primitive(level.solid, 0));
+            if (!level.clear.indices.empty()) add_item(primitives, primitive(level.clear, 1));
+            add_item(meshes, "{\"name\":" + json_text(object.places.front().name) + ",\"primitives\":[" + primitives + "]}");
             shown.push_back(first + static_cast<int>(shown.size()));
             ++mesh_count;
         }
@@ -204,12 +200,12 @@ std::vector<std::byte> game_glb(const GameModel& model, const GamePictures& pict
             const Vec3f at = y_up(place.at) * voxel_size;
             const std::string where = "\"name\":" + json_text(place.name) + ",\"translation\":" + json_list(std::array{at.x, at.y, at.z});
             if (shown.size() == 1) {
-                list(roots, std::to_string(add_node(where + ",\"mesh\":" + std::to_string(first))));
+                add_item(roots, std::to_string(add_node(where + ",\"mesh\":" + std::to_string(first))));
                 continue;
             }
             std::string children;
-            for (size_t level = 0; level < shown.size(); ++level) list(children, std::to_string(add_node("\"name\":" + json_text(name_of_level(place.name, level)) + ",\"mesh\":" + std::to_string(shown[level]))));
-            list(roots, std::to_string(add_node(where + ",\"children\":[" + children + "]")));
+            for (size_t level = 0; level < shown.size(); ++level) add_item(children, std::to_string(add_node("\"name\":" + json_text(name_of_level(place.name, level)) + ",\"mesh\":" + std::to_string(shown[level]))));
+            add_item(roots, std::to_string(add_node(where + ",\"children\":[" + children + "]")));
         }
     }
     // Crisp up close, smooth from afar.

@@ -13,14 +13,6 @@ constexpr double kFlat = 1e-3;   // On the grid, whatever changes the shape cost
 constexpr double kEven = 1e-12;  // prefers short edges among equals
 constexpr double kLeastArea = 1e-7;
 
-struct CellHash {
-    size_t operator()(Vec3i p) const {
-        uint64_t h = 0;
-        for (int a = 0; a < 3; ++a) h = (h ^ static_cast<uint32_t>(p[a])) * 0x9e3779b97f4a7c15u;
-        return static_cast<size_t>(h ^ h >> 32);
-    }
-};
-
 template <typename F>
 void walk(Vec3i from, Vec3i to, const F& f) {
     const Vec3i way = to - from;

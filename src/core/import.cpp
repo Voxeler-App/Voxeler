@@ -1,14 +1,10 @@
 #include "import.hpp"
 
-#include <bit>
 #include <cmath>
-#include <cstring>
-#include <cstdlib>
 #include <map>
-#include <optional>
-#include <sstream>
 
 #include "edit_ops.hpp"
+#include "readers.hpp"
 #include "scene.hpp"
 
 namespace vxl {
@@ -16,29 +12,6 @@ namespace {
 
 constexpr size_t kMaxVoxels = 32u << 20;
 constexpr int kMaxExtent = kMaxModelSize;
-
-class ByteReader {
-public:
-    explicit ByteReader(std::span<const std::byte> bytes) : bytes_(bytes) {}
-
-    template <typename T>
-    T read() {
-        T v{};
-        std::memcpy(&v, take(sizeof(T)).data(), sizeof(T));
-        return v;
-    }
-    std::span<const std::byte> take(size_t n) {
-        if (n > bytes_.size() - at_) throw ImportError("the file ends too early");
-        const auto part = bytes_.subspan(at_, n);
-        at_ += n;
-        return part;
-    }
-    size_t remaining() const { return bytes_.size() - at_; }
-
-private:
-    std::span<const std::byte> bytes_;
-    size_t at_ = 0;
-};
 
 void add_voxel(std::vector<ColoredVoxel>& out, const ColoredVoxel& v) {
     if (out.size() >= kMaxVoxels) throw ImportError("more than " + std::to_string(kMaxVoxels) + " voxels");
@@ -86,51 +59,40 @@ PlyType ply_type(const std::string& name) {
     return it->second;
 }
 
-double read_number(ByteReader& in, PlyType type) {
+double read_number(ByteReader<ImportError>& in, PlyType type) {
     switch (type) {
-        case PlyType::Int8: return in.read<int8_t>();
-        case PlyType::UInt8: return in.read<uint8_t>();
-        case PlyType::Int16: return in.read<int16_t>();
-        case PlyType::UInt16: return in.read<uint16_t>();
-        case PlyType::Int32: return in.read<int32_t>();
-        case PlyType::UInt32: return in.read<uint32_t>();
-        case PlyType::Float: return static_cast<double>(in.read<float>());
-        case PlyType::Double: return in.read<double>();
+        case PlyType::Int8: return in.number<int8_t>("point");
+        case PlyType::UInt8: return in.number<uint8_t>("point");
+        case PlyType::Int16: return in.number<int16_t>("point");
+        case PlyType::UInt16: return in.number<uint16_t>("point");
+        case PlyType::Int32: return in.number<int32_t>("point");
+        case PlyType::UInt32: return in.number<uint32_t>("point");
+        case PlyType::Float: return static_cast<double>(in.number<float>("point"));
+        case PlyType::Double: return in.number<double>("point");
     }
     throw ImportError("unknown PLY type");
-}
-
-uint8_t channel(double v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0, 255.0))); }
-
-// Reads the next number and moves past it.
-std::optional<double> next_number(const char*& at) {
-    char* end = nullptr;
-    const double v = std::strtod(at, &end);
-    if (end == at) return std::nullopt;
-    at = end;
-    return v;
 }
 
 }  // namespace
 
 std::vector<ColoredVoxel> read_qubicle(std::span<const std::byte> bytes) {
-    static_assert(std::endian::native == std::endian::little);
     constexpr uint32_t kRepeat = 2, kNextSlice = 6;
-    ByteReader in(bytes);
-    if (in.read<uint32_t>() != 257u) throw ImportError("not a Qubicle Binary 1.1 file");
-    const bool blue_first = in.read<uint32_t>() == 1u, right_handed = in.read<uint32_t>() == 1u, compressed = in.read<uint32_t>() == 1u;
-    in.read<uint32_t>();
-    const uint32_t matrices = in.read<uint32_t>();
+    ByteReader<ImportError> in(bytes);
+    if (in.number<uint32_t>("header") != 257u) throw ImportError("not a Qubicle Binary 1.1 file");
+    const auto flag = [&] { return in.number<uint32_t>("header") == 1u; };
+    const bool blue_first = flag(), right_handed = flag(), compressed = flag();
+    in.number<uint32_t>("header");
+    const auto matrices = in.number<uint32_t>("header");
     std::vector<ColoredVoxel> out;
     for (uint32_t m = 0; m < matrices; ++m) {
-        in.take(in.read<uint8_t>());
+        in.take(in.number<uint8_t>("name"), "name");
         std::array<int, 3> size{}, position{};
         for (int& s : size) {
-            s = in.read<int32_t>();
+            s = in.number<int32_t>("matrix size");
             if (s < 0 || s > kMaxExtent) throw ImportError("matrix size out of range: " + std::to_string(s));
         }
         for (int& p : position) {
-            p = in.read<int32_t>();
+            p = in.number<int32_t>("matrix position");
             if (std::abs(static_cast<int64_t>(p)) > 1'000'000) throw ImportError("matrix position out of range: " + std::to_string(p));
         }
         const int64_t slice = int64_t{size[0]} * size[1];
@@ -146,16 +108,16 @@ std::vector<ColoredVoxel> read_qubicle(std::span<const std::byte> bytes) {
         for (int z = 0; z < size[2]; ++z) {
             int64_t index = 0;
             if (!compressed) {
-                if (static_cast<size_t>(slice) > in.remaining() / 4) throw ImportError("the file ends too early");
-                for (; index < slice; ++index) add(index, z, in.read<uint32_t>());
+                if (static_cast<size_t>(slice) > in.remaining() / 4) throw ImportError("truncated matrix");
+                for (; index < slice; ++index) add(index, z, in.number<uint32_t>("matrix"));
                 continue;
             }
-            for (uint32_t code = in.read<uint32_t>(); code != kNextSlice; code = in.read<uint32_t>()) {
+            for (uint32_t code = in.number<uint32_t>("matrix"); code != kNextSlice; code = in.number<uint32_t>("matrix")) {
                 if (code != kRepeat) {
                     add(index++, z, code);
                     continue;
                 }
-                const uint32_t count = in.read<uint32_t>(), color = in.read<uint32_t>();
+                const uint32_t count = in.number<uint32_t>("matrix"), color = in.number<uint32_t>("matrix");
                 if (count > slice - index) throw ImportError("a matrix has too many voxels");
                 for (uint32_t i = 0; i < count; ++i) add(index++, z, color);
             }
@@ -166,23 +128,20 @@ std::vector<ColoredVoxel> read_qubicle(std::span<const std::byte> bytes) {
 
 std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side) {
     std::vector<CloudPoint> points;
-    std::istringstream in(text);
-    std::string line;
-    for (int number = 1; std::getline(in, line); ++number) {
-        const size_t start = line.find_first_not_of(" \t\r");
-        if (start == std::string::npos || line[start] == '#') continue;
-        for (char& c : line)
-            if (c == ',' || c == ';') c = ' ';
+    Lines in(text);
+    while (in.next()) {
+        if (in.at_end() || in.take('#')) continue;
         std::array<double, 6> v{};
         size_t found = 0;
-        for (const char* at = line.c_str(); found < v.size(); ++found) {
-            const auto n = next_number(at);
+        for (; found < v.size(); ++found) {
+            while (!in.at_end() && (in.take(',') || in.take(';'))) {}
+            const auto n = in.number();
             if (!n) break;
             v[found] = *n;
         }
-        if (found < 3) throw ImportError("line " + std::to_string(number) + " is not a point");
+        if (found < 3) in.fail("not a point");
         CloudPoint p{{v[0], v[1], v[2]}};
-        if (found == 6) p.color = {channel(v[3]), channel(v[4]), channel(v[5]), 255};
+        if (found == 6) p.color = {channel_of(v[3]), channel_of(v[4]), channel_of(v[5]), 255};
         if (points.size() >= kMaxVoxels) throw ImportError("too many points");
         points.push_back(p);
     }
@@ -190,10 +149,10 @@ std::vector<ColoredVoxel> read_xyz(const std::string& text, int longest_side) {
 }
 
 std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest_side) {
-    ByteReader in(bytes);
+    ByteReader<ImportError> in(bytes);
     const auto next_line = [&] {
         std::string line;
-        for (char c = in.read<char>(); c != '\n'; c = in.read<char>()) {
+        for (char c = in.number<char>("header"); c != '\n'; c = in.number<char>("header")) {
             if (line.size() > 1000) throw ImportError("the PLY header is damaged");
             line += c;
         }
@@ -236,19 +195,16 @@ std::vector<ColoredVoxel> read_ply(std::span<const std::byte> bytes, int longest
         if (std::none_of(properties.begin(), properties.end(), [&](const Property& p) { return p.role == axis; })) throw ImportError("the PLY vertices have no position");
     std::vector<CloudPoint> points;
     std::string text;
-    if (!binary) {
-        const auto rest = in.take(in.remaining());
-        text.assign(reinterpret_cast<const char*>(rest.data()), rest.size());
-    }
+    if (!binary) text = in.text(static_cast<int64_t>(in.remaining()), "points");
     const char* at = text.c_str();
     for (uint64_t i = 0; i < count; ++i) {
         CloudPoint p;
         for (const Property& property : properties) {
             const std::optional<double> number = binary ? read_number(in, property.type) : next_number(at);
-            if (!number) throw ImportError("the file ends too early");
+            if (!number) throw ImportError("truncated points");
             const double v = *number;
             const bool unit_range = property.type == PlyType::Float || property.type == PlyType::Double;
-            const auto shade = [&] { return channel(unit_range ? v * 255.0 : v); };
+            const auto shade = [&] { return channel_of(unit_range ? v * 255.0 : v); };
             switch (property.role) {
                 case 0: case 1: case 2: p.position[static_cast<size_t>(property.role)] = v; break;
                 case 3: case 6: p.color.r = shade(); break;
@@ -312,54 +268,4 @@ Document document_from_voxels(std::span<const ColoredVoxel> voxels) {
     doc.palette = q.palette;
     return add_instance(doc, std::move(model), {0, 0, extent.z / 2}).doc;
 }
-
-Document with_scene(const Document& doc, const Document& other, const std::string& name) {
-    std::array<bool, 256> taken = used_colors(doc);
-    const std::array<bool, 256> needed = used_colors(other);
-    Document out = doc;
-    Materials materials = *doc.materials;
-    std::array<uint8_t, 256> map{};
-    const auto same_look = [&](size_t mine, size_t theirs) {
-        const Rgba a = out.palette[mine], b = other.palette[theirs];
-        return a.r == b.r && a.g == b.g && a.b == b.b && materials[mine] == (*other.materials)[theirs];
-    };
-    std::vector<size_t> unmatched;
-    for (size_t i = 1; i < 256; ++i) {
-        if (!needed[i]) continue;
-        size_t match = 1;
-        while (match < 256 && !same_look(match, i)) ++match;
-        if (match == 256) unmatched.push_back(i);
-        else map[i] = static_cast<uint8_t>(match), taken[match] = true;
-    }
-    size_t free_slot = 255;
-    for (const size_t i : unmatched) {
-        while (free_slot > 0 && taken[free_slot]) --free_slot;
-        if (free_slot == 0) {
-            map[i] = nearest_color(out.palette, other.palette[i]);
-            continue;
-        }
-        out.palette[free_slot] = other.palette[i];
-        materials[free_slot] = (*other.materials)[i];
-        map[i] = static_cast<uint8_t>(free_slot);
-        taken[free_slot] = true;
-    }
-
-    out.materials = std::make_shared<Materials>(std::move(materials));
-
-    const int first_model = static_cast<int>(out.models.size());
-    for (const ModelPtr& m : other.models) out.models.push_back(std::make_shared<VoxelModel>(remapped(*m, map)));
-    const int first_node = next_node_id(out);
-    for (const auto& [id, node] : other.nodes) {
-        SceneNode copy = node;
-        if (auto* t = std::get_if<TransformNode>(&copy)) t->child += first_node;
-        if (auto* g = std::get_if<GroupNode>(&copy))
-            for (int& c : g->children) c += first_node;
-        if (auto* s = std::get_if<ShapeNode>(&copy))
-            for (ModelKey& k : s->keys) k.model += first_model;
-        out.nodes[id + first_node] = std::move(copy);
-    }
-    std::get<GroupNode>(out.nodes.at(transform_node(out, kRootNode).child)).children.push_back(kRootNode + first_node);
-    return within_limits(with_name(out, kRootNode + first_node, name));
-}
-
 }  // namespace vxl

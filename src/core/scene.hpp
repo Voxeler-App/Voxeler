@@ -115,5 +115,7 @@ std::vector<int> parts_of(const Document& doc, std::span<const int> nodes);
 Added combined_nodes(const Document& doc, std::span<const int> nodes, int frame, Boolean how);
 // Nothing moves, in any frame. What was in the group takes over its tags.
 Document ungroup(const Document& doc, int node);
+// Adds another scene as one group. Colors are matched, then given free palette entries, then approximated.
+Document with_scene(const Document& doc, const Document& other, const std::string& name);
 
 }  // namespace vxl

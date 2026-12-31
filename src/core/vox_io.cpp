@@ -1,6 +1,7 @@
 #include "vox_io.hpp"
 
 #include "paths.hpp"
+#include "readers.hpp"
 #include "scene.hpp"
 #include "tags.hpp"
 #include "tiles.hpp"
@@ -41,36 +42,16 @@ int parse_int(std::string_view text, std::string_view what, int low, int high) {
     return value;
 }
 
-class Reader {
+class Reader : public ByteReader<VoxFormatError> {
 public:
-    explicit Reader(std::span<const std::byte> bytes) : bytes_(bytes) {}
+    using ByteReader::ByteReader;
 
-    bool done() const { return pos_ == bytes_.size(); }
-    std::span<const std::byte> take(int64_t count, std::string_view what) {
-        if (count < 0 || static_cast<uint64_t>(count) > bytes_.size() - pos_)
-            throw VoxFormatError("truncated " + std::string(what) + " at byte " + std::to_string(pos_) + ": need " +
-                                 std::to_string(count) + ", have " + std::to_string(bytes_.size() - pos_));
-        const auto part = bytes_.subspan(pos_, static_cast<size_t>(count));
-        pos_ += static_cast<size_t>(count);
-        return part;
-    }
-    int32_t i32(std::string_view what) {
-        const auto b = take(4, what);
-        uint32_t v = 0;
-        for (size_t i = 0; i < 4; ++i) v |= std::to_integer<uint32_t>(b[i]) << (8 * i);
-        return static_cast<int32_t>(v);
-    }
-    std::string text(int64_t count, std::string_view what) {
-        const auto b = take(count, what);
-        std::string s(b.size(), '\0');
-        std::memcpy(s.data(), b.data(), b.size());
-        return s;
-    }
+    int32_t i32(std::string_view what) { return number<int32_t>(what); }
     std::string string(std::string_view what) { return text(i32(what), what); }
     // Element count checked against the bytes left, so a corrupt count cannot trigger a huge allocation.
     int32_t count(int64_t min_element_bytes, std::string_view what) {
         const int32_t n = i32(what);
-        if (n < 0 || n * min_element_bytes > static_cast<int64_t>(bytes_.size() - pos_))
+        if (n < 0 || n * min_element_bytes > static_cast<int64_t>(remaining()))
             throw VoxFormatError("bad count for " + std::string(what) + ": " + std::to_string(n));
         return n;
     }
@@ -83,10 +64,6 @@ public:
         }
         return d;
     }
-
-private:
-    std::span<const std::byte> bytes_;
-    size_t pos_ = 0;
 };
 
 class Writer {
