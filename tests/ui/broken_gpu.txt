@@ -28,3 +28,29 @@ move 1 1
 frames 5
 shot sculpt_again.png
 same sculpt.png sculpt_again.png
+
+# While an image is being saved: that ends with one message, and the next try gives the same image as ever.
+press Render
+set ##width = 96
+set ##height = 64
+dialog whole.png
+press Save image...
+finish_export
+exists whole.png
+set Samples = 3000
+dialog broken.png
+press Save image...
+expect exporting yes
+break_gpu
+frames 3
+expect error yes
+expect exporting no
+key Escape
+expect error no
+missing broken.png
+set Samples = 24
+dialog again.png
+press Save image...
+finish_export
+expect error no
+same whole.png again.png
