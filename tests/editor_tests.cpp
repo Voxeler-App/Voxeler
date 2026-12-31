@@ -598,12 +598,32 @@ TEST_CASE("a box runs from corner to corner") {
     stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f), down(8.5f, 12.5f)});
     spans({3, 9, 0}, {8, 12, 0});
     e.undo();
-    // Past the top of the wall the object grows. One that must not grow keeps its full height.
+    // Past the walls it reaches their edge, also when the pointer never touched them on the way.
     stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 14.5f), along_y(8.5f, 40.5f)});
-    spans({3, 9, 0}, {8, 15, 40});
-    CHECK(e.model().size() == Vec3i{16, 16, 41});
+    spans({3, 9, 0}, {8, 15, 15});
     e.undo();
+    stroke(e, {down(3.5f, 9.5f), along_y(40.5f, 40.5f)});
+    spans({3, 9, 0}, {15, 15, 15});
+    e.undo();
+    stroke(e, {down(3.5f, 9.5f), down(-20.5f, 12.5f)});
+    spans({0, 9, 0}, {3, 12, 0});
+    e.undo();
+    e.walls = false;
+    stroke(e, {down(3.5f, 9.5f), down(40.5f, 12.5f)});
+    spans({3, 9, 0}, {15, 12, 0});
+    e.undo();
+    e.walls = true;
+    e.brush.depth = 40;
+    stroke(e, {down(3.5f, 9.5f), down(4.5f, 9.5f)});
+    spans({3, 9, 0}, {4, 9, 15});
+    e.undo();
+    e.brush.depth = 1;
     CHECK(e.model().size() == Vec3i{16, 16, 16});
+    // One that starts outside makes the object larger.
+    stroke(e, {down(18.5f, 3.5f), down(20.5f, 5.5f)});
+    CHECK(e.model().size() == Vec3i{21, 16, 16});
+    CHECK(count(e.model()) == 9);
+    e.undo();
     // More layers than the wall asks for, then fewer.
     e.brush.depth = 9;
     stroke(e, {down(3.5f, 9.5f), along_y(8.5f, 6.5f)});

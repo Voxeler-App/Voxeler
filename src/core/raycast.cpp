@@ -1,5 +1,7 @@
 #include "raycast.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace vxl {
@@ -68,6 +70,16 @@ std::optional<VoxelHit> raycast_far_wall(Vec3i size, const Ray& ray) {
     Vec3i cell = cell_at(size, ray, span->exit);
     cell[axis] = s > 0 ? size[axis] - 1 : 0;
     return VoxelHit{cell, unit_axis(axis) * -s, span->exit};
+}
+
+Vec3i nearest_on_far_wall(Vec3i size, const Ray& ray) {
+    float exit = std::numeric_limits<float>::infinity();
+    for (int a = 0; a < 3; ++a) {
+        if (ray.direction[a] == 0.0f) continue;
+        const float t = ((ray.direction[a] > 0.0f ? static_cast<float>(size[a]) : 0.0f) - ray.origin[a]) / ray.direction[a];
+        if (t > 0.0f) exit = std::min(exit, t);
+    }
+    return cell_at(size, ray, std::isfinite(exit) ? exit : 0.0f);
 }
 
 float distance_along_axis(Vec3f anchor, Vec3f axis, const Ray& ray) {

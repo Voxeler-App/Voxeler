@@ -634,6 +634,7 @@ void Editor::begin_stroke(const Ray& ray) {
     floating_.reset();
     stroke_ = Stroke{brush.tool, model_ptr(), *active_, selection_, brush_cell(*hit), hit->normal, brush_cell(*hit), hit->normal};
     stroke_->room = room_around(*hit);
+    if (stays_inside(*stroke_)) stroke_->room = overlap(stroke_->room, model().box());
     stroke_->on_sheet = is_on_sheet(*hit);
     try {
         continue_stroke(ray);
@@ -642,6 +643,9 @@ void Editor::begin_stroke(const Ray& ray) {
         throw;
     }
 }
+
+// Otherwise a box pulled up along a wall would run off over the ground behind it.
+bool Editor::stays_inside(const Stroke& s) const { return s.tool == Tool::Box && s.base->contains(s.start); }
 
 void Editor::drag_selection(const Ray& ray) {
     const Vec3i delta = plane_cell(stroke_->start + stroke_->moved, stroke_->normal, to_model(ray)) - stroke_->start;
@@ -665,9 +669,13 @@ void Editor::continue_stroke(std::span<const Ray> path) {
         s.result = brushed(s, prints_at(places, s));
     } else {
         if (s.tool == Tool::Box || s.tool == Tool::Line) {
+            const bool stays = stays_inside(s);
+            const auto hit = aim(*s.base, ray).hit;
+            if (hit && (!stays || s.base->contains(hit->cell) || s.base->contains(brush_cell(*hit)))) s.end = brush_cell(*hit), s.end_normal = hit->normal;
+            else if (stays && walls && !plane && grows_outward()) s.end = nearest_on_far_wall(s.base->size(), to_model(ray));
             // Off the object, the end slides on along the surface it was on.
-            if (const auto hit = aim(*s.base, ray).hit) s.end = brush_cell(*hit), s.end_normal = hit->normal;
             else s.end = plane_cell(s.end, s.end_normal, to_model(ray));
+            if (stays) s.end = clamp(s.end, Vec3i{}, s.base->size() - Vec3i{1, 1, 1});
         }
         Boxes next = shape(s, ray);
         if (s.result && next == s.shape) return;

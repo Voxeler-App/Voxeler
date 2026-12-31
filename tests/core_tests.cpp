@@ -381,6 +381,40 @@ TEST_CASE("far wall gives the floor when looking down") {
     CHECK(hit->normal == Vec3i{0, 0, 1});
 }
 
+TEST_CASE("a ray past the far walls gets the closest cell at their edge") {
+    std::mt19937 rng(5);
+    const auto within = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(rng); };
+    const Vec3i size{12, 9, 15};
+    const auto cell_of = [&](Vec3f from, Vec3f to) { return nearest_on_far_wall(size, {from, to - from}); };
+    int through = 0, past = 0, outside = 0, wrong = 0;
+    for (int i = 0; i < 100; ++i) {
+        const Vec3f eye{within(-60.0f, 60.0f), within(-60.0f, 60.0f), within(20.0f, 60.0f)};
+        const Vec3f from{within(1.0f, 11.0f), within(1.0f, 8.0f), within(1.0f, 14.0f)}, to{within(-9.0f, 21.0f), within(-9.0f, 18.0f), within(-9.0f, 24.0f)};
+        Vec3i last = cell_of(eye, from);
+        // The pointer moves in small steps, and so does the cell, also across the edge.
+        constexpr int kSteps = 4000;
+        int farthest = 0;
+        for (int k = 0; k <= kSteps; ++k) {
+            const Vec3f at = from + (to - from) * (static_cast<float>(k) / kSteps);
+            const Vec3i cell = cell_of(eye, at);
+            outside += !(cell == clamp(cell, Vec3i{}, size - Vec3i{1, 1, 1}));
+            if (const auto hit = raycast_far_wall(size, {eye, at - eye})) {
+                ++through;
+                wrong += !(hit->cell == cell);
+            } else {
+                ++past;
+            }
+            farthest = std::max({farthest, std::abs(cell.x - last.x), std::abs(cell.y - last.y), std::abs(cell.z - last.z)});
+            last = cell;
+        }
+        CHECK(farthest <= 1);
+    }
+    CHECK(outside == 0);
+    CHECK(wrong == 0);
+    CHECK(through > 1000);
+    CHECK(past > 1000);
+}
+
 TEST_CASE("undo, redo and memory bound") {
     History h(new_document({64, 64, 64}), size_t{64 * 64 * 64} * 5);
     const Document first = h.current();

@@ -31,7 +31,7 @@ After editing a shader: `cmake -P tools/compile_shaders.cmake` (needs glslang an
 | Click another object | Work on that one |
 | Tab | Show only the current object |
 | Q, or Move in the Objects panel | Drag objects around the scene, or drag around them to select several. Alt + click picks inside a group, double-click goes back to the brush |
-| Box: drag onto a wall or other voxels | Raises it to that height |
+| Box: drag onto a wall or other voxels | Raises it to that height, up to the top of the wall. Pull a side with Face to go further |
 | S, W, E, M | Select area, linked, by color; move |
 | I, or Alt + click | Pick a color |
 | [ and ] | Brush size |

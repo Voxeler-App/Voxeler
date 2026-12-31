@@ -248,6 +248,7 @@ private:
     Print inked(Boxes boxes, Vec3i normal) const;
     Print stamped(Vec3i anchor, Vec3i normal) const;
     Patch brushed(Stroke& s, std::vector<Print> originals) const;
+    bool stays_inside(const Stroke& s) const;
     void drag_selection(const Ray& ray);
     // Shows the voxels where they are now, as a live edit. Returns where the object starts then, in the background.
     Vec3i draft_floating(const Floating& f);

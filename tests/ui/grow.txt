@@ -1,12 +1,29 @@
 # Drawing beyond the walls, on the ground of the scene, makes the object larger.
 size 1000 700
 expect size 32 32 32
-key B
+key L
 drag 0 45% 60% 80% 85%
 expect error no
 shot grown.png
 chord Command+Z
 expect size 32 32 32
+# A box from the inside stays in, as high as the wall when the pointer goes past its top.
+key B
+drag 0 50% 70% 50% 14%
+expect size 32 32 32
+shot box_past_wall.png
+chord Command+Z
+# From the outside it makes the object larger. So does pulling a side of it.
+drag 0 80% 85% 85% 88%
+shot box_outside.png
+chord Command+Z
+expect size 32 32 32
+drag 0 50% 70% 50% 40%
+key F
+drag 0 50% 45% 50% 10%
+shot face_past_wall.png
+chord Command+Z
+chord Command+Z
 # With the walls and the ground hidden there is nothing to build on.
 press View
 press Walls
