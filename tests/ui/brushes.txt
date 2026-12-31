@@ -64,9 +64,9 @@ drag 0 45.4% 71.3% 62.4% 71.3%
 shot stamp_fill.png
 expect error no
 press Fill with stamp
-dialog corner.vox
+dialog corner.vxlr
 chord Command+S
 press Stamp
-dialog corner.vox
+dialog corner.vxlr
 press Open...##solid
 expect error no

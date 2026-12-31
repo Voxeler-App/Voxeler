@@ -116,15 +116,16 @@ void App::open_dialog() {
 }
 
 void App::write_document(const std::filesystem::path& path) {
-    const Document doc = with_sky_beside(editor_.document(), path);
-    write_file(path, extension_of(path) == ".vox" ? write_vox(doc) : write_vxlr(doc));
+    if (!is_save_file(path)) throw InvalidArgument("Scenes are saved as .vxlr files, not as " + to_utf8(path.filename()) + ". File > Export > VOX writes one for other programs.");
+    write_file(path, write_vxlr(with_sky_beside(editor_.document(), path)));
     editor_.mark_saved();
     path_ = path;
     remember_file(path);
 }
 
 bool App::save() {
-    if (path_.empty()) return save_as();
+    // What was imported only gives the scene its name.
+    if (!is_save_file(path_)) return save_as();
     guarded([&] { write_document(path_); });
     return !editor_.modified();
 }

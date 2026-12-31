@@ -9,7 +9,7 @@
 
 namespace vxl {
 
-// Scenes are saved as .vxlr. A .vox file stays one until it is saved under another name.
+// Scenes are saved as .vxlr. A .vox file can be opened, which imports it.
 inline const platform::FileType kSceneFile{"Voxel scene", "vxlr", {"vox"}};
 
 // Asks where to save, and suggests the name of the scene.

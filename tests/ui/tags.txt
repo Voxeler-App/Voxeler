@@ -92,10 +92,10 @@ expect tags none
 press Ungroup
 expect tags sun
 # They are kept in the file.
-dialog tagged.vox
+dialog tagged.vxlr
 chord Command+S
 expect error no
-open tagged.vox
+open tagged.vxlr
 # Ungrouping put it last.
 row Object 3
 expect tags sun

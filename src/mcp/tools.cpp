@@ -110,7 +110,7 @@ Answer new_scene(Workshop& workshop, const Json&) {
 Answer open_scene(Workshop& workshop, const Json& a) {
     const std::filesystem::path place = workshop.folders.place_of(a.at("path").text());
     check_readable(place);
-    const KnownFile file = known_file(place);
+    const std::optional<KnownFile> file = is_save_file(place) ? std::optional(known_file(place)) : std::nullopt;
     return opened(workshop, workshop.add(read_scene(place), file));
 }
 
@@ -120,6 +120,7 @@ Answer save_scene(Workshop& workshop, const Json& a) {
     if (!path && !scene.file) throw InvalidArgument("the scene has no file yet. Give a path");
     // Also for its own file, whose folder may have been exchanged for a link.
     const std::filesystem::path place = workshop.folders.place_of(path ? path->text() : to_utf8(scene.file->place));
+    if (!is_save_file(place)) throw InvalidArgument("scenes are saved as .vxlr files. export_vox writes a .vox file for other programs");
     std::error_code gone;
     const bool own = scene.file && scene.file->place == place, still_there = own && std::filesystem::exists(place, gone);
     if (still_there && *scene.file != known_file(place) && !a.at("overwrite").flag()) throw FileError(to_utf8(place) + " was changed by someone else since. Save under another name, or set \"overwrite\" to replace it");
@@ -453,6 +454,14 @@ Answer stop_turntable(Workshop& workshop, const Json&) {
     return {turntable.facts()};
 }
 
+Answer export_vox(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    const std::filesystem::path place = export_place(workshop, a);
+    if (extension_of(place) != ".vox") throw unknown_ending(place, ".vox");
+    write_vox_scene(place, e.document());
+    return {Json::Members{{"file", to_utf8(place)}, {"bytes", std::filesystem::file_size(place)}}};
+}
+
 Answer export_mesh(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
     return {Json::Members{{"files", written(mesh_files(e.document(), e.frame(), export_place(workshop, a), a.at("rounded").flag()), a.at("overwrite").flag())}}};
@@ -520,10 +529,10 @@ const std::vector<Tool>& tools() {
     static const std::vector<Tool> all{
         {"new_scene", "New scene", "Opens an empty scene and returns its name, which all other tools need. It stays open until close_scene, or until the server stops, and is only kept when saved. " + std::to_string(kMaxScenes) + " scenes can be open.",
          object_schema({}, {}), false, false, new_scene},
-        {"open_scene", "Open scene", "Opens a .vxlr or .vox file and returns the name of the scene, which all other tools need. It stays open until close_scene, or until the server stops. Changes are only kept when saved.",
+        {"open_scene", "Open scene", "Opens a .vxlr file, or imports a .vox file, and returns the name of the scene, which all other tools need. It stays open until close_scene, or until the server stops. Changes are only kept when saved.",
          object_schema({{"path", path_schema("The file")}}, {"path"}), false, false, open_scene},
-        {"save_scene", "Save scene", "Saves a scene as a .vxlr file, or as a .vox file for other programs. Without a path it goes to the file it was opened from or last saved to.",
-         scene_schema({{"path", path_schema("Where to, ending in .vxlr or .vox")}, {"overwrite", overwrite_schema()}}, {}), false, true, save_scene},
+        {"save_scene", "Save scene", "Saves a scene as a .vxlr file. Without a path it goes to the one it was opened from or last saved to.",
+         scene_schema({{"path", path_schema("Where to, ending in .vxlr")}, {"overwrite", overwrite_schema()}}, {}), false, true, save_scene},
         {"close_scene", "Close scene", "Closes a scene. The file stays as it was last saved.",
          scene_schema({{"discard_changes", with_default(flag_schema("Close it although changes are not saved"), false)}}, {}), false, true, close_scene},
         {"read_scene", "Read scene", "Lists objects and groups with id, name, low corner, size, number of voxels, tags and group, up to " + std::to_string(kObjectsAtOnce) + " at a time. size is the room an object has. When its voxels take less, filled_low and filled_size say where they are. Linked objects share their voxels, so editing one changes all.",
@@ -591,6 +600,8 @@ const std::vector<Tool>& tools() {
          object_schema({{"wait", with_default(whole_schema(0, 30, "Seconds to wait for the end before answering"), 20)}}, {}), true, false, turntable_progress},
         {"stop_turntable", "Stop turntable", "Ends the work on the turntable. Finished pictures stay in the folder. A video is only written when it is finished.",
          object_schema({}, {}), false, true, stop_turntable},
+        {"export_vox", "Export VOX", "Writes the scene, all frames and hidden objects included, as a .vox file for MagicaVoxel and other programs. This does not save it: use save_scene for that.",
+         scene_schema({{"path", path_schema("The file")}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_vox},
         {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
          frame_schema({{"path", path_schema("The file")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
         {"export_game", "Export for games", "Writes all visible voxels as a closed mesh with few triangles, levels of detail and textures, in meters and with Y up. The ending decides: .glb has all in one file, .obj has .mtl and .png files beside it.",

@@ -40,9 +40,9 @@ drag 0 55.1% 61.9% 60.0% 58.6%
 key Escape
 chord Command+D
 expect selected 0
-dialog sculpt.vox
+dialog sculpt.vxlr
 chord Command+S
-expect title sculpt.vox - Voxeler
+expect title sculpt.vxlr - Voxeler
 expect error no
 # Every palette swatch can be picked, and a pointer outside the window is harmless.
 click_in swatches 1% 4%

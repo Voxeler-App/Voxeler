@@ -39,9 +39,9 @@ press Export
 press Slice image...
 exists slices.png
 # The same file can be added to the scene it came from.
-dialog scene.vox
+dialog scene.vxlr
 chord Command+S
-dialog scene.vox
+dialog scene.vxlr
 press File
 press Add
 press Voxel scene...

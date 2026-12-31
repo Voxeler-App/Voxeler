@@ -75,9 +75,9 @@ frames 3
 panel Properties
 expect view 198 23 0  807 551 0
 # A damaged layout file is reported and the panels start in their usual places.
-dialog scene.vox
+dialog scene.vxlr
 chord Command+S
-layout scene.vox
+layout scene.vxlr
 expect error yes
 shot damaged.png
 key Escape
@@ -86,12 +86,12 @@ expect view 198 23 0  807 551 0
 # Nothing else is lost with it.
 press File
 press Open recent
-press scene.vox
+press scene.vxlr
 frames 2
-expect title scene.vox - Voxeler
+expect title scene.vxlr - Voxeler
 # Several problems are told together.
 setting shortcuts Voxel=Ctrl+Banana
 setting interface_size 33
-layout scene.vox
+layout scene.vxlr
 expect error yes
 shot two.png

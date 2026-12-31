@@ -1,6 +1,6 @@
 # Voxeler
 
-Palette-based voxel editor with a GPU path tracer. Saves scenes as `.vxlr`, and reads and writes MagicaVoxel `.vox` files.
+Palette-based voxel editor with a GPU path tracer. Saves scenes as `.vxlr`, and imports and exports MagicaVoxel `.vox` files.
 C++20, native Metal on Apple, native Vulkan on Windows and Linux, Dear ImGui.
 
 In development, macOS first. There is no release yet. What works and what is missing: `docs/STATUS.md`.
@@ -123,8 +123,8 @@ by one script in `src/render/scripts`. Licences: `packaging/licenses`.
 
 ## Files
 
-New scenes are saved as `.vxlr`: small files that keep everything, with objects of any size in one piece. `docs/FORMAT.md` describes them.
-An opened `.vox` file stays one when it is saved, and becomes a `.vxlr` file with "Save as". File > Export > VOX writes one for other programs.
+Scenes are saved as `.vxlr`: small files that keep everything, with objects of any size in one piece. `docs/FORMAT.md` describes them.
+A `.vox` file can be opened too, which imports it: saving asks for a `.vxlr` file, and the `.vox` file stays as it was. File > Export > VOX writes one for other programs.
 
 Both name the sky image, but do not contain it. Keep the `.hdr` file with the scene when you move it or pass it on.
 
@@ -169,7 +169,7 @@ Other assistants take the same in their settings, with full paths:
 
     {"mcpServers": {"voxeler": {"command": "/path/to/build/voxeler_mcp", "args": ["/Users/me/models"]}}}
 
-- It makes, opens and saves `.vxlr` and `.vox` scenes, edits voxels, objects, colors and materials, runs scripts, undoes, sets the light, takes pictures and exports. Pictures can go to `.png` files.
+- It makes, opens and saves `.vxlr` scenes, imports and exports `.vox` files, edits voxels, objects, colors and materials, runs scripts, undoes, sets the light, takes pictures and exports. Pictures can go to `.png` files.
 - It films a scene from all around, as an `.mp4` (macOS only so far) or numbered `.png` files. That goes on in the background and can be stopped.
 - It reads and writes only inside these folders. It replaces a file only when the scene came from it or was saved to it, or when the call says `overwrite`.
 - It opens no port and never goes online. What the assistant reads, pictures included, goes wherever that assistant sends it.

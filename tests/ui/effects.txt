@@ -52,9 +52,9 @@ frames 2
 expect error no
 press 2##view
 key 1
-dialog effects.vox
+dialog effects.vxlr
 chord Command+S
-open effects.vox
+open effects.vxlr
 expect error no
 key 2
 frames 2

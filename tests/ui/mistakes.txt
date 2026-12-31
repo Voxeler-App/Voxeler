@@ -45,13 +45,13 @@ press File
 press Palette
 press Save PNG...
 click 49% 75%
-dialog mistakes.vox
+dialog mistakes.vxlr
 press File
 press Save as...
 expect error no
 click 60% 65%
-expect title mistakes.vox (edited) - Voxeler
-drop mistakes.vox
+expect title mistakes.vxlr (edited) - Voxeler
+drop mistakes.vxlr
 drop mistakes.png
 frames 2
 shot two_questions.png
@@ -59,4 +59,4 @@ press Cancel
 frames 2
 press Cancel
 expect error no
-expect title mistakes.vox (edited) - Voxeler
+expect title mistakes.vxlr (edited) - Voxeler

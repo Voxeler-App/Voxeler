@@ -47,9 +47,9 @@ key Delete
 expect instances 1
 chord Command+Z
 expect instances 2
-dialog stage.vox
+dialog stage.vxlr
 chord Command+S
 expect error no
-open stage.vox
+open stage.vxlr
 expect instances 2
 expect undo no

@@ -1,17 +1,17 @@
 # Broken files report an error and keep the current scene. Unsaved work is protected.
-dialog good.vox
+dialog good.vxlr
 chord Command+S
-open missing.vox
+open missing.vxlr
 expect error yes
 shot error.png
 key Escape
 expect error no
-expect title good.vox - Voxeler
+expect title good.vxlr - Voxeler
 key V
 click 49.0% 75.0%
 expect voxels 1
-expect title good.vox (edited) - Voxeler
-drop good.vox
+expect title good.vxlr (edited) - Voxeler
+drop good.vxlr
 frames 2
 shot unsaved.png
 expect voxels 1

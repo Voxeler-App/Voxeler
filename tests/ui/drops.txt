@@ -9,7 +9,7 @@ press Palette
 press Save PNG...
 key V
 click 49.0% 75.0%
-dialog scene.vox
+dialog scene.vxlr
 chord Command+S
 
 drop first.png nothing.xyz123 second.png
@@ -23,9 +23,9 @@ expect instances 3
 expect error no
 
 # The question about unsaved work comes first.
-drop scene.vox first.png
+drop scene.vxlr first.png
 press Don't save
-expect title scene.vox - Voxeler
+expect title scene.vxlr - Voxeler
 expect instances 1
 press Cancel
 expect instances 1

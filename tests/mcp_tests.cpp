@@ -339,18 +339,16 @@ TEST_CASE("tools describe themselves") {
 }
 
 TEST_CASE("a scene is made, saved, closed and opened again") {
-    std::string file;
-    SUBCASE("in the format of Voxeler") { file = "a.vxlr"; }
-    SUBCASE("in the one of MagicaVoxel") { file = "a.vox"; }
+    const std::string file = "a.vxlr";
     Desk d;
     d.begin();
     CHECK(d.objects().list().empty());
     const int node = d.add_block("Block", at_cell(-3, 2, 0));
     CHECK(d.on("read_scene").at("unsaved").flag());
     CHECK(d.failure_on("save_scene").find("has no file yet") != std::string::npos);
-    CHECK(d.failure_on("save_scene", {{"path", "a.txt"}}).find("must end in .vxlr or .vox") != std::string::npos);
+    for (const char* other : {"a.txt", "a.vox"}) CHECK(d.failure_on("save_scene", {{"path", other}}).find("saved as .vxlr") != std::string::npos);
     CHECK(d.on("save_scene", {{"path", file}}).at("file").text() == (d.folder.path / file).string());
-    CHECK((content(d.folder.path / file).substr(0, 4) == "VXLR") == (file == "a.vxlr"));
+    CHECK(content(d.folder.path / file).substr(0, 4) == "VXLR");
     const Json before = d.objects();
     CHECK_FALSE(d.on("read_scene").at("unsaved").flag());
     d.on("close_scene");
@@ -370,6 +368,33 @@ TEST_CASE("a scene is made, saved, closed and opened again") {
     CHECK(d.failure("open_scene", {{"path", "/etc/hosts"}}).find("may be used") != std::string::npos);
 }
 
+TEST_CASE("a .vox file is imported and exported, and never saved to") {
+    Desk d;
+    d.begin();
+    d.add_block("Block", at_cell(-3, 2, 0));
+    const Json made = d.objects();
+    CHECK(d.failure_on("export_vox", {{"path", "a.vxlr"}}).find("must end in .vox") != std::string::npos);
+    const Json written = d.on("export_vox", {{"path", "a.vox"}});
+    CHECK(written.at("file").text() == (d.folder.path / "a.vox").string());
+    const std::string bytes = content(d.folder.path / "a.vox");
+    CHECK(bytes.substr(0, 4) == "VOX ");
+    CHECK(static_cast<size_t>(written.at("bytes").whole()) == bytes.size());
+    CHECK(d.failure_on("export_vox", {{"path", "a.vox"}}).find("already there") != std::string::npos);
+    // An export saves nothing, and does not become the file of the scene.
+    CHECK(d.on("read_scene").at("unsaved").flag());
+    CHECK(d.failure_on("save_scene").find("has no file yet") != std::string::npos);
+    d.on("save_scene", {{"path", "a.vxlr"}});
+    d.on("export_vox", {{"path", "a.vox"}, {"overwrite", true}});
+    CHECK(d.on("save_scene").at("file").text() == (d.folder.path / "a.vxlr").string());
+
+    d.scene = d.call("open_scene", {{"path", "a.vox"}}).at("scene").text();
+    CHECK(d.objects() == made);
+    CHECK_FALSE(d.on("read_scene").at("unsaved").flag());
+    CHECK(d.failure_on("save_scene").find("has no file yet") != std::string::npos);
+    CHECK(d.failure_on("save_scene", {{"path", "a.vox"}, {"overwrite", true}}).find("export_vox") != std::string::npos);
+    CHECK(content(d.folder.path / "a.vox") == bytes);
+}
+
 TEST_CASE("a scene keeps its sky image when it is saved in another folder") {
     Desk d;
     std::filesystem::create_directory(d.folder.path / "deep");
@@ -385,27 +410,27 @@ TEST_CASE("a scene keeps its sky image when it is saved in another folder") {
 TEST_CASE("saving replaces only what is known, unless told to") {
     Desk d;
     d.begin();
-    put(d.folder.path / "other.vox", "precious");
+    put(d.folder.path / "other.vxlr", "precious");
     const auto paint = [&](int color) { d.on("set_colors", {{"colors", List{Object{{"color", color}, {"rgb", "#010203"}}}}}); };
-    CHECK(d.failure_on("save_scene", {{"path", "other.vox"}}).find("already there") != std::string::npos);
-    CHECK(content(d.folder.path / "other.vox") == "precious");
-    d.on("save_scene", {{"path", "a.vox"}});
+    CHECK(d.failure_on("save_scene", {{"path", "other.vxlr"}}).find("already there") != std::string::npos);
+    CHECK(content(d.folder.path / "other.vxlr") == "precious");
+    d.on("save_scene", {{"path", "a.vxlr"}});
     paint(1);
     d.on("save_scene");
     paint(2);
-    d.on("save_scene", {{"path", "a.vox"}});
+    d.on("save_scene", {{"path", "a.vxlr"}});
 
-    put(d.folder.path / "a.vox", "changed by someone else");
+    put(d.folder.path / "a.vxlr", "changed by someone else");
     paint(3);
     CHECK(d.failure_on("save_scene").find("changed by someone else") != std::string::npos);
-    CHECK(content(d.folder.path / "a.vox") == "changed by someone else");
+    CHECK(content(d.folder.path / "a.vxlr") == "changed by someone else");
     d.on("save_scene", {{"overwrite", true}});
-    CHECK_NOTHROW(read_scene(d.folder.path / "a.vox"));
-    d.on("save_scene", {{"path", "other.vox"}, {"overwrite", true}});
-    CHECK_NOTHROW(read_scene(d.folder.path / "other.vox"));
-    // a.vox is not the file of the scene any more.
+    CHECK_NOTHROW(read_scene(d.folder.path / "a.vxlr"));
+    d.on("save_scene", {{"path", "other.vxlr"}, {"overwrite", true}});
+    CHECK_NOTHROW(read_scene(d.folder.path / "other.vxlr"));
+    // a.vxlr is not the file of the scene any more.
     paint(4);
-    CHECK(d.failure_on("save_scene", {{"path", "a.vox"}}).find("already there") != std::string::npos);
+    CHECK(d.failure_on("save_scene", {{"path", "a.vxlr"}}).find("already there") != std::string::npos);
 
     CHECK(d.failure_on("close_scene").find("not saved") != std::string::npos);
     d.on("close_scene", {{"discard_changes", true}});

@@ -2,7 +2,7 @@
 size 1280 1600
 key V
 click 49% 75%
-dialog scene.vox
+dialog scene.vxlr
 chord Command+S
 press Render
 press Sampling
@@ -23,7 +23,7 @@ expect exporting yes
 chord Command+N
 key Escape
 expect exporting yes
-expect title scene.vox - Voxeler
+expect title scene.vxlr - Voxeler
 
 # Leaving the page as well, once there is something to lose.
 wait 6
@@ -48,12 +48,12 @@ expect mode sculpt
 # Unsaved work comes first. Nothing is lost before both are answered.
 press Render
 chord Command+Z
-expect title scene.vox (edited) - Voxeler
+expect title scene.vxlr (edited) - Voxeler
 dialog third.png
 press Save turn...
 chord Command+N
 press Don't save
-expect title scene.vox (edited) - Voxeler
+expect title scene.vxlr (edited) - Voxeler
 press Go on
 expect exporting yes
 chord Command+N

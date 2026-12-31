@@ -58,15 +58,15 @@ expect selected 180
 # While a color is being changed, no shortcut saves or undoes a half of it.
 key V
 click 49% 75%
-dialog half.vox
+dialog half.vxlr
 move 300 700
 down 0
 move 330 720
 frames 2
 chord Command+S
-missing half.vox
+missing half.vxlr
 up 0
 frames 2
 chord Command+S
-exists half.vox
-expect title half.vox - Voxeler
+exists half.vxlr
+expect title half.vxlr - Voxeler

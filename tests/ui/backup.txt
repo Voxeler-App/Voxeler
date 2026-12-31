@@ -73,9 +73,7 @@ expect error no
 
 # When it fails, this is said once, and it is tried again.
 remove own
-dialog own
-chord Command+LeftShift+S
-expect title own - Voxeler
+copy second.vxlr own
 click 40.0% 75.0%
 expect voxels 2
 wait 70

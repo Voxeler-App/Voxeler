@@ -1,4 +1,4 @@
-# New scenes are saved in Voxeler's own format. An opened .vox file stays one, and any scene can be exported as one.
+# Scenes are saved in Voxeler's own format only. A .vox file is imported, and any scene can be exported as one.
 key V
 click 49.0% 75.0%
 expect voxels 1
@@ -14,27 +14,32 @@ expect error no
 expect title scene.vxlr - Voxeler
 different scene.vxlr other.vox
 
+# An imported file gives the scene its name, but is never written to.
+copy other.vox untouched.vox
 open other.vox
 expect title other.vox - Voxeler
 expect voxels 1
 click 40.0% 75.0%
 expect voxels 2
 chord Command+S
-expect title other.vox - Voxeler
-open scene.vxlr
-expect voxels 1
-drop other.vox
-frames 2
-expect title other.vox - Voxeler
-expect voxels 2
-
-# Under another name it becomes a scene of Voxeler, with the same voxels.
+expect title other.vox (edited) - Voxeler
 dialog copy.vxlr
+chord Command+S
+expect title copy.vxlr - Voxeler
+same other.vox untouched.vox
+dialog wrong.vox
 chord Command+LeftShift+S
+expect error yes
+key Escape
+missing wrong.vox
 expect title copy.vxlr - Voxeler
 drop scene.vxlr
 frames 2
 expect title scene.vxlr - Voxeler
+expect voxels 1
+drop other.vox
+frames 2
+expect title other.vox - Voxeler
 expect voxels 1
 drop copy.vxlr
 frames 2
