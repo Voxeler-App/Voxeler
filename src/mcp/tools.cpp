@@ -11,6 +11,7 @@
 #include "core/vox_io.hpp"
 #include "exports.hpp"
 #include "materials.hpp"
+#include "platform/video.hpp"
 #include "scene_facts.hpp"
 #include "scene_file.hpp"
 #include "schema.hpp"
@@ -402,19 +403,54 @@ std::filesystem::path export_place(const Workshop& workshop, const Json& a) {
     return place;
 }
 
-Answer take_picture(Workshop& workshop, const Json& a) {
-    const Editor& e = scene_in(workshop, a).editor;
+Shot shot_in(const Editor& e, const Json& a) {
     constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
     const Json* object = a.find("object");
+    return {e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, a.at("width").whole(), a.at("height").whole(), a.at("samples").whole()};
+}
+
+Answer take_picture(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
     const bool lit = a.at("style").text() == "rendered";
     const std::optional<std::filesystem::path> place = a.find("path") ? std::optional(export_place(workshop, a)) : std::nullopt;
     if (place && extension_of(*place) != ".png") throw unknown_ending(*place, ".png");
-    const Shot shot{e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, a.at("width").whole(), a.at("height").whole(), lit ? a.at("samples").whole() : 0};
+    Shot shot = shot_in(e, a);
+    if (!lit) shot.samples = 0;
     Photo photo = workshop.photographer.take(e.document(), shot);
     Json facts = Json::Members{{"width", shot.width}, {"height", shot.height}};
     if (lit) facts.set("samples", photo.samples);
     if (place) facts.set("files", written({{*place, photo.png}}, a.at("overwrite").flag()));
     return {std::move(facts), std::move(photo.png)};
+}
+
+// So long that an order that fails at once does so in its own answer.
+constexpr std::chrono::seconds kFirstLook{1};
+
+Turntable& turntable_in(const Workshop& workshop) {
+    if (!workshop.turntable) throw InvalidArgument("no turntable was started. Use export_turntable");
+    return *workshop.turntable;
+}
+
+Answer export_turntable(Workshop& workshop, const Json& a) {
+    const Editor& e = scene_in(workshop, a).editor;
+    if (workshop.turntable && !workshop.turntable->wait(std::chrono::seconds(0))) throw InvalidArgument("a turntable is being made already. Wait for it with turntable_progress, or end it with stop_turntable");
+    workshop.turntable.reset();
+    const TurntableOrder order{workshop.folders.place_of(a.at("path").text()), shot_in(e, a), a.at("pictures").whole(), a.at("overwrite").flag()};
+    workshop.turntable = std::make_unique<Turntable>(workshop.folders, e.document(), order);
+    workshop.turntable->wait(kFirstLook);
+    return {workshop.turntable->facts()};
+}
+
+Answer turntable_progress(Workshop& workshop, const Json& a) {
+    const Turntable& turntable = turntable_in(workshop);
+    turntable.wait(std::chrono::seconds(a.at("wait").whole()));
+    return {turntable.facts()};
+}
+
+Answer stop_turntable(Workshop& workshop, const Json&) {
+    Turntable& turntable = turntable_in(workshop);
+    turntable.stop();
+    return {turntable.facts()};
 }
 
 Answer export_mesh(Workshop& workshop, const Json& a) {
@@ -539,6 +575,22 @@ const std::vector<Tool>& tools() {
                        {"overwrite", overwrite_schema()}},
                       {}),
          false, true, take_picture},
+        {"export_turntable", "Export turntable", "Films the scene from all around, once, as a video or as numbered pictures. It works in the background, so other tools can be used meanwhile, on the scene as it is now. Ask turntable_progress until it is finished. One at a time, and it ends with the server. Take a picture first to check the view and the look.",
+         frame_schema({{"path", path_schema("An .mp4 file, which needs macOS, or a folder without an ending for .png files. The folder is made when it is missing")},
+                       {"object", id_schema("Only frames this object or group. The others stay visible")},
+                       {"pictures", with_default(whole_schema(2, 1000, "How many for the whole turn. A video shows " + std::to_string(platform::kVideoRate) + " in a second"), 4 * platform::kVideoRate)},
+                       {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera starts, as in take_picture"), -50)},
+                       {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, as in take_picture"), 25)},
+                       {"width", with_default(whole_schema(64, 2048, "Pixels. Even for a video"), 720)},
+                       {"height", with_default(whole_schema(64, 2048, "Pixels. Even for a video"), 720)},
+                       {"samples", with_default(whole_schema(1, 1024, "Quality of each picture"), 64)},
+                       {"overwrite", overwrite_schema()}},
+                      {"path"}),
+         false, true, export_turntable},
+        {"turntable_progress", "Turntable progress", "Says whether the turntable is working, finished or stopped, how many pictures are done and about how many seconds are left.",
+         object_schema({{"wait", with_default(whole_schema(0, 30, "Seconds to wait for the end before answering"), 20)}}, {}), true, false, turntable_progress},
+        {"stop_turntable", "Stop turntable", "Ends the work on the turntable. Finished pictures stay in the folder. A video is only written when it is finished.",
+         object_schema({}, {}), false, true, stop_turntable},
         {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
          frame_schema({{"path", path_schema("The file")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
         {"export_game", "Export for games", "Writes all visible voxels as a closed mesh with few triangles, levels of detail and textures, in meters and with Y up. The ending decides: .glb has all in one file, .obj has .mtl and .png files beside it.",

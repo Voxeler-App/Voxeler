@@ -145,10 +145,13 @@ TEST_CASE("an assistant builds, looks at and saves a scene over pipes") {
     CHECK(fs::file_size(t.path / "ball.vxlr") > 0);
     CHECK(call(p, "save_scene", {{"scene", scene}, {"path", "../ball.vxlr"}}).at("isError").flag());
 
+    // Work in the background does not hold up the end.
+    CHECK_FALSE(call(p, "export_turntable", {{"scene", scene}, {"path", "turn"}, {"pictures", 1000}}).at("isError").flag());
     const auto end = p.finish();
     CHECK(end.code == 0);
     CHECK(end.out.empty());
     INFO(end.errors);
+    CHECK_FALSE(fs::exists(t.path / "turn/0999.png"));
     CHECK(end.errors.find("error") == std::string::npos);
 }
 

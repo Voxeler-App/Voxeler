@@ -685,6 +685,89 @@ TEST_CASE("a picture is written to a file as well") {
     CHECK(read_file(d.folder.path / "a.png") != shown);
 }
 
+TEST_CASE("a turntable shows the scene from all around, while other tools go on") {
+    Desk d;
+    d.begin();
+    CHECK(d.failure("turntable_progress").find("no turntable was started") != std::string::npos);
+    const int node = d.add_block("A", at_cell(0, 0, 0));
+    const Object small{{"scene", d.scene}, {"width", 64}, {"height", 64}, {"samples", 4}, {"yaw", 10}};
+    const auto with = [&](Object more) {
+        more.insert(small.begin(), small.end());
+        return more;
+    };
+    const auto ended = [&] {
+        Json facts = d.call("turntable_progress");
+        while (facts.at("state").text() == "working") facts = d.call("turntable_progress");
+        return facts;
+    };
+
+    SUBCASE("as numbered pictures") {
+        d.call("export_turntable", with({{"path", "turn"}, {"pictures", 4}}));
+        const Json facts = ended();
+        CHECK(facts.at("state").text() == "finished");
+        CHECK(facts.at("done").whole() == 4);
+        CHECK(facts.at("folder").text() == (d.folder.path / "turn").string());
+        CHECK(std::distance(fs::directory_iterator(d.folder.path / "turn"), {}) == 4);
+        for (int i = 0; i < 4; ++i) {
+            Object same = with({{"path", "one.png"}, {"style", "rendered"}, {"overwrite", true}});
+            same["yaw"] = 10 + 90 * i;
+            d.call("take_picture", std::move(same));
+            const Image turned = read_image(d.folder.path / "turn" / ("000" + std::to_string(i) + ".png")), wanted = read_image(d.folder.path / "one.png");
+            int off = 0;
+            for (size_t p = 0; p < wanted.pixels.size(); ++p) off = std::max(off, std::abs(turned.pixels[p].g - wanted.pixels[p].g));
+            CHECK(off <= 2);
+        }
+        // The next one does not replace them by accident.
+        CHECK(d.failure("export_turntable", with({{"path", "turn"}, {"pictures", 8}})).find("0000.png") != std::string::npos);
+        d.call("export_turntable", with({{"path", "turn"}, {"pictures", 5}, {"overwrite", true}}));
+        CHECK(ended().at("done").whole() == 5);
+    }
+    SUBCASE("stopped before the end, with one at a time") {
+        d.call("export_turntable", with({{"path", "turn"}, {"pictures", 1000}}));
+        CHECK(d.failure("export_turntable", with({{"path", "other"}})).find("being made already") != std::string::npos);
+        CHECK_FALSE(fs::exists(d.folder.path / "other"));
+        d.on("delete_objects", {{"objects", List{node}}});
+        CHECK(d.call("turntable_progress", {{"wait", 0}}).at("state").text() == "working");
+        const Json facts = d.call("stop_turntable");
+        CHECK(facts.at("state").text() == "stopped");
+        const int done = facts.at("done").whole();
+        CHECK(done < 1000);
+        CHECK(std::distance(fs::directory_iterator(d.folder.path / "turn"), {}) == done);
+        CHECK(d.call("turntable_progress").at("state").text() == "stopped");
+    }
+    SUBCASE("the server ends before the work does") { d.call("export_turntable", with({{"path", "turn"}, {"pictures", 1000}})); }
+    SUBCASE("as a video") {
+#ifdef __APPLE__
+        d.call("export_turntable", with({{"path", "turn.mp4"}, {"pictures", 6}}));
+        CHECK(ended().at("file").text() == (d.folder.path / "turn.mp4").string());
+        CHECK(content(d.folder.path / "turn.mp4").substr(4, 4) == "ftyp");
+        CHECK(d.failure("export_turntable", with({{"path", "turn.mp4"}})).find("already there") != std::string::npos);
+        d.call("export_turntable", with({{"path", "half.mp4"}, {"pictures", 1000}}));
+        d.call("stop_turntable");
+        CHECK(std::distance(fs::directory_iterator(d.folder.path), {}) == 1);
+#else
+        CHECK(d.failure("export_turntable", with({{"path", "turn.mp4"}})).find("cannot write videos") != std::string::npos);
+#endif
+    }
+    SUBCASE("what cannot be made is refused at once") {
+        CHECK(d.failure("export_turntable", with({{"path", "../turn"}})).find("may be used") != std::string::npos);
+        CHECK(d.failure("export_turntable", with({{"path", "turn.gif"}})).find("must end in .mp4") != std::string::npos);
+        CHECK(d.failure("export_turntable", with({{"path", "missing/turn"}})).find("missing") != std::string::npos);
+        put(d.folder.path / "file", "x");
+        CHECK(d.failure("export_turntable", with({{"path", "file"}})).find("is a file") != std::string::npos);
+        put(d.folder.path / "a.mp4.part", "x");
+        CHECK(d.failure("export_turntable", with({{"path", "a.mp4"}})).find("already there") != std::string::npos);
+        Object odd = with({{"path", "b.mp4"}});
+        odd["width"] = 65;
+        CHECK(d.failure("export_turntable", std::move(odd)).find("even") != std::string::npos);
+        d.on("change_objects", {{"objects", List{node}}, {"visible", false}});
+        CHECK(d.failure("export_turntable", with({{"path", "hidden"}, {"object", node}})) == "the object is hidden or has no voxels");
+        // A failure is not in the way of the next one.
+        d.call("export_turntable", with({{"path", "next"}, {"pictures", 2}}));
+        CHECK(ended().at("state").text() == "finished");
+    }
+}
+
 TEST_CASE("a look changes the light, and is saved with the scene") {
     Desk d;
     d.begin();

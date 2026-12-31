@@ -1,9 +1,12 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
+#include "core/stop.hpp"
 #include "format/document.hpp"
 #include "render/renderer.hpp"
 
@@ -26,11 +29,23 @@ class Photographer {
 public:
     Photo take(const Document& doc, const Shot& shot);
 
+    // Rendered pictures from all around, starting with `first`, however long they take. Throws Stopped.
+    struct Turn {
+        Shot first;
+        int pictures = 0;
+        std::function<void(double)> on_progress;                    // with the share that is done
+        std::function<void(std::span<const std::byte>)> on_picture;  // with its red, green, blue and alpha, top row first
+    };
+    void go_around(const Document& doc, const Turn& turn, const StopFlag& stop);
+
 private:
     struct Studio {
         std::unique_ptr<gpu::Device> device;
         Renderer renderer;
     };
+    template <typename Work>
+    auto in_studio(const Work& work);
+
     std::optional<Studio> studio_;
 };
 

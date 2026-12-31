@@ -88,6 +88,8 @@ struct VideoFormat {
     int images_per_second = 0;
 };
 
+inline constexpr int kVideoRate = 30;  // of what Voxeler writes, in images per second
+
 // A video being written. Destroying this before the end leaves no file.
 class Video {
 public:

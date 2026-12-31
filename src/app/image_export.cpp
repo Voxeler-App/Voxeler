@@ -1,8 +1,6 @@
 #include "image_export.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cstdio>
 #include <utility>
 
 #include "core/errors.hpp"
@@ -15,12 +13,6 @@ namespace vxl {
 namespace {
 
 constexpr int kMaxSheetSide = 16384;
-
-std::filesystem::path numbered(size_t i) {
-    std::array<char, 16> name{};
-    std::snprintf(name.data(), name.size(), "%04zu.png", i);
-    return name.data();
-}
 
 }  // namespace
 
@@ -93,7 +85,7 @@ void ImageExport::write_shot() {
         for (size_t y = 0; y < static_cast<size_t>(order_.height); ++y)
             std::copy_n(pixels.begin() + static_cast<std::ptrdiff_t>(y * row_bytes), row_bytes, sheet.begin() + static_cast<std::ptrdiff_t>(((top + y) * static_cast<size_t>(sheet_.width) + left) * sizeof(Rgba)));
     } else {
-        write_file(order_.shots.size() == 1 ? order_.path : order_.path / numbered(done_), png_bytes(order_.width, order_.height, pixels));
+        write_file(order_.shots.size() == 1 ? order_.path : order_.path / numbered_png(done_), png_bytes(order_.width, order_.height, pixels));
     }
 }
 

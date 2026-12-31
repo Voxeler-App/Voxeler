@@ -7,6 +7,7 @@
 #include "app/editor.hpp"
 #include "folders.hpp"
 #include "photographer.hpp"
+#include "turntable.hpp"
 
 namespace vxl::mcp {
 
@@ -41,6 +42,7 @@ public:
 
     const Folders folders;
     Photographer photographer;
+    std::unique_ptr<Turntable> turntable;  // the last one that was started
 
 private:
     void check_room(const OpenScene* replaced, const Document& next) const;

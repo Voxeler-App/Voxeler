@@ -1,6 +1,8 @@
 #include "image_io.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <limits>
 #include <memory>
 
@@ -59,6 +61,12 @@ std::vector<std::byte> png_bytes(int width, int height, std::span<const std::byt
     std::vector<std::byte> out;
     if (!stbi_write_png_to_func(append, &out, width, height, 4, rgba.data(), width * 4)) throw FileError("cannot encode PNG");
     return out;
+}
+
+std::string numbered_png(size_t i) {
+    std::array<char, 16> name{};
+    std::snprintf(name.data(), name.size(), "%04zu.png", i);
+    return name.data();
 }
 
 void write_image(const std::filesystem::path& path, const Image& image) { write_file(path, png_bytes(image.width, image.height, std::as_bytes(std::span(image.pixels)))); }

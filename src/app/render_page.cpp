@@ -243,14 +243,14 @@ void RenderPage::turntable_controls() {
     int seconds = std::max(1, static_cast<int>(std::lround(turntable_seconds())));
     if (choice("Video", turntable_video_, {half, 0.0f})) {
         turntable_video_ = true;
-        turntable_images_ = seconds * kVideoRate;
+        turntable_images_ = seconds * platform::kVideoRate;
     }
     ImGui::SameLine();
     if (choice("Images", !turntable_video_, {half, 0.0f})) turntable_video_ = false;
     row_label("Save as");
     ImGui::SetNextItemWidth(-kLabels);
     if (!turntable_video_) ImGui::SliderInt("Count", &turntable_images_, 2, 1000, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-    else if (ImGui::SliderInt("Seconds", &seconds, 1, 30, "%d", ImGuiSliderFlags_AlwaysClamp)) turntable_images_ = seconds * kVideoRate;
+    else if (ImGui::SliderInt("Seconds", &seconds, 1, 30, "%d", ImGuiSliderFlags_AlwaysClamp)) turntable_images_ = seconds * platform::kVideoRate;
 }
 
 void RenderPage::result_actions() {
@@ -550,7 +550,7 @@ void RenderPage::export_turntable() {
     std::vector<Shot> shots(static_cast<size_t>(turntable_images_), {picture_camera(), editor_.frame()});
     for (size_t i = 0; i < shots.size(); ++i) shots[i].camera.yaw += kTurn * static_cast<float>(i) / static_cast<float>(shots.size());
     ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
-    if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, kVideoRate});
+    if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, platform::kVideoRate});
     start_export(std::move(job));
 }
 

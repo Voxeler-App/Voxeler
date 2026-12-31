@@ -17,7 +17,6 @@ namespace vxl {
 enum class Output { Image, Turntable, Animation, Sprites };
 inline constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
 inline constexpr float kLowestSun = -10.0f;  // degrees
-inline constexpr int kVideoRate = 30;        // images per second
 
 // The Render page: how pictures look, what to make of them, and the picture in the view.
 class RenderPage {
@@ -85,7 +84,7 @@ private:
     void export_sprites();
     void render_offline();
     void start_export(ImageOrder order);
-    double turntable_seconds() const { return static_cast<double>(turntable_images_) / kVideoRate; }
+    double turntable_seconds() const { return static_cast<double>(turntable_images_) / platform::kVideoRate; }
     // Of finished pictures.
     Camera picture_camera() const;
 
@@ -108,7 +107,7 @@ private:
     std::optional<Picture> made_;  // by another program, shown until the scene or view change
     std::string shown_sky_;  // or tried to
     Output output_ = Output::Image;
-    int turntable_images_ = 4 * kVideoRate;
+    int turntable_images_ = 4 * platform::kVideoRate;
     bool turntable_video_ = true;
     bool turning_ = false;
     double turned_ = 0.0;   // turns
