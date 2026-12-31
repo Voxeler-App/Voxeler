@@ -535,8 +535,20 @@ TEST_CASE("meshes become thin, closed voxels of the right color") {
     const ColoredMesh sheet = with_library(read_obj("v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl my red\nf 1/1 2/2 3/3 4/4\n", false), library);
     for (const ColoredVoxel& v : voxels_from_mesh(sheet, {{"my picture 2.png", noise}}, 16)) CHECK(std::abs(v.color.r - 128) < 3);
 
-    for (const char* bad : {"", "v 0 0 0\n", "v 0 0\nf 1 1 1\n", "v 0 0 0\nf 1 2 3\n", "v 0 0 0\nf 1 1\n", "v 0 0 nan\nf 1 1 1\n", "v 0 0 0\nf 1/2 1/2 1/2\n", "v 0 0 0\nf 0 0 0\n", "v 0 0 0\nf a b c\n"}) CHECK_THROWS_AS(read_obj(bad, true), ImportError);
+    for (const char* bad : {"", "v 0 0 0\n", "v 0 0\nf 1 1 1\n", "v 0 0 0\nf 1 2 3\n", "v 0 0 0\nf 1 1\n", "v 0 0 nan\nf 1 1 1\n", "v 0 0 0\nf 1/2 1/2 1/2\n", "v 0 0 0\nf 0 0 0\n", "v 0 0 0\nf a b c\n", "v 0 0 0\nvt 1e300 0\nf 1 1 1\n", "v 0 0 0\nvt 0 inf\nf 1 1 1\n"}) CHECK_THROWS_AS(read_obj(bad, true), ImportError);
     CHECK_THROWS_AS(voxels_from_mesh(read_obj("v 0 0 0\nf 1 1 1\n", true), {}, 8), ImportError);
+}
+
+TEST_CASE("faces of a mesh may leave out numbers and go on in the next line") {
+    const std::string points = "v 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0 0\nvt 1 0\nvt 0 1\n";
+    for (const char* face : {"f 1 2 3\n", "f 1/ 2/ 3/\n", "f 1// 2// 3//\n", "f 1//1 2//1 3//1\n", "f 1 2 \\\n3\n", "f 1 2 \\\r\n3\r\n"}) {
+        CAPTURE(face);
+        const ColoredMesh mesh = read_obj(points + face, false);
+        REQUIRE(mesh.triangles.size() == 1);
+        CHECK(mesh.triangles[0].points == std::array{0, 1, 2});
+        CHECK(mesh.triangles[0].places == std::array{-1, -1, -1});
+    }
+    for (const char* face : {"f 1/3 2/2 3/1\n", "f 1/3/ 2/2/ 3/1/\n"}) CHECK(read_obj(points + face, false).triangles.at(0).places == std::array{2, 1, 0});
 }
 
 TEST_CASE("a mesh with too much surface is refused before it fills the memory") {

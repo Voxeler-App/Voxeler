@@ -15,6 +15,7 @@ using Point = std::array<double, 3>;
 
 constexpr size_t kMaxPoints = size_t{1} << 25;
 constexpr size_t kMaxCorners = 4096;  // of one face
+constexpr double kFar = 1e15;
 
 bool is_option_value(const std::string& word) {
     char* end = nullptr;
@@ -252,7 +253,7 @@ ColoredMesh read_obj(const std::string& text, bool y_is_up) {
                 if (!n) break;
                 v[found++] = *n;
             }
-            if (found < 3 || !std::all_of(v.begin(), v.begin() + 3, [](double x) { return std::abs(x) < 1e15; })) in.fail("not a point");
+            if (found < 3 || !std::all_of(v.begin(), v.begin() + 3, [](double x) { return std::abs(x) < kFar; })) in.fail("not a point");
             if (mesh.points.size() == kMaxPoints) in.fail("too many points");
             mesh.points.push_back(y_is_up ? Vec3f{static_cast<float>(v[0]), static_cast<float>(-v[2]), static_cast<float>(v[1])} : Vec3f{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
             if (found == 6 || !mesh.point_colors.empty()) {
@@ -261,7 +262,7 @@ ColoredMesh read_obj(const std::string& text, bool y_is_up) {
             }
         } else if (what == "vt") {
             const auto u = in.number(), v = in.number();
-            if (!u || !std::isfinite(*u) || (v && !std::isfinite(*v))) in.fail("not a place on a picture");
+            if (!u || !(std::abs(*u) < kFar) || !(std::abs(v.value_or(0.0)) < kFar)) in.fail("not a place on a picture");
             if (mesh.places.size() == kMaxPoints) in.fail("too many places on pictures");
             mesh.places.push_back({static_cast<float>(*u), static_cast<float>(v.value_or(0.0))});
         } else if (what == "f") {

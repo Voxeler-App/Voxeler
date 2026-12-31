@@ -61,13 +61,11 @@ class Lines {
 public:
     explicit Lines(const std::string& text) : in_(text) {}
     bool next() {
-        if (!std::getline(in_, line_)) return false;
-        ++number_;
+        if (!read_line(line_)) return false;
         while (!line_.empty() && line_.back() == '\\') {
             line_.back() = ' ';
             std::string more;
-            if (!std::getline(in_, more)) break;
-            ++number_;
+            if (!read_line(more)) break;
             line_ += more;
         }
         while (!line_.empty() && std::isspace(static_cast<unsigned char>(line_.back()))) line_.pop_back();
@@ -85,7 +83,9 @@ public:
         return at_;
     }
     std::optional<double> number() { return next_number(at_); }
+    // Only one that begins right here, since what comes after a space is something else.
     std::optional<long> whole() {
+        if (std::isspace(static_cast<unsigned char>(*at_))) return std::nullopt;
         char* end = nullptr;
         const long v = std::strtol(at_, &end, 10);
         if (end == at_) return std::nullopt;
@@ -104,6 +104,12 @@ public:
     [[noreturn]] void fail(const std::string& what) const { throw ImportError("line " + std::to_string(number_) + ": " + what); }
 
 private:
+    bool read_line(std::string& line) {
+        if (!std::getline(in_, line)) return false;
+        ++number_;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return true;
+    }
     void skip_spaces() {
         while (std::isspace(static_cast<unsigned char>(*at_))) ++at_;
     }
