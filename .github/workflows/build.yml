@@ -1,0 +1,76 @@
+name: Build
+
+on:
+  push:
+    branches: [main, one-page-ui]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: brew install ninja
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - run: ctest --test-dir build -j3 --output-on-failure
+      - run: cmake --build build --target release
+      - run: mv build/release/Voxeler.dmg Voxeler-macos-arm64.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: macos
+          path: Voxeler-macos-arm64.dmg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Install what the build needs, and a software graphics driver for the tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 ninja-build pkg-config libwayland-dev libxkbcommon-dev xorg-dev libwayland-bin mesa-vulkan-drivers libvulkan1
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+      - run: cmake --build build
+      - run: ctest --test-dir build -j4 --output-on-failure
+      - run: tools/release_folder.sh build Voxeler && tar -czf Voxeler-linux-x64.tar.gz Voxeler
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux
+          path: Voxeler-linux-x64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: pwsh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e  # v2.35.0
+        with:
+          msystem: UCRT64
+          install: git zip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static
+      - run: cmake --build build
+      # The machines have no graphics driver, so what draws is not tested here.
+      - run: ctest --test-dir build -j4 --output-on-failure -R "^(format|core|import|game|editor|program|plugin|layering|vox_)"
+      - run: tools/release_folder.sh build Voxeler && zip -qr Voxeler-windows-x64.zip Voxeler
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows
+          path: Voxeler-windows-x64.zip
+          if-no-files-found: error
