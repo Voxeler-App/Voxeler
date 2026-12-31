@@ -20,13 +20,24 @@ void add_box(Json& facts, const std::string& before, const Box& box) {
     facts.set(before + "size", cell_facts(box.size()));
 }
 
+// Those that are not alone. A long animation would fill the answer.
+template <typename Key>
+void add_keys(Json& facts, const std::string& name, const std::vector<Key>& keys) {
+    constexpr size_t kTold = 64;
+    if (keys.size() < 2) return;
+    Json::List frames;
+    for (const Key& k : std::span(keys).first(std::min(keys.size(), kTold))) frames.push_back(k.frame);
+    facts.set(name, std::move(frames));
+    if (keys.size() > kTold) facts.set(name + "_not_listed", keys.size() - kTold);
+}
+
 Json object_facts(const Document& doc, const Instance& i) {
     const VoxelModel& m = model_at(doc, i.model);
     Json out = Json::Members{{"kind", "object"}, {"visible", i.visible}, {"voxels", voxels_in(m)}};
     add_box(out, "", instance_bounds(doc, i));
     if (const auto content = content_bounds(m); content && *content != m.box()) add_box(out, "filled_", world_box(i, m.size(), *content));
     if (are_linked(doc, std::array{i.node})) out.set("linked", true);
-    if (const size_t keys = std::get<ShapeNode>(doc.nodes.at(transform_node(doc, i.node).child)).keys.size(); keys > 1) out.set("voxel_keys", keys);
+    add_keys(out, "voxel_keys", std::get<ShapeNode>(doc.nodes.at(transform_node(doc, i.node).child)).keys);
     return out;
 }
 
@@ -65,7 +76,7 @@ Json node_facts(const Document& doc, int frame, std::span<const int> nodes) {
         facts.set("name", labels.at(node));
         if (const int above = parents.at(node); above != kRootNode) facts.set("in_group", above);
         if (const std::vector<std::string> tags = tags_of(doc, node); !tags.empty()) facts.set("tags", Json::List(tags.begin(), tags.end()));
-        if (const size_t keys = transform_node(doc, node).keys.size(); keys > 1) facts.set("position_keys", keys);
+        add_keys(facts, "position_keys", transform_node(doc, node).keys);
         out.push_back(std::move(facts));
     }
     return out;

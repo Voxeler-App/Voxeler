@@ -28,6 +28,7 @@ struct GameOrder {
 struct GameExport {
     ExportedFiles files;
     std::vector<size_t> triangles;  // of each level
+    int frames = 1;
     int texture_width = 0, texture_height = 0;
 };
 // The ending decides: .glb or .obj.

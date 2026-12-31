@@ -671,7 +671,7 @@ void Editor::move_nodes(Vec3i delta) {
 void Editor::turn_nodes(const Rotation& turn) {
     if (nodes_.empty()) return;
     const Transform first = compose(parent_transform(document(), nodes_.front(), frame_), key_at(transform_node(document(), nodes_.front()), frame_).transform);
-    apply(turned_nodes(history_.current(), nodes_, frame_, turn, first.translation));
+    apply(turned_nodes(history_.current(), nodes_, frame_, turn, first.translation * 2));
 }
 
 void Editor::duplicate_nodes(bool linked) {

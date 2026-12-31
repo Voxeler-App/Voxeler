@@ -933,6 +933,134 @@ TEST_CASE("frames that a scene does not have are refused, and nothing changes") 
     CHECK(d.failure_on("change_objects", {{"objects", List{block.node}}, {"move", at_cell(0, 0, 1)}, {"frame", 6}}).find("last one is 5") != std::string::npos);
 }
 
+TEST_CASE("objects move and turn over time") {
+    Desk d;
+    d.begin();
+    const int block = d.add_block("Block", at_cell(2, 0, 0)), other = d.add_block("Other", at_cell(0, 9, 0));
+    const auto low = [&](int node, int frame) {
+        const Json listed = d.on("read_scene", {{"frame", frame}}).at("objects");
+        return std::find_if(listed.list().begin(), listed.list().end(), [&](const Json& o) { return o.at("id").whole() == node; })->at("low");
+    };
+    const auto key = [](int frame, Object more) {
+        more["frame"] = frame;
+        return Json(std::move(more));
+    };
+    const Json moved = d.on("animate_objects", {{"objects", List{block, other}}, {"keys", List{key(8, {{"move", at_cell(0, 0, 10)}}), key(4, {{"move", at_cell(0, 0, 5)}})}}});
+    CHECK(moved.at("last_frame").whole() == 8);
+    CHECK(moved.at("objects").list()[0].at("position_keys") == Json(List{0, 4, 8}));
+    // Counted from frame 0, not from the key before.
+    CHECK(low(block, 3) == at_cell(2, 0, 0));
+    CHECK(low(block, 4) == at_cell(2, 0, 5));
+    CHECK(low(block, 8) == at_cell(2, 0, 10));
+    CHECK(low(other, 8) == at_cell(0, 9, 10));
+    CHECK(d.failure_on("animate_objects", {{"objects", List{block}}, {"keys", List{key(4, {}), key(4, {})}}}) == "frame 4 has two keys");
+    CHECK(d.failure_on("animate_objects", {{"objects", List{block}}, {"keys", List{key(0, {})}}}).find("frame") != std::string::npos);
+
+    // Other keys take the place of these.
+    d.on("animate_objects", {{"objects", List{block}}, {"keys", List{key(2, {{"turn", Object{{"axis", "z"}, {"quarters", 2}}}})}}});
+    CHECK(d.on("read_scene").at("last_frame").whole() == 8);
+    CHECK(low(block, 8) == at_cell(2, 0, 0));
+    d.on("undo");
+    CHECK(low(block, 8) == at_cell(2, 0, 10));
+
+    // One more, past the end. The frames before stay.
+    d.on("change_objects", {{"objects", List{block}}, {"move", at_cell(1, 0, 0)}, {"frame", 12}, {"new_key", true}});
+    CHECK(low(block, 11) == at_cell(2, 0, 10));
+    CHECK(low(block, 12) == at_cell(3, 0, 10));
+    CHECK(d.failure_on("change_objects", {{"objects", List{block}}, {"name", "X"}, {"frame", 13}, {"new_key", true}}).find("needs a move or a turn") != std::string::npos);
+    CHECK(d.failure_on("change_objects", {{"objects", List{block}}, {"move", at_cell(1, 0, 0)}, {"frame", 10000}, {"new_key", true}}).find("no frame 10000") != std::string::npos);
+    CHECK(d.on("read_scene").at("last_frame").whole() == 12);
+
+    d.on("delete_keys", {{"objects", List{block}}, {"frame", 12}});
+    CHECK(d.on("read_scene").at("last_frame").whole() == 8);
+    CHECK(d.failure_on("delete_keys", {{"objects", List{block}}, {"frame", 5}}).find("none of them has a key at frame 5") != std::string::npos);
+    d.on("animate_objects", {{"objects", List{block, other}}, {"keys", List{}}});
+    CHECK(d.on("read_scene").at("last_frame").whole() == 0);
+    CHECK(d.failure_on("delete_keys", {{"objects", List{block}}, {"frame", 0}}).find("the last one of an object stays") != std::string::npos);
+
+    CHECK(d.on("read_scene").at("frames_per_second").whole() == 8);
+    CHECK(d.on("set_frame_rate", {{"frames_per_second", 24}}).at("frames_per_second").whole() == 24);
+    d.on("save_scene", {{"path", "a.vxlr"}});
+    CHECK(d.call("read_scene", {{"scene", d.call("open_scene", {{"path", "a.vxlr"}}).at("scene")}}).at("frames_per_second").whole() == 24);
+}
+
+TEST_CASE("parts of a group move with it over time") {
+    Desk d;
+    d.begin();
+    const int body = d.add_block("Body", at_cell(0, 0, 0)), wheel = d.add_block("Wheel", at_cell(10, 0, 0));
+    const int car = d.on("group_objects", {{"objects", List{body, wheel}}, {"name", "Car"}}).at("objects").list().front().at("id").whole();
+    d.on("animate_objects", {{"objects", List{car}}, {"keys", List{Object{{"frame", 1}, {"move", at_cell(0, 7, 0)}}}}});
+    d.on("animate_objects", {{"objects", List{wheel}}, {"keys", List{Object{{"frame", 1}, {"move", at_cell(0, 0, 3)}}}}});
+    const Json later = d.on("read_scene", {{"frame", 1}});
+    for (const Json& o : later.at("objects").list()) {
+        if (o.at("id").whole() == wheel) CHECK(o.at("low") == at_cell(10, 7, 3));
+        if (o.at("id").whole() == body) CHECK(o.at("low") == at_cell(0, 7, 0));
+    }
+}
+
+TEST_CASE("a turn keeps the middle where it is, or a voxel it is given") {
+    Desk d;
+    d.begin();
+    const int rotor = d.add("Rotor", at_cell(3, 4, 5), List{5, 5, 1}), plank = d.add("Plank", at_cell(20, 0, 0), List{4, 3, 1});
+    const int rotors = d.on("group_objects", {{"objects", List{rotor}}, {"name", "Rotors"}}).at("objects").list().front().at("id").whole();
+    const auto place = [&](int node) {
+        const Json listed = d.objects();
+        const Json& o = *std::find_if(listed.list().begin(), listed.list().end(), [&](const Json& found) { return found.at("id").whole() == node; });
+        return std::pair{o.at("low"), o.at("size")};
+    };
+    const auto turn = [&](int node, Object how) {
+        how.insert({{"axis", "z"}, {"quarters", 1}});
+        d.on("change_objects", {{"objects", List{node}}, {"turn", std::move(how)}});
+    };
+    for (const int node : {rotor, rotors}) {
+        const auto before = place(node);
+        for (int i = 0; i < 3; ++i) {
+            turn(node, {});
+            CHECK(place(node) == before);
+        }
+    }
+    const auto before = place(plank);
+    turn(plank, {{"quarters", 2}});
+    CHECK(place(plank) == before);
+    for (int i = 0; i < 4; ++i) turn(plank, {});
+    CHECK(place(plank) == before);
+    turn(plank, {{"around", at_cell(20, 0, 0)}});
+    CHECK(place(plank) == std::pair{at_cell(18, 0, 0), at_cell(3, 4, 1)});
+}
+
+TEST_CASE("voxels change over time") {
+    Desk d;
+    d.begin();
+    const int node = d.add("Bar", at_cell(0, 0, 0), List{5, 1, 1});
+    const auto row = [&](int frame) { return d.on("read_voxels", {{"from", at_cell(0, 0, 0)}, {"to", at_cell(4, 0, 0)}, {"frame", frame}}).at("layers"); };
+    const Json made = d.on("run_script", {{"object", node}, {"script", "x <= frame ? 7 : 0"}, {"frames", 5}});
+    CHECK(made.at("last_frame").whole() == 4);
+    CHECK(made.at("objects").list()[0].at("voxel_keys") == Json(List{0, 1, 2, 3, 4}));
+    const auto text = [&](int frame) { return row(frame).list().at(0).at("rows").list().at(0).text(); };
+    CHECK(text(0) == "a....");
+    CHECK(text(2) == "aaa..");
+    CHECK(text(4) == "aaaaa");
+    CHECK(d.failure_on("edit_voxels", {{"object", node}, {"steps", List{box_step("place", at_cell(5, 0, 0), at_cell(5, 0, 0), 3)}}}).find("cannot grow") != std::string::npos);
+
+    d.on("edit_voxels", {{"object", node}, {"steps", List{box_step("erase", at_cell(4, 0, 0), at_cell(4, 0, 0), {})}}, {"frame", 9}, {"new_key", true}});
+    CHECK(text(8) == "aaaaa");
+    CHECK(text(9) == "aaaa.");
+    // A key that is there already is only changed.
+    d.on("run_script", {{"object", node}, {"script", "old && x > 0 ? old : 0"}, {"frame", 9}, {"new_key", true}});
+    CHECK(text(9) == ".aaa.");
+    CHECK(d.on("read_scene").at("objects").list()[0].at("voxel_keys").list().size() == 6);
+    d.on("delete_keys", {{"objects", List{node}}, {"frame", 9}});
+    CHECK(d.on("read_scene").at("last_frame").whole() == 4);
+
+    CHECK(d.failure_on("run_script", {{"object", node}, {"script", "1"}, {"frames", 2}, {"new_key", true}}).find("leave out new_key") != std::string::npos);
+    // Fewer frames leave nothing of the longer animation.
+    d.on("run_script", {{"object", node}, {"script", "old"}, {"frames", 1}, {"frame", 2}});
+    CHECK(d.on("read_scene").at("last_frame").whole() == 0);
+    CHECK(text(0) == "aaa..");
+    const int large = d.add("Large", at_cell(0, 0, 0), List{500, 500, 10});
+    CHECK(d.failure_on("run_script", {{"object", large}, {"script", "1"}, {"frames", 100}}).find("too many cells for 100 frames") != std::string::npos);
+}
+
 TEST_CASE("meshes are exported") {
     Desk d;
     d.begin();
@@ -999,6 +1127,15 @@ TEST_CASE("models for games are exported") {
     CHECK(made.at("triangles").list()[0].whole() == 12);
     CHECK(d.on("export_game", {{"path", "b.obj"}, {"pivot", "center"}, {"separate_objects", true}}).at("files").list().size() == 4);
     CHECK(fs::exists(d.folder.path / "b_glow.png"));
+
+    CHECK(made.at("frames").whole() == 1);
+    d.on("animate_objects", {{"objects", List{d.objects().list()[0].at("id")}}, {"keys", List{Object{{"frame", 3}, {"move", at_cell(0, 0, 4)}}}}});
+    for (const bool separate : {false, true}) {
+        const Json animated = d.on("export_game", {{"path", "moving.glb"}, {"animated", true}, {"separate_objects", separate}, {"overwrite", true}});
+        CHECK(animated.at("frames").whole() == 4);
+        CHECK(content(d.folder.path / "moving.glb").find("\"animations\"") != std::string::npos);
+    }
+    CHECK(d.failure_on("export_game", {{"path", "c.obj"}, {"animated", true}}) == "only .glb files can hold an animation");
     CHECK(d.failure_on("export_game", {{"path", "a.glb"}}).find("already there") != std::string::npos);
     CHECK(d.failure_on("export_game", {{"path", "a.ply"}}).find("must end in") != std::string::npos);
 }

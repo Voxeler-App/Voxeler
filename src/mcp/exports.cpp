@@ -3,10 +3,14 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <map>
+#include <set>
+#include <tuple>
 
 #include "core/export.hpp"
-#include "format/parallel.hpp"
 #include "core/paths.hpp"
+#include "format/parallel.hpp"
+#include "format/scene_io.hpp"
 #include "render/image_io.hpp"
 
 namespace vxl::mcp {
@@ -46,17 +50,58 @@ int64_t open_sides(const VoxelModel& model) {
 }
 
 // Meshes take far more memory than voxels, so a scene full of holes could need more than the computer has.
-void check_surface(const Document& doc, int frame) {
-    std::map<int, int64_t> sides;
-    int64_t total = 0;
-    for (const Instance& i : flatten(doc, frame)) {
-        if (!i.visible) continue;
-        const auto [it, added] = sides.try_emplace(i.model);
-        if (added) it->second = open_sides(model_at(doc, i.model));
-        total += it->second;
-        if (total > kMaxSides) throw InvalidArgument("the visible voxels have more than " + std::to_string(kMaxSides) + " open sides, which is too much for one export. Hide some objects");
+class Surface {
+public:
+    explicit Surface(const Document& doc) : doc_(doc) {}
+    // A mesh of these.
+    void add(std::span<const Instance> shown) {
+        for (const Instance& i : shown) {
+            const auto [it, added] = sides_.try_emplace(i.model);
+            if (added) it->second = open_sides(model_at(doc_, i.model));
+            total_ += it->second;
+            if (total_ > kMaxSides) throw InvalidArgument("the visible voxels have more than " + std::to_string(kMaxSides) + " open sides, which is too much for one export. Hide some objects, or name one of them");
+        }
     }
-    check_not_empty(static_cast<size_t>(total));
+    void check_not_empty() const { vxl::check_not_empty(static_cast<size_t>(total_)); }
+
+private:
+    const Document& doc_;
+    std::map<int, int64_t> sides_;  // of each model
+    int64_t total_ = 0;
+};
+
+std::vector<Instance> visible_at(const Document& doc, int frame) {
+    std::vector<Instance> out = flatten(doc, frame);
+    std::erase_if(out, [](const Instance& i) { return !i.visible; });
+    return out;
+}
+
+void check_surface(const Document& doc, int frame) {
+    Surface surface(doc);
+    surface.add(visible_at(doc, frame));
+    surface.check_not_empty();
+}
+
+// An animation has a mesh for each way that the scene looks, or that one of its objects does.
+void check_animated_surface(const Document& doc, bool separate) {
+    using Place = std::tuple<int, uint8_t, int, int, int>;
+    Surface surface(doc);
+    std::set<std::vector<Place>> known;
+    const auto add = [&](std::span<const Instance> shown, bool moves) {
+        std::vector<Place> look;
+        for (const Instance& i : shown) {
+            const Vec3i at = moves ? Vec3i{} : i.transform.translation;
+            look.emplace_back(i.model, encode_rotation(i.transform.rotation), at.x, at.y, at.z);
+        }
+        if (known.insert(std::move(look)).second) surface.add(shown);
+    };
+    for (const int frame : key_frames(doc)) {
+        const std::vector<Instance> shown = visible_at(doc, frame);
+        if (!separate) add(shown, false);
+        else
+            for (const Instance& i : shown) add(std::span(&i, 1), true);
+    }
+    surface.check_not_empty();
 }
 
 GameModel model_in_time(const Document& doc, int frame, const GameOptions& options) {
@@ -90,13 +135,15 @@ ExportedFiles mesh_files(const Document& doc, int frame, const std::filesystem::
 GameExport game_files(const Document& doc, int frame, const std::filesystem::path& place, const GameOrder& order) {
     const std::string ending = extension_of(place);
     if (ending != ".obj" && ending != ".glb") throw unknown_ending(place, ".glb or .obj");
-    check_surface(doc, frame);
+    if (order.options.animated && ending != ".glb") throw InvalidArgument("only .glb files can hold an animation");
+    order.options.animated ? check_animated_surface(doc, order.options.separate) : check_surface(doc, frame);
     const GameModel model = with_pivot(model_in_time(doc, frame, order.options), order.pivot);
     const GameTextures textures = textures_of(model, doc.palette, *doc.materials);
     const bool glows = !textures.glow.pixels.empty();
     GameExport out;
     out.texture_width = model.width;
     out.texture_height = model.height;
+    out.frames = model.frames;
     for (int level = 0; level < order.options.levels; ++level) out.triangles.push_back(triangles_of(model, static_cast<size_t>(level)));
     if (ending == ".glb") {
         out.files.push_back({place, game_glb(model, {png(textures.color), png(textures.surface), glows ? png(textures.glow) : std::vector<std::byte>{}}, textures.glow_strength, order.voxel_size)});

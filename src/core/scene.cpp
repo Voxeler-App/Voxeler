@@ -174,6 +174,17 @@ int last_frame(const Document& doc) {
     return last;
 }
 
+std::set<int> key_frames(const Document& doc) {
+    std::set<int> out{0};
+    for (const auto& [id, node] : doc.nodes) {
+        if (const auto* t = std::get_if<TransformNode>(&node))
+            for (const TransformKey& k : t->keys) out.insert(k.frame);
+        if (const auto* s = std::get_if<ShapeNode>(&node))
+            for (const ModelKey& k : s->keys) out.insert(k.frame);
+    }
+    return out;
+}
+
 int frame_rate(const Document& doc) {
     const Dict& attributes = transform_node(doc, kRootNode).attributes;
     const auto it = attributes.find(kRateKey);
@@ -276,7 +287,7 @@ Document moved_nodes(const Document& doc, std::span<const int> nodes, int frame,
     return within_limits(std::move(d));
 }
 
-Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i world_pivot) {
+Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i doubled_pivot) {
     const Parents parents = parents_of(doc);
     Document d = doc;
     for (const int n : nodes) {
@@ -284,7 +295,9 @@ Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame
         std::vector<TransformKey>& keys = node_ref<TransformNode>(d, n).keys;
         Transform& own = keys[latest(keys, frame)].transform;
         const Transform world = compose(parent, own);
-        own = compose(inverse(parent), {turn * world.rotation, turn * (world.translation - world_pivot) + world_pivot});
+        const Vec3i at = turn * (world.translation * 2 - doubled_pivot) + doubled_pivot;
+        if ((at.x | at.y | at.z) & 1) throw InvalidArgument("a turn around there would take the voxels off the grid");
+        own = compose(inverse(parent), {turn * world.rotation, {at.x / 2, at.y / 2, at.z / 2}});
     }
     return within_limits(std::move(d));
 }
@@ -411,6 +424,18 @@ Document without_transform_key(const Document& doc, int node, int frame) {
     return d;
 }
 
+Document with_position_keys(const Document& doc, std::span<const int> nodes, std::span<const int> frames) {
+    Document d = doc;
+    for (const int node : nodes) {
+        std::vector<TransformKey>& keys = node_ref<TransformNode>(d, node).keys;
+        TransformKey still = keys[latest(keys, 0)];
+        still.frame = 0;
+        keys = {std::move(still)};
+        for (const int frame : frames) add_key(keys, frame);
+    }
+    return d;
+}
+
 Document with_model_key(const Document& doc, int node, int frame) {
     Document d = doc;
     if (ModelKey* key = add_key(node_ref<ShapeNode>(d, transform_node(d, node).child).keys, frame)) {
@@ -424,6 +449,18 @@ Document without_model_key(const Document& doc, int node, int frame) {
     Document d = doc;
     std::vector<ModelKey>& keys = node_ref<ShapeNode>(d, transform_node(d, node).child).keys;
     if (keys.size() > 1) std::erase_if(keys, [&](const ModelKey& k) { return k.frame == frame; });
+    return without_unused_models(std::move(d));
+}
+
+Document with_voxels_over_time(const Document& doc, int node, std::vector<VoxelModel> voxels) {
+    if (voxels.empty()) throw InvalidArgument("there are no voxels to show");
+    Document d = doc;
+    std::vector<ModelKey>& keys = node_ref<ShapeNode>(d, transform_node(d, node).child).keys;
+    keys.clear();
+    for (VoxelModel& v : voxels) {
+        keys.push_back({static_cast<int>(keys.size()), static_cast<int>(d.models.size()), {}});
+        d.models.push_back(std::make_shared<const VoxelModel>(std::move(v)));
+    }
     return without_unused_models(std::move(d));
 }
 

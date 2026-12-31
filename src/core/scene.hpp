@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -29,6 +30,8 @@ Document within_limits(Document doc);
 
 std::vector<Instance> flatten(const Document& doc, int frame);
 int last_frame(const Document& doc);
+// Those at which something may change, and 0.
+std::set<int> key_frames(const Document& doc);
 // How many frames of the animation pass in a second.
 inline constexpr int kUsualRate = 8, kHighestRate = 60;
 int frame_rate(const Document& doc);
@@ -68,7 +71,8 @@ Document aligned_nodes(const Document& doc, std::span<const int> nodes, int fram
 // Drops or lifts each node until it touches z = 0.
 Document grounded_nodes(const Document& doc, std::span<const int> nodes, int frame);
 Document moved_nodes(const Document& doc, std::span<const int> nodes, int frame, Vec3i world_delta);
-Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i world_pivot);
+// The pivot is given in half voxels, as the middle of an odd number of them is not on the grid. Throws when the turn would take voxels off it.
+Document turned_nodes(const Document& doc, std::span<const int> nodes, int frame, const Rotation& turn, Vec3i doubled_pivot);
 
 const TransformNode& transform_node(const Document& doc, int id);
 std::string node_name(const Document& doc, int id);
@@ -90,8 +94,12 @@ Document with_resized_model(const Document& doc, int model, VoxelModel voxels, V
 Document with_transform(const Document& doc, int node, int frame, const Transform& transform);
 Document with_transform_key(const Document& doc, int node, int frame);
 Document without_transform_key(const Document& doc, int node, int frame);
+// Position keys at frame 0 and at these, and no others. Each node stands there as it does at frame 0.
+Document with_position_keys(const Document& doc, std::span<const int> nodes, std::span<const int> frames);
 Document with_model_key(const Document& doc, int node, int frame);
 Document without_model_key(const Document& doc, int node, int frame);
+// The object shows one of them after the other from frame 0 on, and nothing it had before. They have the size of those.
+Document with_voxels_over_time(const Document& doc, int node, std::vector<VoxelModel> voxels);
 Document with_name(const Document& doc, int node, const std::string& name);
 Document with_visibility(Document doc, int node, bool visible);
 

@@ -69,18 +69,6 @@ void move_pivots(std::vector<GameObject>& objects, bool separate, const std::vec
     }
 }
 
-// Frames at which something may change.
-std::set<int> key_frames(const Document& doc) {
-    std::set<int> out{0};
-    for (const auto& [id, node] : doc.nodes) {
-        if (const auto* t = std::get_if<TransformNode>(&node))
-            for (const TransformKey& k : t->keys) out.insert(k.frame);
-        if (const auto* s = std::get_if<ShapeNode>(&node))
-            for (const ModelKey& k : s->keys) out.insert(k.frame);
-    }
-    return out;
-}
-
 // What one mesh shows: models, each turned and moved.
 using Look = std::vector<std::tuple<int, uint8_t, int, int, int>>;
 

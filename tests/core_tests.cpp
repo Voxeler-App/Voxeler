@@ -647,9 +647,17 @@ TEST_CASE("turning several objects keeps them together") {
         const Vec3i lo = turn * (b.lo - pivot) + pivot, hi = turn * (b.hi - pivot) + pivot;
         return Box{min(lo, hi), max(lo, hi)};
     };
-    const Document d = turned_nodes(other.doc, nodes, 6, turn, pivot);
+    const Document d = turned_nodes(other.doc, nodes, 6, turn, pivot * 2);
     for (const int n : nodes) CHECK(node_bounds(d, n, 6) == after(*node_bounds(other.doc, n, 6)));
     CHECK(node_bounds(d, nodes, 6) == after(*node_bounds(other.doc, nodes, 6)));
+
+    // The middle of an odd number of voxels is inside of one.
+    const Added odd = add_instance(new_document({1, 1, 1}), VoxelModel({5, 3, 7}), {10, 20, 30});
+    const Box room = *node_bounds(odd.doc, odd.node, 0);
+    const Box turned = *node_bounds(turned_nodes(odd.doc, std::array{odd.node}, 0, quarter_turn(2), room.lo + room.hi), odd.node, 0);
+    CHECK(turned.lo + turned.hi == room.lo + room.hi);
+    CHECK(turned.size() == Vec3i{3, 5, 7});
+    CHECK_THROWS_WITH_AS(turned_nodes(odd.doc, std::array{odd.node}, 0, quarter_turn(2), {1, 0, 0}), doctest::Contains("off the grid"), InvalidArgument);
 }
 
 TEST_CASE("new and combined objects stand where they should when the whole scene is moved") {
@@ -720,7 +728,7 @@ TEST_CASE("whatever an edit makes can be saved and opened again") {
         CHECK(survives_files(far));
         CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {0, 1, 0}), SceneError);
         CHECK_THROWS_AS(moved_nodes(far, std::array{2}, 0, {std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 0}), SceneError);
-        CHECK_THROWS_AS(turned_nodes(far, std::array{2}, 0, quarter_turn(2), {kMaxPosition, 0, 0}), SceneError);
+        CHECK_THROWS_AS(turned_nodes(far, std::array{2}, 0, quarter_turn(2), {2 * kMaxPosition, 0, 0}), SceneError);
         CHECK_THROWS_AS(add_instance(d, VoxelModel({1, 1, 1}), {0, 0, kMaxPosition + 1}), SceneError);
         CHECK_THROWS_AS(duplicate_linked(far, 2, 0, {0, 1, 0}), SceneError);
         const Added outside = group_nodes(far, std::array{2});
