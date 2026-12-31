@@ -255,4 +255,9 @@ TEST_CASE("numbers in files are exact") {
     }
 }
 
+TEST_CASE("no light of a damaged file is brighter than a file can say") {
+    for (const Dict& d : {Dict{{"_type", "_emit"}, {"_emit", "1"}, {"_flux", "100"}}, Dict{{"_type", "_emit"}, {"_emit", "1e38"}, {"_flux", "4"}}}) CHECK(std::isfinite(radiance_of(material_from(d))));
+    CHECK(radiance_of(material_from({{"_type", "_emit"}, {"_emit", "0.5"}, {"_flux", "4"}})) == 128.0f);
+}
+
 TEST_CASE("quotes in names do not break the file") { CHECK(json_text("a \"b\" \\ \n") == "\"a \\\"b\\\" \\\\ \\u000a\""); }

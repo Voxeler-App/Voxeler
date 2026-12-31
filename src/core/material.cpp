@@ -33,7 +33,7 @@ Material material_from(const Dict& d) {
     m.roughness = number_or(d, "_rough", m.roughness);
     m.refraction = d.contains("_ri") ? number_or(d, "_ri", m.refraction) : 1.0f + number_or(d, "_ior", m.refraction - 1.0f);
     m.density = d.contains("_d") ? number_or(d, "_d", m.density) : number_or(d, "_att", m.density);
-    m.power = number_or(d, "_flux", m.power);
+    m.power = std::clamp(number_or(d, "_flux", m.power), 0.0f, 10.0f);
     if (type == "_metal") {
         m.kind = MaterialKind::Metal;
         m.metalness = number_or(d, "_metal", weight);
@@ -46,7 +46,7 @@ Material material_from(const Dict& d) {
         m.transparency = number_or(d, "_trans", number_or(d, "_alpha", weight));
     } else if (type == "_emit") {
         m.kind = MaterialKind::Emissive;
-        m.emission = number_or(d, "_emit", weight);
+        m.emission = std::clamp(number_or(d, "_emit", weight), 0.0f, 1.0f);
     }
     return m;
 }
