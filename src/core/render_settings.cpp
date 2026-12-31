@@ -34,7 +34,8 @@ std::array<float, N> numbers(const Dict& d, const std::string& key, std::array<f
 }
 
 Vec3f color_or(const Dict& d, const std::string& key, Vec3f missing) {
-    const auto v = numbers<3>(d, key, {missing.x * 255.0f, missing.y * 255.0f, missing.z * 255.0f});
+    auto v = numbers<3>(d, key, {missing.x * 255.0f, missing.y * 255.0f, missing.z * 255.0f});
+    for (float& c : v) c = std::clamp(c, 0.0f, 255.0f);
     return Vec3f{v[0], v[1], v[2]} / 255.0f;
 }
 

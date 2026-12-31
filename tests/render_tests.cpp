@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest.h>
 
+#include <limits>
 #include <numbers>
 #include <random>
 
@@ -888,6 +889,27 @@ TEST_CASE("other renderers get the whole scene") {
     CHECK(progress_in("@doing Building")->status == "Building");
     CHECK_FALSE(progress_in("@done soon"));
     CHECK_FALSE(progress_in("anything else"));
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("other renderers never get a number without a value") {
+    const Document doc = with_model(new_document({8, 8, 8}), 0, with_box(VoxelModel{{8, 8, 8}}, {2, 2, 2}, {5, 5, 5}, 1));
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "voxeler_limits_test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directory(folder);
+    const auto scene_of = [&](const RenderSettings& settings) {
+        write_job(offline_engines().front(), offline_scene(doc, 0, {Camera{}, 32, 16, 4, true}, settings, std::nullopt), folder, "renderers");
+        const std::vector<std::byte> bytes = read_file(folder / "scene.json");
+        return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    };
+    RenderSettings settings = render_settings_from({{{"_type", "_ground"}, {"_color", "-20 1e30 128"}}, {{"_type", "_setting"}, {"_ground", "1"}}});
+    CHECK(settings.ground_color.x == 0.0f);
+    CHECK(settings.ground_color.y == 1.0f);
+    CHECK(scene_of(settings).find("nan") == std::string::npos);
+    CHECK(scene_of(settings).find("inf") == std::string::npos);
+    settings.sky_intensity = std::numeric_limits<float>::infinity();
+    settings.sky = SkyKind::Uniform;
+    CHECK_THROWS_AS(scene_of(settings), InvalidArgument);
     std::filesystem::remove_all(folder);
 }
 

@@ -84,6 +84,7 @@ public:
     Json& word(std::string_view name, std::string_view value) { return raw(name, "\"" + std::string(value) + "\""); }
     Json& flag(std::string_view name, bool value) { return raw(name, value ? "true" : "false"); }
     Json& number(std::string_view name, double value) {
+        if (!std::isfinite(value)) throw InvalidArgument("a setting is too large for other renderers: " + std::string(name));
         std::array<char, 32> digits{};
         const int length = std::snprintf(digits.data(), digits.size(), "%.9g", value);
         return raw(name, {digits.data(), static_cast<size_t>(length)});
