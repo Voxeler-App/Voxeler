@@ -381,6 +381,9 @@ TEST_CASE("objects larger than a .vox model are saved in tiles and come back who
     SUBCASE("empty") {
         doc = with_model(doc, 0, VoxelModel({300, 1, 1}));
         CHECK(same_content(read_vox(write_vox(doc)), doc));
+        // One that is as large, but not linked to it, stays on its own.
+        doc = add_instance(doc, VoxelModel({300, 1, 1}), {0, 50, 0}).doc;
+        CHECK(same_content(read_vox(write_vox(doc)), doc));
         return;
     }
 
@@ -406,6 +409,7 @@ TEST_CASE("objects larger than a .vox model are saved in tiles and come back who
     const auto still_a_group = [&](const Document& changed) { return std::holds_alternative<GroupNode>(without_tiles(changed).nodes.at(transform_node(tiled, 2).child)); };
     CHECK(still_a_group(with_transform(tiled, first, 0, {{}, {1, 2, 3}})));
     CHECK(still_a_group(with_visibility(tiled, first, false)));
+    CHECK(still_a_group(with_transform(with_transform_key(tiled, first, 3), first, 3, {{}, {1, 2, 3}})));
     for (const char* text : {"", "700 300", "700 300 90 1", "0 300 90", "700 300 99999999", "16384 16384 16384", "x"}) {
         Document damaged = tiled;
         std::get<GroupNode>(damaged.nodes.at(transform_node(tiled, 2).child)).attributes["_vxl_sizes"] = text;
@@ -674,6 +678,11 @@ TEST_CASE("whatever an edit makes can be saved and opened again") {
         CHECK_THROWS_AS(with_scene(d, deep, "deep"), SceneError);
     }
     CHECK_THROWS_AS(with_transform_key(small, 2, kMaxFrame + 1), InvalidArgument);
+
+    Document wide = small;
+    for (int i = 0; i < 32; ++i) wide = add_instance(wide, VoxelModel({4096, 4096, 2048}), {}).doc;
+    CHECK(comes_back(wide));
+    CHECK_THROWS_AS(write_vox(add_instance(wide, VoxelModel({4096, 4096, 2048}), {}).doc), VoxFormatError);
 
     Document high = small;
     high.nodes[1 << 24] = high.nodes.at(3);

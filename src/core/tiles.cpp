@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <map>
-#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -100,6 +99,9 @@ std::optional<std::vector<Tile>> tiles_of(const Document& doc, const GroupNode& 
         out.push_back({&place, shape});
         for (size_t k = 0; k < keys; ++k)
             if (shape->keys[k].frame != out.front().shape->keys[k].frame) return std::nullopt;
+        // One that moves between those frames cannot be part of an object.
+        for (size_t k = 1; k < place.keys.size(); ++k)
+            if (std::none_of(shape->keys.begin(), shape->keys.end(), [&](const ModelKey& key) { return key.frame == place.keys[k].frame; })) return std::nullopt;
     }
     return out.empty() ? std::nullopt : std::optional(std::move(out));
 }
@@ -135,6 +137,8 @@ Document with_tiles(const Document& doc) {
         return it->second;
     };
     bool any = false;
+    std::set<int> cut;
+    int64_t space = 0;
     int next = next_node_id(doc);
     for (const auto& [id, node] : doc.nodes) {
         const auto* shape = std::get_if<ShapeNode>(&node);
@@ -146,6 +150,8 @@ Document with_tiles(const Document& doc) {
             const VoxelModel& whole = *doc.models[static_cast<size_t>(k.model)];
             sizes.push_back(whole.size());
             tiles.merge(filled_tiles(whole));
+            if (cut.insert(k.model).second) space += volume(whole.size());
+            if (space > kMaxJoinedSpace) throw VoxFormatError("the scene is too large for a .vox file");
         }
         GroupNode group{shape->attributes, {}};
         group.attributes[kSizes] = text_of(sizes);
@@ -204,7 +210,7 @@ Document without_tiles(const Document& doc) {
                 fits = fits && low;
             }
             if (!fits) break;
-            std::vector<int> parts;
+            std::vector<int> parts{first.model};
             for (const auto& [model, low] : corners) parts.insert(parts.end(), {model, low.x, low.y, low.z});
             const auto [it, added] = made.try_emplace({text_of({whole}), std::move(parts)}, static_cast<int>(out.models.size()));
             if (added) {
