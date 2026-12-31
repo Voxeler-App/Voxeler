@@ -15,6 +15,8 @@ namespace {
 
 constexpr int kEmitterRow = 2048;
 constexpr int kSurfaceSamples = 16;
+constexpr int kFilterPasses = 5;  // odd, see Picture::filtered_
+constexpr int kPixelsAtOnce = 1 << 19;  // more can take a graphics chip so long that it gives up
 
 Vec4 vec4(Vec3f v, float w) { return {v.x, v.y, v.z, w}; }
 
@@ -360,7 +362,10 @@ Picture Renderer::picture_of(const LightImage& light, const Camera& camera, cons
         p.samples_ = 1;
     } else {
         // The denoiser needs the surfaces, which only a trace of our own tells.
-        while (p.samples_ < kSurfaceSamples) trace(p, p.size_.y);
+        while (p.samples_ < kSurfaceSamples) {
+            trace(p, std::max(1, kPixelsAtOnce / p.size_.x));
+            device_.submit();
+        }
         const std::vector<std::byte> seen = device_.read_back(p.sums_[static_cast<size_t>(p.samples_ % 2)].albedo);
         std::copy(seen.begin(), seen.end(), std::as_writable_bytes(std::span(surface)).begin());
     }

@@ -175,7 +175,7 @@ def main():
         say("done", (turn + 1) / turns)
     mean = total / turns
     save(mean, "picture.raw")
-    if turns > 1:
+    if SCENE["denoise"] and turns > 1:
         brightness = mi.luminance(mi.Color3f(*(mean[:, :, c].array for c in range(3))))
         save(mi.TensorXf(dr.maximum(squares / turns - brightness * brightness, 0.0) / (turns - 1), (SCENE["height"], SCENE["width"], 1)), "noise.raw")
 
