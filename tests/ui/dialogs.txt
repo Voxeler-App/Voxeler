@@ -1,0 +1,43 @@
+# One dialog at a time. Those that have to wait come back.
+key B
+drag 0 45.4% 65.2% 62.4% 65.2%
+press File
+press Export
+press For games...
+# A message while the mesh is being made.
+drop nothing.xyz123
+expect error yes
+key Escape
+expect error no
+finish_export
+frames 40
+move 10 10
+frames 40
+expect resting yes
+
+dialog nofolder/model.glb
+press Save GLB...
+expect error yes
+press Close
+expect error no
+dialog model.glb
+press Save GLB...
+expect error no
+exists model.glb
+
+quit
+shot quit.png
+press Cancel
+press Show triangles
+press Close
+frames 20
+expect resting yes
+
+press Edit
+press Shortcuts...
+drop nothing.xyz123
+expect error yes
+key Escape
+expect error no
+press Reset all
+press Close

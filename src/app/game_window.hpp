@@ -15,7 +15,10 @@ public:
 
     explicit GameWindow(gpu::Device& device) : device_(device) {}
     void open(const Document& doc, int frame);
-    // Returns what the user wants to save.
+    bool is_open() const { return open_; }
+    // Once per frame: starts the work that is due, and takes in what has finished.
+    void keep_up();
+    // What is in the window. Returns what the user wants to save.
     Save draw(UiBackend& ui);
     // True while the model does not match the settings yet.
     bool busy() const { return open_ && making_.valid(); }
@@ -36,13 +39,12 @@ private:
         friend bool operator==(const Drawn&, const Drawn&) = default;
     };
 
-    void keep_up();
     void picture(UiBackend& ui, float size);
     void settings();
     void results();
 
     gpu::Device& device_;
-    bool open_ = false, opening_ = false;
+    bool open_ = false;
     Document doc_;
     int frame_ = 0;
     GameOptions options_;

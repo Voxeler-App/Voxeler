@@ -139,8 +139,17 @@ private:
     void download_controls();
     void remove_dialog();
     void export_progress();
-    void import_dialog();
+    // One dialog at a time, the first that is due. The others wait, and come back after it.
+    struct Dialog {
+        const char* name;
+        void (App::*content)();
+    };
+    std::optional<Dialog> due_dialog() const;
     void dialogs();
+    void message_dialog();
+    void unsaved_dialog();
+    void import_dialog();
+    void games_dialog();
     void shortcuts();
     bool reaches(Reach reach) const;
     void run(Command command);

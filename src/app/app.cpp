@@ -252,11 +252,8 @@ bool App::frame(const gpu::TexturePtr& backbuffer, const platform::FrameInfo& wi
     guarded_ui([&] { view_panel(free.origin, free.size, info.scale); });
     if (!ImGui::GetIO().WantTextInput) guarded([&] { shortcuts(); });
     guarded_ui([&] { script_window(); });
+    guarded([&] { games_.keep_up(); });
     dialogs();
-    recovery_dialog();
-    import_dialog();
-    keys_dialog();
-    guarded_ui([&] { export_game(games_.draw(ui_)); });
     const std::string told = error_;
     update_title();
     guarded([&] { draw_view(); });

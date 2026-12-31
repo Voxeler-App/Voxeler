@@ -350,45 +350,55 @@ void App::key_marks(int last) const {
         for (const TransformKey& k : keys) draw.AddQuadFilled({at(k.frame), y - kHalf}, {at(k.frame) + kHalf, y}, {at(k.frame), y + kHalf}, {at(k.frame) - kHalf, y}, ImGui::GetColorU32(ImGuiCol_CheckMark));
 }
 
+std::optional<App::Dialog> App::due_dialog() const {
+    if (!error_.empty()) return Dialog{"Something went wrong", &App::message_dialog};
+    if (backup_.is_left_over()) return Dialog{"Unsaved work found", &App::recovery_dialog};
+    if (pending_) return Dialog{"Unsaved changes", &App::unsaved_dialog};
+    if (importing_) return Dialog{"Add file", &App::import_dialog};
+    if (choosing_keys_) return Dialog{"Shortcuts", &App::keys_dialog};
+    if (games_.is_open()) return Dialog{"For games", &App::games_dialog};
+    return std::nullopt;
+}
+
 void App::dialogs() {
-    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    if (!error_.empty()) ImGui::OpenPopup("Something went wrong");
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (ImGui::BeginPopupModal("Something went wrong", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::PushTextWrapPos(420.0f);
-        ImGui::TextUnformatted(error_.c_str());
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button("Close", {120.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            error_.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-    if (pending_ && !backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Unsaved changes");
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Save the current scene first?");
-        const auto finish = [&](bool run) {
-            const std::function<void()> action = std::move(pending_);
-            pending_ = nullptr;
-            ImGui::CloseCurrentPopup();
-            if (run) action();
-        };
-        if (ImGui::Button("Save", {110.0f, 0.0f})) {
-            if (save()) finish(true);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Don't save", {110.0f, 0.0f})) finish(true);
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", {110.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish(false);
-        ImGui::EndPopup();
+    const auto due = due_dialog();
+    if (!due) return;
+    if (!ImGui::IsPopupOpen(due->name)) ImGui::OpenPopup(due->name);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal(due->name, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    guarded_ui([&] { (this->*due->content)(); });
+    ImGui::EndPopup();
+}
+
+void App::message_dialog() {
+    ImGui::PushTextWrapPos(420.0f);
+    ImGui::TextUnformatted(error_.c_str());
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button("Close", {120.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        error_.clear();
+        ImGui::CloseCurrentPopup();
     }
 }
 
+void App::unsaved_dialog() {
+    ImGui::TextUnformatted("Save the current scene first?");
+    const auto finish = [&](bool run) {
+        const std::function<void()> action = std::exchange(pending_, nullptr);
+        ImGui::CloseCurrentPopup();
+        if (run) action();
+    };
+    if (ImGui::Button("Save", {110.0f, 0.0f})) {
+        if (save()) finish(true);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Don't save", {110.0f, 0.0f})) finish(true);
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", {110.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish(false);
+}
+
+void App::games_dialog() { export_game(games_.draw(ui_)); }
+
 void App::recovery_dialog() {
-    if (backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Unsaved work found");
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (!ImGui::BeginPopupModal("Unsaved work found", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const std::filesystem::path original = from_utf8(host_.load_setting("backup_of"));
     ImGui::TextUnformatted("Voxeler stopped before this was saved:");
     ImGui::Text("%s, %s", original.empty() ? "untitled" : to_utf8(original.filename()).c_str(), backup_.age().c_str());
@@ -401,16 +411,11 @@ void App::recovery_dialog() {
         ImGui::CloseCurrentPopup();
         guarded([&] { backup_.discard(); });
     }
-    ImGui::EndPopup();
 }
 
 void App::keys_dialog() {
-    if (choosing_keys_) ImGui::OpenPopup("Shortcuts");
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (!ImGui::BeginPopupModal("Shortcuts", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     constexpr float kColumn = 300.0f, kKeys = 130.0f;
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    choosing_keys_ = false;
     const bool waiting = keys_for_.has_value(), escape = ImGui::IsKeyPressed(ImGuiKey_Escape);
     if (waiting) take_keys();
     if (ImGui::BeginChild("commands", {std::min(3.0f * kColumn + 60.0f, screen.x * 0.9f), std::min(600.0f, screen.y * 0.75f)}) && begin_groups(kColumn)) {
@@ -442,11 +447,11 @@ void App::keys_dialog() {
     }
     ImGui::SameLine();
     if (ImGui::Button("Close", {120.0f, 0.0f}) || (escape && !waiting)) {
+        choosing_keys_ = false;
         keys_for_.reset();
         keys_note_.clear();
         ImGui::CloseCurrentPopup();
     }
-    ImGui::EndPopup();
 }
 
 void App::take_keys() {
@@ -462,9 +467,6 @@ void App::take_keys() {
 }
 
 void App::import_dialog() {
-    if (importing_ && !pending_ && !backup_.is_left_over() && error_.empty()) ImGui::OpenPopup("Add file");
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (!ImGui::BeginPopupModal("Add file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const auto finish = [&](const std::function<void(const std::filesystem::path&)>& action) {
         const std::filesystem::path path = *std::exchange(importing_, std::nullopt);
         ImGui::CloseCurrentPopup();
@@ -496,7 +498,6 @@ void App::import_dialog() {
         else if (ImGui::Button("Cancel", wide) || ImGui::IsKeyPressed(ImGuiKey_Escape)) finish([](const auto&) {});
     }
     ImGui::PopItemWidth();
-    ImGui::EndPopup();
 }
 
 bool App::reaches(Reach reach) const {

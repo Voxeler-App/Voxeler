@@ -31,12 +31,13 @@ void choices(const char* title, const std::array<std::pair<const char*, T>, N>& 
 void GameWindow::open(const Document& doc, int frame) {
     doc_ = doc;
     frame_ = frame;
-    open_ = opening_ = true;
+    open_ = true;
     asked_.reset();
     made_.reset();
 }
 
 void GameWindow::keep_up() {
+    if (!open_) return;
     if (making_.valid()) {
         if (making_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         problem_.clear();
@@ -73,12 +74,13 @@ void GameWindow::picture(UiBackend& ui, float size) {
     if (!made_) return;
     const Drawn wanted{view_, static_cast<int>(size * ImGui::GetIO().DisplayFramebufferScale.x)};
     if (drawn_ != wanted) {
+        // Before it can fail, so that this is reported once.
+        drawn_ = wanted;
         const Image image = preview_of(made_->model, made_->textures.color, view_, wanted.size, wanted.size);
         if (!texture_ || texture_->desc().size.x != wanted.size) texture_ = device_.create_texture({{wanted.size, wanted.size, 1}, gpu::Format::RGBA8});
         device_.upload_all(texture_, std::as_bytes(std::span(image.pixels)));
-        drawn_ = wanted;
     }
-    ImGui::GetWindowDrawList()->AddImage(ui.show(texture_), corner, {corner.x + size, corner.y + size});
+    if (texture_) ImGui::GetWindowDrawList()->AddImage(ui.show(texture_), corner, {corner.x + size, corner.y + size});
 }
 
 void GameWindow::settings() {
@@ -115,12 +117,6 @@ void GameWindow::results() {
 }
 
 GameWindow::Save GameWindow::draw(UiBackend& ui) {
-    if (opening_) ImGui::OpenPopup("For games");
-    opening_ = false;
-    if (!open_) return Save::None;
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (!ImGui::BeginPopupModal("For games", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return Save::None;
-    keep_up();
     Save save = Save::None;
     ImGui::BeginGroup();
     picture(ui, kPicture);
@@ -147,7 +143,6 @@ GameWindow::Save GameWindow::draw(UiBackend& ui) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndChild();
-    ImGui::EndPopup();
     return save;
 }
 
