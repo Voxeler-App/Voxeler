@@ -589,6 +589,8 @@ TEST_CASE("camera slots") {
     CHECK(back->field_of_view == doctest::Approx(38.0f));
     CHECK(back->projection == Projection::Isometric);
     CHECK_FALSE(camera_from({{"_mode", "pers"}, {"_radius", "0"}}));
+    const Camera closest = zoomed_at(c, c.target, 0.0f);
+    CHECK(camera_from(with_camera({}, closest))->distance == closest.distance);
     CHECK(with_camera({{"_other", "kept"}}, c).at("_other") == "kept");
     CHECK_THROWS_AS(camera_from({{"_radius", "40"}, {"_focus", "a b c"}}), VoxFormatError);
 }
@@ -608,6 +610,42 @@ TEST_CASE("rays cross a long scene to its end") {
             s.model.set({length - 1, 1, 1}, 2);
             CHECK(center_light(s, 8, 4, 1).x == doctest::Approx(1.0f));
         }
+}
+
+TEST_CASE("a parallel camera sees all of a long scene") {
+    Scene s = white_cube({.kind = MaterialKind::Emissive});
+    s.settings.sky_intensity = 0.0f;
+    const Vec3i size{9000, 8, 8};
+    s.model = with_box(VoxelModel(size), {8990, 0, 0}, {8999, 7, 7}, 1);
+    // Along the scene, with the target at its far end and all voxels at the near one.
+    s.camera = {{0.0f, 4.0f, 4.0f}, 0.0f, 0.0f, 60.0f, 5.0f, Projection::Orthographic};
+    const auto shown = [&](Vec3f target) {
+        s.camera.target = target;
+        return center_light(s, 16, 4, 1).x > 0.5f;
+    };
+    CHECK(shown({0.0f, 4.0f, 4.0f}));
+    CHECK(shown({9000.0f, 4.0f, 4.0f}));
+    s.camera.target = {0.0f, 4.0f, 4.0f};
+    const CameraFrame f = camera_frame(s.camera, 1.0f, reach_of(s.camera, {}, to_float(size)));
+    CHECK(f.eye.x > 9000.0f);
+    CHECK(dot(s.camera.target - f.eye, f.forward) == doctest::Approx(f.distance));
+    const auto hit = raycast(s.model, camera_ray(f, 0.0f, 0.0f));
+    REQUIRE(hit);
+    CHECK(hit->cell.x == 8999);
+
+    const auto drawn = [&](const ModelPtr& edited, const BrickMap& around) {
+        Renderer& r = renderer();
+        r.set_palette(s.palette);
+        r.set_model(edited, nullptr);
+        r.set_surroundings(around);
+        const auto target = device().create_texture({{32, 32, 1}, gpu::Format::RGBA8, false, true});
+        r.draw_edit_view(target, s.camera, {edited ? Box{{}, size} : Box{}, {}}, {.show_walls = false, .show_ground = false, .show_edges = false});
+        return device().read_back(target);
+    };
+    const BrickMap nothing = brickmap_of_instances({}, {});
+    const auto empty = drawn(nullptr, nothing);
+    CHECK(drawn(std::make_shared<VoxelModel>(s.model), nothing) != empty);
+    CHECK(drawn(nullptr, brickmap_of_model(s.model)) != empty);
 }
 
 TEST_CASE("objects around the edited one are drawn as part of the same scene") {

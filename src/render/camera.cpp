@@ -13,7 +13,7 @@ constexpr std::array<const char*, 4> kModes{"pers", "orth", "iso", "pano"};
 
 }  // namespace
 
-CameraFrame camera_frame(const Camera& c, float aspect) {
+CameraFrame camera_frame(const Camera& c, float aspect, float reach) {
     const bool isometric = c.projection == Projection::Isometric, parallel = isometric || c.projection == Projection::Orthographic;
     const float pitch = isometric ? std::asin(1.0f / std::sqrt(3.0f)) : c.pitch;
     const float yaw = isometric ? (std::floor(c.yaw / (kPi / 2.0f)) + 0.5f) * kPi / 2.0f : c.yaw;
@@ -22,16 +22,17 @@ CameraFrame camera_frame(const Camera& c, float aspect) {
     const Vec3f right{-std::sin(yaw), std::cos(yaw), 0.0f};
     const Vec3f up = cross(right, forward);
     const float extent = parallel ? half * c.distance : half;
-    // A parallel eye sits far back so it never starts inside the scene.
-    const float back = parallel ? c.distance + 4096.0f : c.distance;
-    return {c.target - forward * back, right * (extent * aspect), up * extent, forward, parallel};
+    const float back = parallel ? c.distance + std::max(reach, 4096.0f) : c.distance;
+    return {c.target - forward * back, right * (extent * aspect), up * extent, forward, back, parallel};
 }
+
+float reach_of(const Camera& c, Vec3f low, Vec3f high) { return length((low + high) * 0.5f - c.target) + length(high - low) * 0.5f; }
 
 CameraFrame panorama_frame(const Camera& c) {
     Camera view = c;
     view.projection = Projection::Perspective;
     const Vec3f eye = camera_frame(view, 1.0f).eye;
-    return {eye, {-std::sin(c.yaw), std::cos(c.yaw), 0.0f}, {0.0f, 0.0f, 1.0f}, {-std::cos(c.yaw), -std::sin(c.yaw), 0.0f}, false};
+    return {eye, {-std::sin(c.yaw), std::cos(c.yaw), 0.0f}, {0.0f, 0.0f, 1.0f}, {-std::cos(c.yaw), -std::sin(c.yaw), 0.0f}, c.distance, false};
 }
 
 Ray camera_ray(const CameraFrame& f, float x, float y) {
@@ -94,7 +95,7 @@ Camera flown(const Camera& c, Vec3f step) {
 std::optional<Camera> camera_from(const Dict& d) {
     Camera c;
     c.distance = number_or(d, "_radius", 0.0f);
-    if (c.distance <= 1.0f) return std::nullopt;
+    if (c.distance <= 0.0f) return std::nullopt;
     const auto triple = [&](const char* key) {
         Vec3f v;
         const auto it = d.find(key);

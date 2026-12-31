@@ -197,6 +197,7 @@ private:
     ImVec2 to_view(ImVec2 screen) const;
     ImVec2 to_screen(const ScreenPoint& p) const;
     void frame_view();
+    std::optional<Box> scene_box() const;
     void frame_object();
     std::optional<Camera> stored_view(int slot) const;
     void store_view(int slot);
@@ -299,6 +300,8 @@ private:
 
     Camera camera_;
     CameraFrame view_;
+    std::optional<Box> scene_box_;  // of the revision below
+    int scene_box_for_ = -1;
     ImVec2 view_origin_{}, view_size_{};
     gpu::TexturePtr view_texture_;
     EditViewOptions view_options_;

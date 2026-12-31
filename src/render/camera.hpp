@@ -26,11 +26,14 @@ struct Camera {
 
 struct CameraFrame {
     Vec3f eye, right, up, forward;  // right and up reach the image edge
+    float distance = 0.0f;          // from the eye to the target
     bool orthographic = false;
 };
 
 // Panoramas need rays in every direction, so here they count as perspective. The path tracer handles them.
-CameraFrame camera_frame(const Camera& camera, float aspect);
+// The eye of a parallel camera is behind everything within reach of the target.
+CameraFrame camera_frame(const Camera& camera, float aspect, float reach = 0.0f);
+float reach_of(const Camera& camera, Vec3f low, Vec3f high);  // from the target to the far end of a box
 CameraFrame panorama_frame(const Camera& camera);
 // Screen position in -1..1, y up.
 Ray camera_ray(const CameraFrame& frame, float x, float y);

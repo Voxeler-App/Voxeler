@@ -255,8 +255,10 @@ void Renderer::set_sky_image(const SkyImage& image) {
 
 void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camera, const Placement& placement, const EditViewOptions& options) {
     const Vec3i size = target->desc().size;
-    const CameraFrame f = camera_frame(camera, static_cast<float>(size.x) / static_cast<float>(size.y));
     const Vec3f low = to_float(placement.bounds.lo), box = to_float(placement.bounds.hi - placement.bounds.lo);
+    const Vec3f around = to_float(surroundings_.origin);
+    const float reach = std::max(reach_of(camera, low, low + box), reach_of(camera, around, around + to_float(surroundings_.bricks * kBrickSize)));
+    const CameraFrame f = camera_frame(camera, static_cast<float>(size.x) / static_cast<float>(size.y), reach);
     const Rotation back = placement.rotation.transposed();
     EditUniforms u{vec4(f.eye - low, f.orthographic ? 1.0f : 0.0f), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
                    {static_cast<float>(size.x), static_cast<float>(size.y), 0.0f, 0.0f},
@@ -264,7 +266,7 @@ void Renderer::draw_edit_view(const gpu::TexturePtr& target, const Camera& camer
                    {model_.bricks.x, model_.bricks.y, model_.bricks.z, 0},
                    vec4(box, options.show_walls ? 1.0f : 0.0f), vec4(options.background, options.show_edges ? 1.0f : 0.0f),
                    {surroundings_.bricks.x, surroundings_.bricks.y, surroundings_.bricks.z, 0},
-                   vec4(low - to_float(surroundings_.origin), options.fade_surroundings), vec4(low, options.show_ground ? 1.0f : 0.0f), {}};
+                   vec4(low - around, options.fade_surroundings), vec4(low, options.show_ground ? 1.0f : 0.0f), {}};
     if (options.plane) u.sheet = {static_cast<float>(options.plane->axis), static_cast<float>(options.plane->at) - low[options.plane->axis], 0.0f, 1.0f};
     for (size_t i = 0; i < 3; ++i) {
         const Vec3f row = to_float(back.rows[i]);
@@ -289,9 +291,9 @@ const gpu::TexturePtr& Renderer::target_in(gpu::TexturePtr& place, Vec3i size) {
 TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camera, const RenderSettings& s) const {
     const float width = static_cast<float>(picture.size_.x), height = static_cast<float>(picture.size_.y);
     const bool panorama = camera.projection == Projection::Panorama;
-    const CameraFrame f = panorama ? panorama_frame(camera) : camera_frame(camera, width / height);
-    const float focus = f.orthographic ? camera.distance + 4096.0f : camera.distance;
-    const Vec3f extent = to_float(scene_.bricks * kBrickSize), eye = f.eye - to_float(scene_.origin);
+    const Vec3f extent = to_float(scene_.bricks * kBrickSize), low = to_float(scene_.origin);
+    const CameraFrame f = panorama ? panorama_frame(camera) : camera_frame(camera, width / height, reach_of(camera, low, low + extent));
+    const Vec3f eye = f.eye - low;
     const float scene_size = length(extent);
     const float gap = std::max(dot(extent * 0.5f - eye, f.forward) - scene_size * 0.5f, 0.0f);
 
@@ -306,7 +308,7 @@ TraceUniforms Renderer::uniforms_for(const Picture& picture, const Camera& camer
     if (s.sky == SkyKind::Image && !image) sky.sky = SkyKind::Uniform;
     const float backdrop = s.backdrop == Backdrop::Sky ? 0.0f : (s.backdrop == Backdrop::Color ? 1.0f : 2.0f);
     return {vec4(eye, panorama ? 2.0f : (f.orthographic ? 1.0f : 0.0f)), vec4(f.right, 0.0f), vec4(f.up, 0.0f), vec4(f.forward, 0.0f),
-            {width, height, s.aperture, focus},
+            {width, height, s.aperture, f.distance},
             {scene_.bricks.x, scene_.bricks.y, scene_.bricks.z, s.bounces},
             {0, emitter_count_, image || air ? 1 : 0, s.ground ? 1 : 0},
             vec4(toward, std::cos(sun_radius(s))),

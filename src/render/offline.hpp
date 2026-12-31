@@ -30,7 +30,6 @@ struct OfflineScene {
     OfflineShot shot;
     RenderSettings settings;
     CameraFrame view;
-    float focus = 0.0f;
     std::vector<OfflinePart> parts;
     Vec3f center;
     float size = 0.0f;          // corner to corner

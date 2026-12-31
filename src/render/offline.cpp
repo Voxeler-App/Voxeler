@@ -117,7 +117,7 @@ std::string json_of(const OfflineScene& scene) {
     j.vector("center", scene.center).number("size", scene.size);
     j.open("camera", '{').word("kind", c.projection == Projection::Panorama ? "panorama" : (scene.view.orthographic ? "parallel" : "perspective"));
     j.vector("eye", scene.view.eye).vector("right", scene.view.right).vector("up", scene.view.up).vector("forward", scene.view.forward);
-    j.number("lens", s.aperture).number("focus", scene.focus).number("blades", s.blades).number("blade_turn", s.blade_rotation * 2.0f * std::numbers::pi_v<float>).close('}');
+    j.number("lens", s.aperture).number("focus", scene.view.distance).number("blades", s.blades).number("blade_turn", s.blade_rotation * 2.0f * std::numbers::pi_v<float>).close('}');
     if (s.sun_intensity > 0.0f) j.open("sun", '{').vector("toward", sun_direction(s)).vector("light", sunlight_of(s)).number("radius", sun_radius(s)).close('}');
     j.open("sky", '{');
     if (scene.sky) j.word("image", "sky.hdr");
@@ -153,18 +153,16 @@ std::vector<float> read_floats(const std::filesystem::path& path, size_t count) 
 OfflineScene offline_scene(const Document& doc, int frame, const OfflineShot& shot, const RenderSettings& settings, const std::optional<SkyImage>& sky) {
     const BrickMap map = brickmap_of_instances(doc, flatten(doc, frame));
     const Vec3f extent = to_float(map.bricks * kBrickSize), low = to_float(map.origin);
-    OfflineScene out{shot, settings, {}, 0.0f, parts_of(map, doc.palette, *doc.materials), low + extent * 0.5f, length(extent), low.z, std::nullopt};
+    OfflineScene out{shot, settings, {}, parts_of(map, doc.palette, *doc.materials), low + extent * 0.5f, length(extent), low.z, std::nullopt};
     if (settings.sky == SkyKind::Image && !sky) out.settings.sky = SkyKind::Uniform;
     if (settings.sky == SkyKind::Atmosphere) out.sky = laid_out(sky_of(atmosphere_of(settings)), sky_turn(settings), sky_scale(settings));
     if (settings.sky == SkyKind::Image && sky) out.sky = laid_out(*sky, sky_turn(settings), sky_scale(settings));
     const float aspect = static_cast<float>(shot.width) / static_cast<float>(shot.height);
     out.view = shot.camera.projection == Projection::Panorama ? panorama_frame(shot.camera) : camera_frame(shot.camera, aspect);
-    out.focus = shot.camera.distance;
     if (out.view.orthographic) {
         // Far enough back to see everything, and no further, to keep numbers precise.
-        const float back = length(out.center - shot.camera.target) + out.size;
-        out.view.eye = shot.camera.target - out.view.forward * back;
-        out.focus = back;
+        out.view.distance = length(out.center - shot.camera.target) + out.size;
+        out.view.eye = shot.camera.target - out.view.forward * out.view.distance;
     }
     return out;
 }

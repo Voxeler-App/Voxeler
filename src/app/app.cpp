@@ -162,11 +162,15 @@ void App::update_title() {
     host_.set_title(title);
 }
 
-void App::frame_view() {
+std::optional<Box> App::scene_box() const {
     const Document& doc = editor_.document();
     std::optional<Box> all;
     for (const Instance& i : flatten(doc, editor_.frame())) all = joined(all, instance_bounds(doc, i));
-    if (all) camera_ = framed(camera_, to_float(all->lo), to_float(all->hi));
+    return all;
+}
+
+void App::frame_view() {
+    if (const auto all = scene_box()) camera_ = framed(camera_, to_float(all->lo), to_float(all->hi));
 }
 
 void App::frame_object() {
@@ -436,7 +440,8 @@ void App::view_panel(ImVec2 origin, ImVec2 size, float scale) {
     view_size_ = size;
     const Vec3i pixels{static_cast<int>(size.x * scale), static_cast<int>(size.y * scale), 1};
     if (!view_texture_ || view_texture_->desc().size != pixels) view_texture_ = device_.create_texture({pixels, gpu::Format::RGBA8, false, true});
-    view_ = camera_frame(camera_, size.x / size.y);
+    if (std::exchange(scene_box_for_, editor_.revision()) != editor_.revision()) scene_box_ = scene_box();
+    view_ = camera_frame(camera_, size.x / size.y, scene_box_ ? reach_of(camera_, to_float(scene_box_->lo), to_float(scene_box_->hi)) : 0.0f);
 
     ImGui::SetNextWindowPos(view_origin_);
     ImGui::SetNextWindowSize(view_size_);
