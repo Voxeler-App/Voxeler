@@ -14,6 +14,7 @@
 #include "core/tags.hpp"
 #include "core/vox_io.hpp"
 #include "format/vxlr_io.hpp"
+#include "gif_reader.hpp"
 #include "mcp/framing.hpp"
 #include "mcp/scene_file.hpp"
 #include "mcp/schema.hpp"
@@ -883,9 +884,21 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         CHECK(d.failure("export_turntable", with({{"path", "turn.mp4"}})).find("cannot write videos") != std::string::npos);
 #endif
     }
+    SUBCASE("as a GIF") {
+        d.call("export_turntable", with({{"path", "turn.gif"}, {"pictures", 6}, {"width", 65}}));
+        CHECK(ended().at("file").text() == (d.folder.path / "turn.gif").string());
+        const ReadGif gif = GifReader(read_file(d.folder.path / "turn.gif")).read();
+        CHECK(gif.width == 65);
+        CHECK(gif.pictures.size() == 6);
+        CHECK(gif.delays == std::vector{3, 4, 3, 3, 4, 3});
+        CHECK(gif.pictures[0] != gif.pictures[1]);
+        d.call("export_turntable", with({{"path", "half.gif"}, {"pictures", 1000}}));
+        d.call("stop_turntable");
+        CHECK(std::distance(fs::directory_iterator(d.folder.path), {}) == 1);
+    }
     SUBCASE("what cannot be made is refused at once") {
         CHECK(d.failure("export_turntable", with({{"path", "../turn"}})).find("may be used") != std::string::npos);
-        CHECK(d.failure("export_turntable", with({{"path", "turn.gif"}})).find("must end in .mp4") != std::string::npos);
+        CHECK(d.failure("export_turntable", with({{"path", "turn.webp"}})).find("must end in .mp4 or .gif") != std::string::npos);
         CHECK(d.failure("export_turntable", with({{"path", "missing/turn"}})).find("missing") != std::string::npos);
         put(d.folder.path / "file", "x");
         CHECK(d.failure("export_turntable", with({{"path", "file"}})).find("is a file") != std::string::npos);

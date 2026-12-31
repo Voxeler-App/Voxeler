@@ -101,7 +101,7 @@ There are no loops, so every script ends. One that would take too long on a larg
 On the Render page, choose what to make at the top: one image, a turntable, the animation, or a sprite sheet. Then quality, size and
 save. The four looks set the light, "Move sun" lets you drag it in the view, and the folded sections below hold everything else.
 
-"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video (macOS only so far), or numbered images. An animation plays meanwhile, unless you switch that off.
+"Preview" turns the view the way the turntable will be saved. It becomes an MP4 video (macOS only so far), a GIF, or numbered images. Keep a GIF small, as its file grows fast. An animation plays meanwhile, unless you switch that off.
 
 ## Materials and renderers
 
@@ -170,7 +170,7 @@ Other assistants take the same in their settings, with full paths:
     {"mcpServers": {"voxeler": {"command": "/path/to/build/voxeler_mcp", "args": ["/Users/me/models"]}}}
 
 - It makes, opens and saves `.vxlr` scenes, imports and exports `.vox` files, edits voxels, objects, colors and materials, animates them with keys, runs scripts, undoes, sets the light, takes pictures and exports. Pictures can go to `.png` files.
-- It films a scene from all around, as an `.mp4` (macOS only so far) or numbered `.png` files. That goes on in the background and can be stopped.
+- It films a scene from all around, as an `.mp4` (macOS only so far), a `.gif` or numbered `.png` files. That goes on in the background and can be stopped.
 - It reads and writes only inside these folders. It replaces a file only when the scene came from it or was saved to it, or when the call says `overwrite`.
 - It opens no port and never goes online. What the assistant reads, pictures included, goes wherever that assistant sends it.
 - Scenes are gone when it stops, except what was saved.

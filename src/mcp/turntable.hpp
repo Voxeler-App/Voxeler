@@ -10,7 +10,7 @@
 namespace vxl::mcp {
 
 struct TurntableOrder {
-    std::filesystem::path place;  // an .mp4 file, or a folder for numbered .png files
+    std::filesystem::path place;  // an .mp4 or .gif file, or a folder for numbered .png files
     Shot first;                   // the others are turned further, once around
     std::vector<int> frames;      // of the animation, one for each picture
     bool overwrite = false;

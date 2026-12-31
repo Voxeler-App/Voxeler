@@ -112,7 +112,9 @@ private:
     std::string shown_sky_;  // or tried to
     Output output_ = Output::Image;
     int turntable_images_ = 4 * platform::kVideoRate;
-    bool turntable_video_ = true, play_in_turntable_ = true;
+    enum class TurntableFile { Video, Gif, Images };
+    TurntableFile turntable_file_ = TurntableFile::Video;
+    bool play_in_turntable_ = true;
     bool turning_ = false;
     double turned_ = 0.0;   // turns
     bool moving_sun_ = false;

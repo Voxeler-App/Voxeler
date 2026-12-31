@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <set>
@@ -12,6 +13,7 @@
 #include "core/edges.hpp"
 #include "core/edit_ops.hpp"
 #include "core/errors.hpp"
+#include "core/gif.hpp"
 #include "core/history.hpp"
 #include "core/import.hpp"
 #include "core/material.hpp"
@@ -29,6 +31,7 @@
 #include "format/parallel.hpp"
 #include "format/scene_io.hpp"
 #include "format/vxlr_io.hpp"
+#include "gif_reader.hpp"
 #include "random_model.hpp"
 
 using namespace vxl;
@@ -657,6 +660,94 @@ TEST_CASE("a video plays an animation over and over") {
     const Document longest = with_transform_key(still, 2, kMaxFrame);
     CHECK(in_whole_loops(longest, 2, 30) == (int64_t{kMaxFrame} + 1) * 30 / 8);
     CHECK(frame_at(longest, 3932163, 30) == kMaxFrame);
+}
+
+namespace {
+
+ReadGif gif_of(int width, int height, int rate, bool see_through, const std::vector<std::vector<Rgba>>& pictures) {
+    GifEncoder gif(width, height, rate, see_through);
+    std::vector<std::byte> bytes = gif.begin();
+    for (const auto& p : pictures) std::ranges::copy(gif.add(p), std::back_inserter(bytes));
+    std::ranges::copy(GifEncoder::end(), std::back_inserter(bytes));
+    return GifReader(bytes).read();
+}
+
+double difference(const std::vector<Rgba>& a, const std::vector<Rgba>& b) {
+    double sum = 0.0;
+    for (size_t i = 0; i < a.size(); ++i) sum += std::abs(a[i].r - b[i].r) + std::abs(a[i].g - b[i].g) + std::abs(a[i].b - b[i].b);
+    return sum / static_cast<double>(3 * a.size());
+}
+
+}  // namespace
+
+TEST_CASE("a GIF with few colors is exact, however long its codes get") {
+    std::mt19937 random(7);
+    for (const int width : {1, 2, 3, 100, 253, 254, 255, 256, 257, 511, 765, 766, 767, 768, 1789, 1790, 1791, 1792, 3837, 3838, 3839, 3840, 3841, 9000}) {
+        for (const unsigned colors : {1u, 2u, 200u}) {
+            std::vector<Rgba> picture;
+            for (int i = 0; i < width * 3; ++i) {
+                const auto c = static_cast<uint8_t>(random() % colors);
+                picture.push_back({c, static_cast<uint8_t>(c / 2), 9, 255});
+            }
+            const ReadGif gif = gif_of(width, 3, 30, false, {picture});
+            CHECK(gif.width == width);
+            CHECK(gif.height == 3);
+            REQUIRE(gif.pictures.size() == 1);
+            CHECK(gif.pictures[0] == picture);
+        }
+    }
+}
+
+TEST_CASE("a GIF keeps its time, and changes only what moves") {
+    const Rgba red{200, 0, 0, 255}, blue{0, 0, 200, 255}, almost_red{201, 1, 0, 255};
+    const std::vector<std::vector<Rgba>> pictures{{red, red}, {red, blue}, {almost_red, red}, {blue, red}};
+    const ReadGif gif = gif_of(2, 1, 30, false, pictures);
+    CHECK(gif.delays == std::vector{3, 4, 3, 3});
+    CHECK(gif.pictures == std::vector<std::vector<Rgba>>{{red, red}, {red, blue}, {red, red}, {blue, red}});
+    // Small steps add up, so they are drawn at some time.
+    std::vector<std::vector<Rgba>> slow;
+    for (int i = 0; i < 100; ++i) slow.push_back({Rgba{static_cast<uint8_t>(i), 0, 0, 255}});
+    const ReadGif faded = gif_of(1, 1, 20, false, slow);
+    for (size_t i = 0; i < slow.size(); ++i) CHECK(std::abs(faded.pictures[i][0].r - slow[i][0].r) <= 2);
+}
+
+TEST_CASE("a GIF can be see-through") {
+    const Rgba red{200, 0, 0, 255}, faint{200, 0, 0, 100}, strong{200, 0, 0, 200}, nothing{};
+    const ReadGif gif = gif_of(3, 1, 10, true, {{red, red, red}, {nothing, faint, strong}, {red, nothing, nothing}});
+    CHECK(gif.pictures == std::vector<std::vector<Rgba>>{{red, red, red}, {nothing, nothing, red}, {red, nothing, nothing}});
+}
+
+TEST_CASE("a GIF mixes the colors it has not got") {
+    constexpr int kSize = 128;
+    std::vector<Rgba> smooth;
+    for (int y = 0; y < kSize; ++y)
+        for (int x = 0; x < kSize; ++x) smooth.push_back({static_cast<uint8_t>(x * 2), static_cast<uint8_t>(y * 2), static_cast<uint8_t>(255 - x - y), 255});
+    const std::vector<Rgba> got = gif_of(kSize, kSize, 30, false, {smooth}).pictures.at(0);
+    CHECK(difference(got, smooth) < 8.0);
+    // From further away it looks the same.
+    const auto blurred = [](const std::vector<Rgba>& in) {
+        std::vector<Rgba> out;
+        for (int y = 0; y < kSize; y += 8)
+            for (int x = 0; x < kSize; x += 8) {
+                std::array<int, 3> sum{};
+                for (int i = 0; i < 64; ++i) {
+                    const Rgba c = in[static_cast<size_t>((y + i / 8) * kSize + x + i % 8)];
+                    sum[0] += c.r, sum[1] += c.g, sum[2] += c.b;
+                }
+                out.push_back({static_cast<uint8_t>(sum[0] / 64), static_cast<uint8_t>(sum[1] / 64), static_cast<uint8_t>(sum[2] / 64), 255});
+            }
+        return out;
+    };
+    CHECK(difference(blurred(got), blurred(smooth)) < 2.0);
+}
+
+TEST_CASE("a GIF refuses what it cannot hold") {
+    CHECK_THROWS_AS(GifEncoder(0, 4, 30, false), InvalidArgument);
+    CHECK_THROWS_AS(GifEncoder(4, 65536, 30, false), InvalidArgument);
+    CHECK_THROWS_AS(GifEncoder(4, 4, 0, false), InvalidArgument);
+    CHECK_THROWS_AS(GifEncoder(4, 4, 51, false), InvalidArgument);
+    GifEncoder gif(4, 4, 30, false);
+    CHECK_THROWS_AS(gif.add(std::vector<Rgba>(15)), InvalidArgument);
 }
 
 TEST_CASE("turning several objects keeps them together") {

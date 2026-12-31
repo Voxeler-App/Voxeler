@@ -9,7 +9,7 @@ set Samples = 64
 set ##width = 96
 set ##height = 64
 press Turntable
-press Images
+press PNG
 set Count = 40
 dialog wanted.png
 press Save turn...

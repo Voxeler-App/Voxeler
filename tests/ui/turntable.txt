@@ -82,7 +82,7 @@ set ##frame = 3
 press Key position
 press Render
 press Turntable
-press Images
+press PNG
 set Count = 2
 dialog played
 press Save turn...
@@ -102,3 +102,19 @@ press Play the animation
 frames 5
 press Stop##turning
 expect error no
+
+# A GIF can have any size, and no background.
+press Behind
+press Transparent
+press GIF
+set Seconds = 1
+set ##width = 65
+dialog turn.gif
+press Save turn...
+expect error no
+expect exporting yes
+missing turn.gif
+finish_export
+expect error no
+exists turn.gif
+missing turn.gif.part

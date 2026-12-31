@@ -16,7 +16,7 @@ exists render_output.png
 expect exporting no
 # Turntable images land in a new folder, and an existing one is never touched.
 press Turntable
-press Images
+press PNG
 set Count = 3
 dialog turn.png
 press Save turn...

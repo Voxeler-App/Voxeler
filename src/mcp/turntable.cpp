@@ -13,13 +13,16 @@
 namespace vxl::mcp {
 namespace {
 
-bool is_video(const std::filesystem::path& place) { return extension_of(place) == ".mp4"; }
+bool is_mp4(const std::filesystem::path& place) { return extension_of(place) == ".mp4"; }
+bool is_video(const std::filesystem::path& place) { return is_mp4(place) || extension_of(place) == ".gif"; }
+
+bool is_transparent(const Document& doc) { return render_settings_from(doc.render_objects).backdrop == Backdrop::Transparent; }
 
 double seconds_since(std::chrono::steady_clock::time_point start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 
-void check_video(const Document& doc, const Shot& shot) {
-    if (shot.width % 2 || shot.height % 2) throw InvalidArgument("a video needs an even width and height");
-    if (render_settings_from(doc.render_objects).backdrop == Backdrop::Transparent) throw InvalidArgument("the scene has a transparent background, which a video cannot have. Write pictures into a folder instead");
+void check_mp4(const Document& doc, const Shot& shot) {
+    if (shot.width % 2 || shot.height % 2) throw InvalidArgument("an .mp4 file needs an even width and height");
+    if (is_transparent(doc)) throw InvalidArgument("the scene has a transparent background, which an .mp4 file cannot have. Write a .gif or pictures into a folder instead");
 }
 
 // Also those of an unfinished video.
@@ -42,8 +45,8 @@ void make_folder(const std::filesystem::path& place) {
 
 Turntable::Turntable(const Folders& folders, Document doc, TurntableOrder order) : folders_(folders), order_(std::move(order)) {
     const bool video = is_video(order_.place);
-    if (!video && order_.place.has_extension()) throw unknown_ending(order_.place, ".mp4, or have no ending for a folder of pictures");
-    if (video) check_video(doc, order_.first);
+    if (!video && order_.place.has_extension()) throw unknown_ending(order_.place, ".mp4 or .gif, or have no ending for a folder of pictures");
+    if (is_mp4(order_.place)) check_mp4(doc, order_.first);
     if (!video && std::filesystem::exists(order_.place) && !std::filesystem::is_directory(order_.place)) throw FileError(to_utf8(order_.place) + " is a file. Name a folder");
     check_writable(files_of(order_), order_.overwrite);
     if (!video) make_folder(order_.place);
@@ -81,7 +84,7 @@ void Turntable::make_pictures(const Document& doc) {
 }
 
 void Turntable::make_video(const Document& doc) {
-    const auto video = platform::create_video(order_.place, {order_.first.width, order_.first.height, platform::kVideoRate});
+    const auto video = platform::create_video(order_.place, {order_.first.width, order_.first.height, platform::kVideoRate, is_transparent(doc)});
     go_around(doc, [&](std::span<const std::byte> rgba) { video->add(rgba); });
     check_place(order_.place);
     video->finish();

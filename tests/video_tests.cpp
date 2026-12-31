@@ -6,6 +6,7 @@
 
 #include "core/errors.hpp"
 #include "core/vox_io.hpp"
+#include "gif_reader.hpp"
 #include "platform/video.hpp"
 
 using namespace vxl;
@@ -50,6 +51,24 @@ TEST_CASE("a stopped video leaves nothing, and an older one as it was") {
     video->finish();
     CHECK(files_in(folder) == 1);
     CHECK(read_file(folder / "turn.mp4") != old);
+}
+
+TEST_CASE("a GIF behaves like a video") {
+    const auto folder = empty_folder();
+    const platform::VideoFormat odd{63, 48, 30};
+    const std::vector<std::byte> image(63 * 48 * 4, std::byte{120});
+    {
+        const auto stopped = platform::create_video(folder / "turn é.gif", odd);
+        stopped->add(image);
+    }
+    CHECK(files_in(folder) == 0);
+    const auto gif = platform::create_video(folder / "turn é.gif", odd);
+    for (int i = 0; i < 3; ++i) gif->add(image);
+    CHECK_FALSE(std::filesystem::exists(folder / "turn é.gif"));
+    gif->finish();
+    CHECK(files_in(folder) == 1);
+    CHECK(GifReader(read_file(folder / "turn é.gif")).read().pictures.size() == 3);
+    CHECK_THROWS_AS(platform::create_video(folder / "none" / "turn.gif", odd), FileError);
 }
 
 TEST_CASE("what cannot be written is refused") {

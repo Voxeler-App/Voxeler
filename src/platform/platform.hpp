@@ -84,8 +84,9 @@ public:
 };
 
 struct VideoFormat {
-    int width = 0, height = 0;  // even
+    int width = 0, height = 0;  // even for an MP4 file
     int images_per_second = 0;
+    bool see_through = false;  // only in a GIF
 };
 
 inline constexpr int kVideoRate = 30;  // of what Voxeler writes, in images per second
@@ -98,7 +99,7 @@ public:
     Video(const Video&) = delete;
     Video& operator=(const Video&) = delete;
 
-    // The next image: red, green, blue and an unused byte per pixel, top row first.
+    // The next image: red, green, blue and alpha of each pixel, top row first. An MP4 file has no alpha.
     virtual void add(std::span<const std::byte> rgba) = 0;
     virtual void finish() = 0;
 };
@@ -130,7 +131,7 @@ public:
     virtual std::filesystem::path assistant_server() = 0;
     // See start_program. A new frame follows whenever the program has news.
     virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;
-    // An MP4 file.
+    // A GIF when the name ends in .gif, else an MP4 file.
     virtual std::unique_ptr<Video> start_video(const std::filesystem::path& path, const VideoFormat& format) = 0;
 };
 

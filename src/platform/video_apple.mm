@@ -115,6 +115,6 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Video> create_video(const std::filesystem::path& path, const VideoFormat& format) { return std::make_unique<AppleVideo>(path, format); }
+std::unique_ptr<Video> create_mp4(const std::filesystem::path& path, const VideoFormat& format) { return std::make_unique<AppleVideo>(path, format); }
 
 }  // namespace vxl::platform

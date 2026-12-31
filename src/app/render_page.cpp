@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -243,17 +244,24 @@ void RenderPage::sprite_controls() {
 }
 
 void RenderPage::turntable_controls() {
-    const float half = row_width(2);
+    const float third = row_width(3);
     int seconds = std::max(1, static_cast<int>(std::lround(static_cast<double>(turntable_images_) / platform::kVideoRate)));
-    if (choice("Video", turntable_video_, {half, 0.0f})) {
-        turntable_video_ = true;
+    const auto film = [&](const char* name, TurntableFile file) {
+        if (!choice(name, turntable_file_ == file, {third, 0.0f})) return;
+        turntable_file_ = file;
         turntable_images_ = seconds * platform::kVideoRate;
-    }
+    };
+    film("Video", TurntableFile::Video);
     ImGui::SameLine();
-    if (choice("Images", !turntable_video_, {half, 0.0f})) turntable_video_ = false;
+    film("GIF", TurntableFile::Gif);
+    ImGui::SetItemTooltip("Plays on any page. Large ones make large files, so choose a small size");
+    ImGui::SameLine();
+    const bool images = choice("PNG", turntable_file_ == TurntableFile::Images, {third, 0.0f}) || turntable_file_ == TurntableFile::Images;
+    ImGui::SetItemTooltip("Numbered images in a folder");
+    if (images) turntable_file_ = TurntableFile::Images;
     row_label("Save as");
     ImGui::SetNextItemWidth(-kLabels);
-    if (!turntable_video_) ImGui::SliderInt("Count", &turntable_images_, 2, 1000, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+    if (images) ImGui::SliderInt("Count", &turntable_images_, 2, 1000, "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
     else if (ImGui::SliderInt("Seconds", &seconds, 1, 30, "%d", ImGuiSliderFlags_AlwaysClamp)) turntable_images_ = seconds * platform::kVideoRate;
     if (last_frame(editor_.document()) == 0) return;
     ImGui::Checkbox("Play the animation", &play_in_turntable_);
@@ -550,9 +558,11 @@ void RenderPage::export_image() {
 
 void RenderPage::export_turntable() {
     const bool transparent = editor_.render_settings().backdrop == Backdrop::Transparent;
-    if (turntable_video_ && transparent) throw InvalidArgument("A video cannot be transparent. Choose another backdrop, or save the turntable as images.");
-    if (turntable_video_ && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
-    const auto path = choose_target(host_, path_, turntable_video_ ? platform::FileType{"MP4 video", "mp4"} : platform::FileType{"Image folder", "png"}, "scene", "_turntable");
+    const bool video = turntable_file_ == TurntableFile::Video;
+    if (video && transparent) throw InvalidArgument("A video cannot be transparent. Choose another backdrop, or save the turntable as a GIF or images.");
+    if (video && (image_width_ % 2 || image_height_ % 2)) throw InvalidArgument("A video needs an even width and height.");
+    const std::map<TurntableFile, platform::FileType> types{{TurntableFile::Video, {"MP4 video", "mp4"}}, {TurntableFile::Gif, {"Animated GIF", "gif"}}, {TurntableFile::Images, {"Image folder", "png"}}};
+    const auto path = choose_target(host_, path_, types.at(turntable_file_), "scene", "_turntable");
     if (!path) return;
     std::vector<Shot> shots(static_cast<size_t>(turntable_shots()), {picture_camera(), editor_.frame()});
     for (size_t i = 0; i < shots.size(); ++i) {
@@ -560,7 +570,7 @@ void RenderPage::export_turntable() {
         if (turntable_plays()) shots[i].frame = frame_at(editor_.document(), static_cast<int>(i), platform::kVideoRate);
     }
     ImageOrder job{*path, image_width_, image_height_, max_samples_, std::move(shots)};
-    if (turntable_video_) job.video = host_.start_video(*path, {image_width_, image_height_, platform::kVideoRate});
+    if (turntable_file_ != TurntableFile::Images) job.video = host_.start_video(*path, {image_width_, image_height_, platform::kVideoRate, transparent});
     start_export(std::move(job));
 }
 

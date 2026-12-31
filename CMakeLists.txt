@@ -102,11 +102,11 @@ add_library(voxeler_program STATIC $<IF:$<BOOL:${WIN32}>,src/platform/program_wi
 target_link_libraries(voxeler_program PUBLIC voxeler_core PRIVATE voxeler_options)
 
 if(APPLE)
-  add_library(voxeler_video STATIC src/platform/video_apple.mm)
+  add_library(voxeler_video STATIC src/platform/video.cpp src/platform/video_apple.mm)
   set_source_files_properties(src/platform/video_apple.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   target_link_libraries(voxeler_video PRIVATE "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
 else()
-  add_library(voxeler_video STATIC src/platform/video_missing.cpp)
+  add_library(voxeler_video STATIC src/platform/video.cpp src/platform/video_missing.cpp)
 endif()
 target_link_libraries(voxeler_video PUBLIC voxeler_core PRIVATE voxeler_options)
 
