@@ -94,7 +94,7 @@ on the whole object, or once per animation frame.
 | Texture | `noise` and `fbm` (-1 to 1), `cells` (distance to scattered points), `random` (0 to 1) |
 | Neighbors | `voxel(x, y, z)` |
 
-There are no loops, so every script ends.
+There are no loops, so every script ends. One that would take too long on a large object is refused: select a part of it.
 
 ## Pictures
 
