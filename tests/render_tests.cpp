@@ -1134,15 +1134,13 @@ TEST_CASE("every kind of computer gets the same versions of Cycles and LuxCore")
     const auto versions_in = [](std::string_view list) {
         std::vector<std::string> out;
         for (const RendererPart& part : parts_in(list)) {
-            std::istringstream lines(part.files);
-            for (std::string name, bytes, checksum, address; lines >> name >> bytes >> checksum >> address;) {
-                CAPTURE(address);
-                CHECK(std::stoull(bytes) > 0);
-                CHECK(checksum.size() == 64);
-                CHECK(checksum.find_first_not_of("0123456789abcdef") == std::string::npos);
-                CHECK(address.starts_with("https://"));
-                const std::string file = address.substr(address.rfind('/') + 1);
-                out.push_back(name + " " + file.substr(0, file.find('-', file.find('-') + 1)));
+            for (const RendererFile& file : files_in(part)) {
+                CAPTURE(file.address);
+                CHECK(file.bytes > 0);
+                CHECK(file.checksum.size() == 64);
+                CHECK(file.checksum.find_first_not_of("0123456789abcdef") == std::string::npos);
+                CHECK(file.address.starts_with("https://"));
+                out.push_back(part.name + " " + file.name().substr(0, file.name().find('-', file.name().find('-') + 1)));
             }
         }
         return out;

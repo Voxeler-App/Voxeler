@@ -17,9 +17,19 @@ struct RendererPart {
     std::string files;   // which ones exactly, so that another version is noticed
 };
 inline constexpr const char* kPythonPart = "python";  // needed by all others
+inline constexpr const char* kFilesList = "files.txt";  // in the folder of a part, tells which version it is
+
+struct RendererFile {
+    uint64_t bytes = 0;
+    std::string checksum;  // SHA-256
+    std::string address;
+
+    std::string name() const { return address.substr(address.rfind('/') + 1); }
+};
 
 // From lines of "part size checksum address".
 std::vector<RendererPart> parts_in(std::string_view list);
+std::vector<RendererFile> files_in(const RendererPart& part);
 // Those made for this kind of computer.
 std::string_view renderer_list();
 // Of every kind of computer.

@@ -98,7 +98,7 @@ target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 target_compile_definitions(imgui PUBLIC IMGUI_ENABLE_TEST_ENGINE)
 
 add_library(voxeler_app STATIC src/app/app.cpp src/app/assistant_dialog.cpp src/app/backup.cpp src/app/files.cpp src/app/game_window.cpp src/app/live_render.cpp src/app/navigation.cpp src/app/program_run.cpp src/app/renderer_download.cpp src/app/renderer_store.cpp src/app/panels.cpp src/app/script_panel.cpp src/app/stamp_panel.cpp src/app/color_panel.cpp
-  src/app/object_list.cpp src/app/objects_panel.cpp src/app/properties_panel.cpp src/app/render_page.cpp src/app/shortcuts.cpp src/app/shown_scene.cpp src/app/icons.cpp src/app/image_export.cpp src/app/keys_dialog.cpp src/app/widgets.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
+  src/app/object_list.cpp src/app/objects_panel.cpp src/app/properties_panel.cpp src/app/render_page.cpp src/app/shortcuts.cpp src/app/shown_scene.cpp src/app/icons.cpp src/app/image_export.cpp src/app/keys_dialog.cpp src/app/widgets.cpp src/app/windows_fetch.cpp src/app/workspace.cpp src/app/ui_backend.cpp)
 target_include_directories(voxeler_app PRIVATE shaders)
 target_link_libraries(voxeler_app PUBLIC voxeler_editor imgui PRIVATE voxeler_options)
 
@@ -241,6 +241,12 @@ if(UNIX)
   target_include_directories(program_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
   add_test(NAME program COMMAND program_tests)
 endif()
+
+# The download of Windows, tested on all systems.
+add_executable(fetch_tests tests/fetch_tests.cpp)
+target_link_libraries(fetch_tests PRIVATE voxeler_app voxeler_program voxeler_options)
+target_include_directories(fetch_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+add_test(NAME fetch COMMAND fetch_tests)
 
 add_executable(video_tests tests/video_tests.cpp)
 target_link_libraries(video_tests PRIVATE voxeler_video voxeler_core voxeler_options)

@@ -23,6 +23,7 @@
 #include "core/render_settings.hpp"
 #include "core/scene.hpp"
 #include "core/script.hpp"
+#include "core/sha256.hpp"
 #include "core/sky_file.hpp"
 #include "core/stamp.hpp"
 #include "core/tags.hpp"
@@ -1402,4 +1403,25 @@ TEST_CASE("drawings lie on faces without mirroring") {
             if (axis != 2) CHECK(r * Vec3i{0, 1, 0} == Vec3i{0, 0, 1});
         }
     CHECK_THROWS_AS(turn_onto_face({1, 1, 0}), InvalidArgument);
+}
+
+TEST_CASE("checksums are those of the standard") {
+    const auto sum = [](std::string_view text, size_t step) {
+        Sha256 out;
+        for (size_t i = 0; i < text.size(); i += step) out.add(std::as_bytes(std::span(text.substr(i, step))));
+        return out.finish();
+    };
+    CHECK(sum("", 1) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(sum("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(sum("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 5) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    CHECK(sum(std::string(1000000, 'a'), 977) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "voxeler_sum_test";
+    write_text(file, "abc");
+    StopFlag stop = false;
+    CHECK(sha256_of(file, stop) == sum("abc", 1));
+    stop = true;
+    CHECK_THROWS_AS(sha256_of(file, stop), Stopped);
+    std::filesystem::remove(file);
+    stop = false;
+    CHECK_THROWS_AS(sha256_of(file, stop), FileError);
 }

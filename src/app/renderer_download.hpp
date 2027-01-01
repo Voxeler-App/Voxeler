@@ -3,7 +3,11 @@
 #include <memory>
 #include <vector>
 
+#ifdef _WIN32
+#include "windows_fetch.hpp"
+#else
 #include "program_run.hpp"
+#endif
 #include "render/renderer_parts.hpp"
 
 namespace vxl {
@@ -30,7 +34,11 @@ private:
     std::filesystem::path folder_;
     std::vector<RendererPart> parts_;
     size_t current_ = 0;
+#ifdef _WIN32
+    std::unique_ptr<WindowsFetch> run_;
+#else
     std::unique_ptr<ProgramRun> run_;
+#endif
 };
 
 }  // namespace vxl

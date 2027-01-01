@@ -29,6 +29,19 @@ std::vector<RendererPart> parts_in(std::string_view list) {
     return out;
 }
 
+std::vector<RendererFile> files_in(const RendererPart& part) {
+    std::vector<RendererFile> out;
+    std::istringstream lines(part.files);
+    for (std::string line; std::getline(lines, line);) {
+        std::istringstream words(line);
+        std::string name;
+        RendererFile file;
+        if (!(words >> name >> file.bytes >> file.checksum >> file.address)) throw ImportError("a line in the list of renderers is damaged: " + line);
+        out.push_back(std::move(file));
+    }
+    return out;
+}
+
 std::string_view renderer_list() {
 #if defined(__APPLE__) && defined(__aarch64__)
     return renderers_txt;
@@ -55,7 +68,7 @@ const RendererPart* renderer_part(std::string_view name) {
 std::string_view fetch_script() { return fetch_renderers_sh; }
 
 bool has_part(const std::filesystem::path& folder, const RendererPart& part) {
-    const std::filesystem::path files = folder / part.name / "files.txt";
+    const std::filesystem::path files = folder / part.name / kFilesList;
     if (!std::filesystem::exists(files)) return false;
     const std::vector<std::byte> bytes = read_file(files);
     return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == part.files;

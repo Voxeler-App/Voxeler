@@ -36,6 +36,15 @@ private:
 
 [[noreturn]] void fail(const std::string& program) { throw ProgramError("cannot start " + program + " (error " + std::to_string(GetLastError()) + ")"); }
 
+std::filesystem::path place_of(const std::string& program) {
+    const std::filesystem::path path = from_utf8(program);
+    if (path.has_parent_path()) return path;
+    std::array<wchar_t, MAX_PATH> system{};
+    const UINT length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
+    if (length == 0 || length >= system.size()) fail(program);
+    return std::filesystem::path(system.data()) / path;
+}
+
 // The inverse of how Windows programs split their command line.
 std::wstring quoted(const std::wstring& argument) {
     std::wstring out = L"\"";
@@ -69,7 +78,7 @@ public:
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdOutput = startup.hStdError = write_end.get();
         PROCESS_INFORMATION started{};
-        if (!CreateProcessW(from_utf8(name).wstring().c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &started)) fail(name);
+        if (!CreateProcessW(place_of(name).wstring().c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &started)) fail(name);
         process_ = Handle(started.hProcess);
         const Handle first_thread(started.hThread);
         AssignProcessToJobObject(job_.get(), process_.get());
