@@ -160,3 +160,7 @@ star the repository, or show what you built. All three help.
 ## License
 
 [GPL 3.0](LICENSE). What you make with Voxeler is yours. The software that comes along is listed in [`packaging/licenses`](packaging/licenses/README.md).
+
+---
+
+<p align="center"><sub>Made with the help of <a href="https://claude.com/claude-code">Claude Code</a>.</sub></p>
