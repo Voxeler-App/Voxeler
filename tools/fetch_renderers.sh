@@ -38,7 +38,7 @@ done < "$list"
 
 # Not every tar can read these.
 unpack_into() {
-  for wheel in "$work"/files/*.whl; do "$python" -E -s -B -m zipfile -e "$wheel" "$1"; done
+  for wheel in "$work"/files/*.whl; do "$python" -I -B -m zipfile -e "$wheel" "$1"; done
 }
 
 echo "@doing Unpacking"
@@ -59,7 +59,7 @@ else
 fi
 rm -rf "$work/files"
 # A signed app must not change later, so everything is compiled now.
-"$python" -E -s -m compileall -q --invalidation-mode unchecked-hash "$library"
+"$python" -I -m compileall -q --invalidation-mode unchecked-hash "$library"
 # Tells which version this is.
 awk -v part="$part" '$1 == part' "$list" > "$work/made/files.txt"
 rm -rf "$target"
