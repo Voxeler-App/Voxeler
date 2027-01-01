@@ -109,6 +109,16 @@ void show_page(const std::string& address) {
 
 void show_failure(const std::string& text) { show_problem((from_utf8(text).wstring() + kAdvice).c_str()); }
 
+std::vector<std::string> command_line() {
+    int count = 0;
+    wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!arguments) throw FileError("cannot read the command line");
+    std::vector<std::string> out;
+    for (int i = 0; i < count; ++i) out.push_back(to_utf8(arguments[i]));
+    LocalFree(arguments);
+    return out;
+}
+
 void report_crashes() { SetUnhandledExceptionFilter(tell_of_crash); }
 
 std::filesystem::path settings_folder() {

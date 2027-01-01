@@ -41,6 +41,8 @@ void show_page(const std::string& address);
 void show_failure(const std::string& text);
 // From now on, a message says so when the program crashes.
 void report_crashes();
+// What main() gets as UTF-8, where Windows gives it in the encoding of the system.
+std::vector<std::string> command_line();
 #endif
 
 // Listens to what GLFW leaves out, for as long as the program runs. `pinched` gets how much two fingers moved apart.

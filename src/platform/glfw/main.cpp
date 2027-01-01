@@ -298,7 +298,11 @@ int main(int argc, char** argv) {
             show_icon(window);
 #endif
             Desktop desktop(window);
+#ifdef _WIN32
+            if (argc > 1) desktop.open(platform::command_line().at(1));
+#else
             if (argc > 1) desktop.open(argv[1]);
+#endif
             desktop.run();
             result = 0;
         } catch (const std::exception& e) {

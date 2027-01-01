@@ -39,11 +39,11 @@ The window of the macOS disk image is in `packaging/disk`: the folder and the ar
 ## Releases
 
 GitHub builds and tests every change on all three systems, on Windows without the tests that draw. A tag such as `v0.1.0` also prepares a draft with the files, which is then published by hand.
-The web page finds the newest release by itself, as long as its files keep their names. To make them by hand, all from a Mac with Docker and mingw-w64:
+The web page finds the newest release by itself, as long as its files keep their names. To make them by hand, all from a Mac with Docker, mingw-w64 and makensis:
 
     cmake --build build --target release             # macOS
     tools/release_linux.sh <file.tar.gz>
-    tools/release_windows.sh <build dir> <file.zip>
+    tools/release_windows.sh <build dir> <setup.exe> <file.zip>
 
 The disk image that GitHub makes is not signed. The one for a release is made on a Mac with the certificate, whose SHA-1 is shown by `security find-identity -v -p codesigning`:
 
