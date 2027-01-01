@@ -38,6 +38,8 @@ const std::vector<RendererPart>& renderer_parts();
 const RendererPart* renderer_part(std::string_view name);
 std::string_view fetch_script();
 
+// The Python among the parts in `renderers`.
+std::filesystem::path python_in(const std::filesystem::path& renderers);
 // Whether `folder` has exactly this version of the part.
 bool has_part(const std::filesystem::path& folder, const RendererPart& part);
 

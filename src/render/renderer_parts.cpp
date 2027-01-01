@@ -47,6 +47,8 @@ std::string_view renderer_list() {
     return renderers_txt;
 #elif defined(__linux__) && defined(__x86_64__)
     return renderers_linux_txt;
+#elif defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+    return renderers_windows_txt;
 #else
     return {};
 #endif
@@ -66,6 +68,14 @@ const RendererPart* renderer_part(std::string_view name) {
 }
 
 std::string_view fetch_script() { return fetch_renderers_sh; }
+
+std::filesystem::path python_in(const std::filesystem::path& renderers) {
+#ifdef _WIN32
+    return renderers / kPythonPart / "python.exe";
+#else
+    return renderers / kPythonPart / "bin/python3";
+#endif
+}
 
 bool has_part(const std::filesystem::path& folder, const RendererPart& part) {
     const std::filesystem::path files = folder / part.name / kFilesList;

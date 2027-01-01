@@ -129,7 +129,7 @@ public:
         return server;
 #endif
     }
-    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
+    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments, const std::filesystem::path& folder) override { return platform::start_program(arguments, folder, glfwPostEmptyEvent); }
     std::unique_ptr<platform::Video> start_video(const std::filesystem::path& path, const platform::VideoFormat& format) override { return platform::create_video(path, format); }
 
 private:

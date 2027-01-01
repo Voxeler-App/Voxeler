@@ -132,7 +132,7 @@ public:
     // The program voxeler_mcp, which assistants start. Throws when it is missing.
     virtual std::filesystem::path assistant_server() = 0;
     // See start_program. A new frame follows whenever the program has news.
-    virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;
+    virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments, const std::filesystem::path& folder) = 0;
     // A GIF when the name ends in .gif, else an MP4 file.
     virtual std::unique_ptr<Video> start_video(const std::filesystem::path& path, const VideoFormat& format) = 0;
 };

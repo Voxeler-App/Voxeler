@@ -19,7 +19,7 @@ namespace vxl {
 // others need it beside them. Destroying it stops the work and leaves only a finished part.
 class WindowsFetch {
 public:
-    using Start = std::function<std::unique_ptr<platform::Program>(const std::vector<std::string>&)>;
+    using Start = std::function<std::unique_ptr<platform::Program>(const std::vector<std::string>& arguments, const std::filesystem::path& folder)>;
 
     // `start` runs on another thread.
     WindowsFetch(Start start, RendererPart part, std::filesystem::path folder);
@@ -33,15 +33,16 @@ public:
 
 private:
     void fetch();
-    void download(const RendererFile& file, const std::filesystem::path& to, uint64_t before);
-    void unpack(const std::filesystem::path& files, const std::filesystem::path& made);
+    void download(const RendererFile& file, uint64_t before);
+    void unpack();
+    // Runs in the work folder, with names from there: curl and tar lose letters that are not in the code page of the system.
     // Returns what the program said. Throws ProgramError with `complaint` when it fails.
     std::string run(const std::vector<std::string>& arguments, const std::string& complaint, const std::function<void()>& meanwhile = {});
     void move_folder(const std::filesystem::path& from, const std::filesystem::path& to);
 
     const Start start_;
     const RendererPart part_;
-    const std::filesystem::path folder_, work_folder_;
+    const std::filesystem::path folder_, work_folder_, files_, made_;
     StopFlag stop_ = false;
     std::atomic<uint64_t> got_ = 0;
     std::atomic<bool> unpacking_ = false;

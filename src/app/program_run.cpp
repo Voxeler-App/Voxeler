@@ -24,7 +24,7 @@ ProgramRun::Folder::~Folder() {
 }
 
 ProgramRun::ProgramRun(platform::Host& host, std::string name, const std::function<std::vector<std::string>(const std::filesystem::path&)>& prepare)
-    : name_(std::move(name)), program_(host.start(prepare(folder_.path()))) {
+    : name_(std::move(name)), program_(host.start(prepare(folder_.path()), {})) {
     progress_.status = "Starting";
 }
 

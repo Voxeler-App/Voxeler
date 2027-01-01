@@ -215,7 +215,7 @@ std::vector<std::string> write_job(const OfflineEngine& engine, const OfflineSce
     write_text(folder / "voxeler_scene.py", voxeler_scene_py);
     write_text(folder / "render.py", engine.script);
     // The user's own Python settings and packages stay out, and nothing is written into the app.
-    return {to_utf8(renderers / kPythonPart / "bin/python3"), "-E", "-s", "-B", to_utf8(folder / "render.py"), to_utf8(renderers / engine.part), to_utf8(folder)};
+    return {to_utf8(python_in(renderers)), "-E", "-s", "-B", to_utf8(folder / "render.py"), to_utf8(renderers / engine.part), to_utf8(folder)};
 }
 
 std::optional<OfflineProgress> progress_in(std::string_view line) {

@@ -1088,7 +1088,7 @@ TEST_CASE("other renderers get the whole scene") {
     for (const OfflineEngine& engine : offline_engines()) {
         CAPTURE(engine.name);
         const auto arguments = write_job(engine, scene, folder, "renderers");
-        CHECK(std::filesystem::path(arguments.front()) == "renderers/python/bin/python3");
+        CHECK(std::filesystem::path(arguments.front()) == python_in("renderers"));
         CHECK(arguments.back() == to_utf8(folder));
         CHECK(std::filesystem::file_size(folder / "corners.raw") == 6 * 4 * 3 * sizeof(float));
         CHECK(std::filesystem::file_size(folder / "render.py") == engine.script.size());

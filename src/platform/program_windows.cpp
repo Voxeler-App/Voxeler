@@ -60,7 +60,7 @@ std::wstring quoted(const std::wstring& argument) {
 
 class WindowsProgram final : public Program {
 public:
-    WindowsProgram(const std::vector<std::string>& arguments, std::function<void()> on_news) : on_news_(std::move(on_news)) {
+    WindowsProgram(const std::vector<std::string>& arguments, const std::filesystem::path& folder, std::function<void()> on_news) : on_news_(std::move(on_news)) {
         if (arguments.empty()) throw InvalidArgument("no program to start");
         const std::string& name = arguments.front();
         SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -78,7 +78,7 @@ public:
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdOutput = startup.hStdError = write_end.get();
         PROCESS_INFORMATION started{};
-        if (!CreateProcessW(place_of(name).wstring().c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &started)) fail(name);
+        if (!CreateProcessW(place_of(name).wstring().c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, folder.empty() ? nullptr : folder.wstring().c_str(), &startup, &started)) fail(name);
         process_ = Handle(started.hProcess);
         const Handle first_thread(started.hThread);
         AssignProcessToJobObject(job_.get(), process_.get());
@@ -136,6 +136,6 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Program> start_program(const std::vector<std::string>& arguments, std::function<void()> on_news) { return std::make_unique<WindowsProgram>(arguments, std::move(on_news)); }
+std::unique_ptr<Program> start_program(const std::vector<std::string>& arguments, const std::filesystem::path& folder, std::function<void()> on_news) { return std::make_unique<WindowsProgram>(arguments, folder, std::move(on_news)); }
 
 }  // namespace vxl::platform

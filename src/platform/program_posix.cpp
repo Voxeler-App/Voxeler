@@ -45,13 +45,14 @@ std::string reason_of(int error) {
 
 class PosixProgram final : public Program {
 public:
-    PosixProgram(std::vector<std::string> arguments, std::function<void()> on_news) : on_news_(std::move(on_news)) {
+    PosixProgram(std::vector<std::string> arguments, const std::filesystem::path& folder, std::function<void()> on_news) : on_news_(std::move(on_news)) {
         if (arguments.empty()) throw InvalidArgument("no program to start");
         const Pipe output = private_pipe();
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
         for (const int stream : {STDOUT_FILENO, STDERR_FILENO}) posix_spawn_file_actions_adddup2(&actions, output.write_end, stream);
+        if (!folder.empty()) posix_spawn_file_actions_addchdir_np(&actions, folder.c_str());
         // A group of its own, so that stopping it reaches what it started.
         posix_spawnattr_t attributes;
         posix_spawnattr_init(&attributes);
@@ -139,6 +140,6 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Program> start_program(const std::vector<std::string>& arguments, std::function<void()> on_news) { return std::make_unique<PosixProgram>(arguments, std::move(on_news)); }
+std::unique_ptr<Program> start_program(const std::vector<std::string>& arguments, const std::filesystem::path& folder, std::function<void()> on_news) { return std::make_unique<PosixProgram>(arguments, folder, std::move(on_news)); }
 
 }  // namespace vxl::platform

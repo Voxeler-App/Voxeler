@@ -245,6 +245,7 @@ endif()
 # The download of Windows, tested on all systems.
 add_executable(fetch_tests tests/fetch_tests.cpp)
 target_link_libraries(fetch_tests PRIVATE voxeler_app voxeler_program voxeler_options)
+target_compile_definitions(fetch_tests PRIVATE FETCH_SCRIPT="${CMAKE_SOURCE_DIR}/tools/fetch_renderers.sh")
 target_include_directories(fetch_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
 add_test(NAME fetch COMMAND fetch_tests)
 

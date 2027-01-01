@@ -14,6 +14,7 @@ namespace {
 
 // Both are part of Windows 10 and later.
 constexpr const char *kCurl = "curl.exe", *kTar = "tar.exe";
+constexpr const char *kFiles = "files", *kMade = "made";  // in the work folder
 constexpr std::chrono::milliseconds kPause{50};
 constexpr int kMoves = 100;
 
@@ -38,7 +39,7 @@ void drop_unused(const std::filesystem::path& made) {
 }  // namespace
 
 WindowsFetch::WindowsFetch(Start start, RendererPart part, std::filesystem::path folder)
-    : start_(std::move(start)), part_(std::move(part)), folder_(std::move(folder)), work_folder_(folder_ / (part_.name + ".part")), work_(std::async(std::launch::async, [this] { fetch(); })) {}
+    : start_(std::move(start)), part_(std::move(part)), folder_(std::move(folder)), work_folder_(folder_ / (part_.name + ".part")), files_(work_folder_ / kFiles), made_(work_folder_ / kMade), work_(std::async(std::launch::async, [this] { fetch(); })) {}
 
 WindowsFetch::~WindowsFetch() {
     stop_ = true;
@@ -60,27 +61,27 @@ OfflineProgress WindowsFetch::progress() const {
 }
 
 void WindowsFetch::fetch() {
-    const std::filesystem::path files = work_folder_ / "files", made = work_folder_ / "made";
     std::filesystem::remove_all(work_folder_);
-    std::filesystem::create_directories(files);
-    std::filesystem::create_directories(made);
+    std::filesystem::create_directories(files_);
+    std::filesystem::create_directories(made_);
     uint64_t before = 0;
     for (const RendererFile& file : files_in(part_)) {
-        download(file, files / file.name(), before);
+        download(file, before);
         before += file.bytes;
     }
     unpacking_ = true;
-    unpack(files, made);
-    write_text(made / kFilesList, part_.files);
+    unpack();
+    write_text(made_ / kFilesList, part_.files);
     std::filesystem::remove_all(folder_ / part_.name);
-    move_folder(made, folder_ / part_.name);
+    move_folder(made_, folder_ / part_.name);
     std::filesystem::remove_all(work_folder_);
 }
 
-void WindowsFetch::download(const RendererFile& file, const std::filesystem::path& to, uint64_t before) {
+void WindowsFetch::download(const RendererFile& file, uint64_t before) {
+    const std::filesystem::path to = files_ / file.name();
     const std::string complaint = "The download from " + host_of(file.address) + " failed. Check the connection and try again.";
     const std::string words = run({kCurl, "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--tlsv1.2", "--retry", "2", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "60",
-                                      "--max-filesize", std::to_string(file.bytes), "--output", to_utf8(to), file.address},
+                                      "--max-filesize", std::to_string(file.bytes), "--output", kFiles + ("/" + file.name()), file.address},
         complaint, [&] {
             std::error_code not_yet;
             const uint64_t size = std::filesystem::file_size(to, not_yet);
@@ -93,28 +94,28 @@ void WindowsFetch::download(const RendererFile& file, const std::filesystem::pat
     if (sha256_of(to, stop_) != file.checksum) throw ProgramError(file.name() + " is not the file Voxeler was tested with, so it was thrown away.");
 }
 
-void WindowsFetch::unpack(const std::filesystem::path& files, const std::filesystem::path& made) {
+void WindowsFetch::unpack() {
     const std::string complaint = "What was downloaded could not be unpacked.";
     const bool is_python = part_.name == kPythonPart;
-    std::filesystem::path library = made;
+    std::string library = kMade;
     if (is_python) {
         for (const RendererFile& file : files_in(part_))
-            if (file.name().ends_with(".tar.gz")) run({kTar, "-xzf", to_utf8(files / file.name()), "-C", to_utf8(made), "--strip-components", "1"}, complaint);
-        for (const char* name : kUnusedInPython) std::filesystem::remove_all(made / name);
-        library = made / "Lib/site-packages";
-        std::filesystem::create_directories(library);
+            if (file.name().ends_with(".tar.gz")) run({kTar, "-xzf", kFiles + ("/" + file.name()), "-C", kMade, "--strip-components", "1"}, complaint);
+        for (const char* name : kUnusedInPython) std::filesystem::remove_all(made_ / name);
+        library += "/Lib/site-packages";
+        std::filesystem::create_directories(work_folder_ / library);
     }
-    const std::string python = to_utf8((is_python ? made : folder_ / kPythonPart) / "python.exe");
+    const std::string python = to_utf8((is_python ? made_ : folder_ / kPythonPart) / "python.exe");
     for (const RendererFile& file : files_in(part_))
-        if (file.name().ends_with(".whl")) run({python, "-E", "-s", "-B", "-m", "zipfile", "-e", to_utf8(files / file.name()), to_utf8(library)}, complaint);
-    if (!is_python) drop_unused(made);
-    std::filesystem::remove_all(files);
+        if (file.name().ends_with(".whl")) run({python, "-I", "-B", "-m", "zipfile", "-e", kFiles + ("/" + file.name()), library}, complaint);
+    if (!is_python) drop_unused(made_);
+    std::filesystem::remove_all(files_);
     // The renderers start without writing anything, so they would compile everything each time.
-    run({python, "-E", "-s", "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", to_utf8(is_python ? made / "Lib" : made)}, complaint);
+    run({python, "-I", "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", is_python ? kMade + std::string("/Lib") : kMade}, complaint);
 }
 
 std::string WindowsFetch::run(const std::vector<std::string>& arguments, const std::string& complaint, const std::function<void()>& meanwhile) {
-    const std::unique_ptr<platform::Program> program = start_(arguments);
+    const std::unique_ptr<platform::Program> program = start_(arguments, work_folder_);
     std::string words;
     for (;;) {
         go_on_unless(stop_);

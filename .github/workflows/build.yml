@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       renderers:
-        description: Also download the real renderers on Windows, 500 MB
+        description: Also download the other renderers on Linux and Windows, and make a picture with each
         type: boolean
         default: false
 
@@ -52,6 +52,8 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
       - run: cmake --build build
       - run: ctest --test-dir build -j4 --output-on-failure
+      - if: ${{ inputs.renderers }}
+        run: build/fetch_tests --no-skip --test-case="the real files*"
       # In a container with an older system, so that the programs also run on those.
       - run: tools/release_linux.sh Voxeler-linux-x64.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

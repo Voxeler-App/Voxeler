@@ -26,7 +26,7 @@ constexpr std::chrono::seconds kLongestTry{15};
 std::optional<std::string> problem_with_vulkan() {
     std::wstring file(32768, L'\0');
     file.resize(GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size())));
-    const auto attempt = start_program({to_utf8(file), std::string(kTryVulkan)}, {});
+    const auto attempt = start_program({to_utf8(file), std::string(kTryVulkan)}, {}, {});
     const auto end = std::chrono::steady_clock::now() + kLongestTry;
     while (!attempt->exit_code() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const std::optional<int> code = attempt->exit_code();

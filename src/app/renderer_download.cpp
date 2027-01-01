@@ -28,7 +28,7 @@ RendererDownload::~RendererDownload() {
 
 void RendererDownload::start() {
 #ifdef _WIN32
-    run_ = std::make_unique<WindowsFetch>([&host = host_](const std::vector<std::string>& arguments) { return host.start(arguments); }, parts_[current_], folder_);
+    run_ = std::make_unique<WindowsFetch>([&host = host_](const std::vector<std::string>& arguments, const std::filesystem::path& folder) { return host.start(arguments, folder); }, parts_[current_], folder_);
 #else
     const std::string part = parts_[current_].name;
     run_ = std::make_unique<ProgramRun>(host_, "The download of " + name_, [&](const std::filesystem::path& job) {

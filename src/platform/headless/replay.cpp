@@ -67,11 +67,11 @@ public:
         if (!std::filesystem::is_regular_file("voxeler_mcp")) throw FileError("the server for assistants is missing");
         return "voxeler_mcp";
     }
-    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override {
+    std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments, const std::filesystem::path& folder) override {
         std::vector<std::string> real = arguments;
         // Scripts must not depend on the network.
         if (real.size() > 1 && real[1].ends_with("fetch_renderers.sh") && fetch_script) real[1] = to_utf8(*fetch_script);
-        return platform::start_program(real, {});
+        return platform::start_program(real, folder, {});
     }
     std::unique_ptr<platform::Video> start_video(const std::filesystem::path& path, const platform::VideoFormat& format) override { return platform::create_video(path, format); }
 
