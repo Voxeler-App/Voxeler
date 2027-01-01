@@ -32,9 +32,7 @@ float corner_light(float side_a, float side_b, float diagonal) {
 
 float ambient_occlusion(usampler3D index, usampler3D atlas, ivec3 grid, ivec3 cell, vec3 normal, vec3 point) {
     int axis = abs(normal.x) > 0.5 ? 0 : (abs(normal.y) > 0.5 ? 1 : 2);
-    ivec3 u = ivec3(0), v = ivec3(0);
-    u[(axis + 1) % 3] = 1;
-    v[(axis + 2) % 3] = 1;
+    ivec3 u = unit((axis + 1) % 3), v = unit((axis + 2) % 3);
     ivec3 base = cell + ivec3(normal);
     float left = occupied(index, atlas, grid, base - u), right_side = occupied(index, atlas, grid, base + u), below = occupied(index, atlas, grid, base - v), above = occupied(index, atlas, grid, base + v);
     vec2 f = clamp(vec2(dot(point - vec3(cell), vec3(u)), dot(point - vec3(cell), vec3(v))), 0.0, 1.0);

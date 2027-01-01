@@ -364,7 +364,8 @@ void App::key_marks(int last) const {
 }
 
 std::optional<App::Dialog> App::due_dialog() const {
-    if (!error_.empty()) return Dialog{"Something went wrong", &App::message_dialog};
+    if (!error_.empty()) return Dialog{"Something went wrong", &App::error_dialog};
+    if (!warning_.empty()) return Dialog{"Your graphics driver", &App::warning_dialog};
     if (backup_.is_left_over()) return Dialog{"Unsaved work found", &App::recovery_dialog};
     if (pending_) return Dialog{"Unsaved changes", &App::unsaved_dialog};
     if (question_) return Dialog{question_->title, &App::question_dialog};
@@ -385,12 +386,12 @@ void App::dialogs() {
     ImGui::EndPopup();
 }
 
-void App::message_dialog() {
+void App::message(std::string& text) {
     ImGui::PushTextWrapPos(420.0f);
-    ImGui::TextUnformatted(error_.c_str());
+    ImGui::TextUnformatted(text.c_str());
     ImGui::PopTextWrapPos();
     if (ImGui::Button("Close", {120.0f, 0.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        error_.clear();
+        text.clear();
         ImGui::CloseCurrentPopup();
     }
 }

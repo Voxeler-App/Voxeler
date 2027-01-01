@@ -43,6 +43,8 @@ public:
     bool finished() const { return finished_; }
     const Camera& camera() const { return view_.camera; }
     void open(const std::filesystem::path& path);
+    // Shows a message about the graphics driver.
+    void warn(const std::string& text) { warning_ = text; }
     const Editor& editor() const { return editor_; }
     int render_samples() const { return page_.samples(); }
     const std::string& error() const { return error_; }
@@ -87,7 +89,9 @@ private:
     };
     std::optional<Dialog> due_dialog() const;
     void dialogs();
-    void message_dialog();
+    void error_dialog() { message(error_); }
+    void warning_dialog() { message(warning_); }
+    static void message(std::string& text);
     void unsaved_dialog();
     void question_dialog();
     void import_dialog();
@@ -199,7 +203,7 @@ private:
     bool color_first_ = true;  // before the animation, at the start and when shown again
     int cursor_ = 0;
     bool finished_ = false;
-    std::string error_;
+    std::string error_, warning_;
     std::function<void()> pending_;  // once the scene is saved or given up
     struct Question {
         const char* title;

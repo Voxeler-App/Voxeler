@@ -4,6 +4,9 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <cwchar>
+#include <iterator>
+
 #include "core/errors.hpp"
 #include "core/paths.hpp"
 #include "desktop.hpp"
@@ -64,6 +67,28 @@ std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type
     return answer_of(dialog);
 }
 
+constexpr wchar_t kAdvice[] = L"\n\nUpdating the graphics driver often helps. It is on the website of NVIDIA, AMD or Intel, or of the maker of your computer.";
+
+void show_problem(const wchar_t* text) { MessageBoxW(nullptr, text, L"Voxeler", MB_OK | MB_ICONERROR | MB_SETFOREGROUND); }
+
+// Little can be relied on here, so this takes no memory from the heap.
+LONG WINAPI tell_of_crash(EXCEPTION_POINTERS* crash) {
+    SetUnhandledExceptionFilter(nullptr);
+    static wchar_t file[1024], text[1024];
+    HMODULE part = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(crash->ExceptionRecord->ExceptionAddress), &part);
+    GetModuleFileNameW(part, file, static_cast<DWORD>(std::size(file)) - 1);
+    const wchar_t* name = std::wcsrchr(file, L'\\');
+    std::swprintf(text, std::size(text), L"Voxeler stopped because of a crash in %ls.%ls", name ? name + 1 : file, kAdvice);
+    // On a thread of its own, since the message would otherwise make this one draw the window again.
+    const HANDLE message = CreateThread(nullptr, 0, [](void* t) -> DWORD {
+        show_problem(static_cast<const wchar_t*>(t));
+        return 0;
+    }, text, 0, nullptr);
+    if (message) WaitForSingleObject(message, INFINITE);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 }  // namespace
 
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type) { return run(CLSID_FileOpenDialog, type, extensions_of(type), {}); }
@@ -81,6 +106,10 @@ void show_page(const std::string& address) {
     // Above 32 means that it worked.
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", from_utf8(address).wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) throw FileError("cannot open " + address);
 }
+
+void show_failure(const std::string& text) { show_problem((from_utf8(text).wstring() + kAdvice).c_str()); }
+
+void report_crashes() { SetUnhandledExceptionFilter(tell_of_crash); }
 
 std::filesystem::path settings_folder() {
     PWSTR text = nullptr;

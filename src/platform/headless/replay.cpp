@@ -211,6 +211,9 @@ public:
             const std::string path = read<std::string>(in);
             if (std::filesystem::exists(path)) throw std::runtime_error("still there: " + path);
             return;
+        } else if (command == "warn") {
+            app_->warn(rest_of(in));
+            return draw();
         } else if (command == "same" || command == "different") {
             const std::string a = read<std::string>(in), b = read<std::string>(in);
             if ((read_file(a) == read_file(b)) != (command == "same")) throw std::runtime_error(a + " and " + b + " are not " + command);

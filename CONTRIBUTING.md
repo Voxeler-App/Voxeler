@@ -7,7 +7,7 @@ How to build: see the [front page](README.md#build-from-source). Contributions a
 
 ## Where things are
 
-`src/format` knows scenes and `.vxlr` files, `src/core` what can be done with voxels, `src/gpu` Metal and Vulkan. `src/render` draws, `src/app` is the interface,
+`src/format` knows scenes and `.vxlr` files, `src/core` what can be done with voxels, `src/gpu` Metal, Vulkan and Direct3D 11. `src/render` draws, `src/app` is the interface,
 `src/platform` the window, `src/mcp` the server for assistants, `src/plugin` what plugins for game engines use. A test makes sure that each only uses the layers below it.
 
 The web page has [a repository of its own](https://github.com/Voxeler-App/voxeler-app.github.io).
@@ -22,7 +22,12 @@ Sanitizers: configure with `-DCMAKE_BUILD_TYPE=Debug -DVOXELER_SANITIZE=ON`.
 
 ## Shaders
 
-After editing one: `cmake -P tools/compile_shaders.cmake`. It needs glslang and spirv-cross.
+After editing one, both of these. They need glslang and spirv-cross, and the first also Docker and mingw-w64, as it runs Microsoft's compiler in Wine:
+
+    tools/compile_direct3d.sh
+    cmake -P tools/compile_shaders.cmake
+
+Direct3D cannot write to a component of a vector that is only known while running, so `v[i] = x` does not compile with an `i` like that.
 
 ## Icon
 

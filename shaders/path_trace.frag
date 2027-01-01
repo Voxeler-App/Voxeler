@@ -308,11 +308,8 @@ vec3 direct_light(vec3 point, ivec3 cell, bool has_cell, mat3 frame, vec3 view, 
         int skip = min(int(random().x * float(faces)), faces - 1), axis = 0;
         for (int a = 0; a < 3; ++a)
             if (abs(away[a]) > 0.5 && skip-- == 0) axis = a;
-        vec3 normal = vec3(0.0);
-        normal[axis] = sign(away[axis]);
-        vec3 spot = center + normal * 0.5;
-        spot[(axis + 1) % 3] += u.z - 0.5;
-        spot[(axis + 2) % 3] += u.w - 0.5;
+        vec3 normal = vec3(unit(axis)) * sign(away);
+        vec3 spot = center + normal * 0.5 + vec3(unit((axis + 1) % 3)) * (u.z - 0.5) + vec3(unit((axis + 2) % 3)) * (u.w - 0.5);
         vec3 path = spot - point;
         reach = length(path);
         direction = path / reach;
@@ -363,8 +360,7 @@ vec3 with_lines(Surface s, vec3 color) {
         if (grid.w > 0.0 && abs(across - lens.z * floor(across / lens.z + 0.5)) < grid.w * lens.z) color = pow(grid.rgb, vec3(2.2));
         if (edge.w <= 0.0) continue;
         float inside = across - float(s.inside[a]);
-        ivec3 side = ivec3(0);
-        side[a] = inside < 0.5 ? -1 : 1;
+        ivec3 side = unit(a) * (inside < 0.5 ? -1 : 1);
         if (min(inside, 1.0 - inside) < edge.w && (voxel_at(brick_index, brick_atlas, s.inside + side, bricks.xyz).x == 0u || voxel_at(brick_index, brick_atlas, s.outside + side, bricks.xyz).x != 0u)) return pow(edge.rgb, vec3(2.2));
     }
     return color;
@@ -606,7 +602,8 @@ void main() {
     vec4 guide;
     vec3 light = path_light(origin, direction, albedo, guide);
     guide.w += skipped;
-    if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
+    // Infinite, or not a number. Direct3D leaves out isnan().
+    if (any(equal(floatBitsToUint(light) & 0x7f800000u, uvec3(0x7f800000u)))) light = vec3(0.0);
     float luminance = luminance_of(light / max(albedo.rgb, vec3(1e-4)));
     sum_color = vec4(light, luminance * luminance);
     sum_albedo = albedo;

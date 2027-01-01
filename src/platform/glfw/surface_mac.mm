@@ -10,14 +10,14 @@
 
 namespace vxl::platform {
 
-std::unique_ptr<gpu::Device> create_window_device(GLFWwindow* window) {
+WindowDevice create_window_device(GLFWwindow* window) {
     NSWindow* native = glfwGetCocoaWindow(window);
     NSView* view = native.contentView;
     CAMetalLayer* layer = [CAMetalLayer layer];
     layer.contentsScale = native.backingScaleFactor;
     view.layer = layer;
     view.wantsLayer = YES;
-    return gpu::create_metal_device({(__bridge void*)layer});
+    return {gpu::create_metal_device({(__bridge void*)layer}), {}};
 }
 
 }  // namespace vxl::platform

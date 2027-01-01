@@ -39,8 +39,10 @@ void require_fitting(const TextureDesc& desc, int longest_flat, int longest_volu
 void Device::upload_all(const TexturePtr& texture, std::span<const std::byte> texels) { upload(texture, std::array{TexelBlock{{}, texture->desc().size, texels}}); }
 
 std::unique_ptr<Device> create_offscreen_device() {
-#ifdef VOXELER_METAL
+#if defined(VOXELER_METAL)
     return create_metal_device({});
+#elif defined(_WIN32)
+    return create_direct3d_device({});
 #else
     return create_vulkan_device({});
 #endif

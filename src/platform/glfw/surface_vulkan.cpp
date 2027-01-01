@@ -8,7 +8,7 @@
 
 namespace vxl::platform {
 
-std::unique_ptr<gpu::Device> create_window_device(GLFWwindow* window) {
+std::unique_ptr<gpu::Device> create_vulkan_window_device(GLFWwindow* window) {
     if (!glfwVulkanSupported()) throw GpuError("no Vulkan driver found");
     uint32_t count = 0;
     const char** names = glfwGetRequiredInstanceExtensions(&count);
@@ -22,5 +22,9 @@ std::unique_ptr<gpu::Device> create_window_device(GLFWwindow* window) {
     };
     return gpu::create_vulkan_device(surface);
 }
+
+#ifndef _WIN32
+WindowDevice create_window_device(GLFWwindow* window) { return {create_vulkan_window_device(window), {}}; }
+#endif
 
 }  // namespace vxl::platform

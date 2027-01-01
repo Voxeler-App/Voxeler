@@ -91,7 +91,7 @@ All of these were built that way, and every picture was rendered in Voxeler.
 | | | Needs |
 |---|---|---|
 | **macOS** | [Voxeler-macos-arm64.dmg](https://github.com/voxeler-app/Voxeler/releases/latest) | macOS 12 or later, a Mac with Apple silicon |
-| **Windows** | [Voxeler-windows-x64.zip](https://github.com/voxeler-app/Voxeler/releases/latest) | Windows 10 or later, a graphics driver with Vulkan |
+| **Windows** | [Voxeler-windows-x64.zip](https://github.com/voxeler-app/Voxeler/releases/latest) | Windows 10 or later |
 | **Linux** | [Voxeler-linux-x64.tar.gz](https://github.com/voxeler-app/Voxeler/releases/latest) | Ubuntu 24.04, Debian 12 or later, or another system with glibc 2.36, a graphics driver with Vulkan, `zenity` for file dialogs |
 
 **The first start.** On a Mac, Voxeler is signed and checked by Apple, so it opens like any other app.

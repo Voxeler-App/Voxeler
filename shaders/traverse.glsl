@@ -29,6 +29,9 @@ vec3 safe_direction(vec3 d) {
     return vec3(abs(d.x) < 1e-6 ? 1e-6 : d.x, abs(d.y) < 1e-6 ? 1e-6 : d.y, abs(d.z) < 1e-6 ? 1e-6 : d.z);
 }
 
+// 1 on this axis, if there is one. Direct3D takes no component to write to that is only known while running.
+ivec3 unit(int axis) { return ivec3(equal(ivec3(0, 1, 2), ivec3(axis))); }
+
 // 1 on the axis with the smallest value.
 ivec3 nearest_axis(vec3 v) { return v.x < v.y ? (v.x < v.z ? ivec3(1, 0, 0) : ivec3(0, 0, 1)) : (v.y < v.z ? ivec3(0, 1, 0) : ivec3(0, 0, 1)); }
 
@@ -80,8 +83,7 @@ bool trace(usampler3D brick_index, usampler3D brick_atlas, vec3 origin, vec3 dir
     if (enter >= min(far.x, min(far.y, far.z))) return false;
     // Rays from the ground start right on a side of the grid. Those from within have crossed none.
     int axis = near.x == enter ? 0 : (near.y == enter ? 1 : (near.z == enter ? 2 : -1));
-    vec3 normal = vec3(0.0);
-    if (axis >= 0) normal[axis] = direction[axis] > 0.0 ? -1.0 : 1.0;
+    vec3 normal = vec3(unit(axis)) * mix(vec3(1.0), vec3(-1.0), greaterThan(direction, vec3(0.0)));
     ivec3 cell = clamp(ivec3(floor(origin + direction * enter)), ivec3(0), bricks * 8 - 1);
     return march(brick_index, brick_atlas, origin, direction, cell, normal, enter, bricks, hit);
 }

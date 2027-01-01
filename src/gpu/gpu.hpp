@@ -44,6 +44,7 @@ using TexturePtr = std::shared_ptr<Texture>;
 struct ShaderCode {
     std::span<const uint32_t> spirv;
     std::string_view msl;
+    std::span<const uint32_t> dxbc;
 };
 struct PipelineDesc {
     ShaderCode vertex;
@@ -141,8 +142,12 @@ struct VulkanSurface {
     std::vector<const char*> instance_extensions;
     std::function<uint64_t(void* instance)> create;  // VkInstance to VkSurfaceKHR, empty for offscreen use
 };
+struct Direct3DSurface {
+    void* window = nullptr;  // HWND, null for offscreen use
+};
 std::unique_ptr<Device> create_metal_device(const MetalSurface& surface);
 std::unique_ptr<Device> create_vulkan_device(const VulkanSurface& surface);
+std::unique_ptr<Device> create_direct3d_device(const Direct3DSurface& surface);
 std::unique_ptr<Device> create_offscreen_device();
 
 template <typename T>

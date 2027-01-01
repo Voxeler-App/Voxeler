@@ -138,7 +138,8 @@ private:
 
 class Desktop {
 public:
-    explicit Desktop(GLFWwindow* window) : window_(window), host_(window), device_(platform::create_window_device(window)), app_(*device_, host_) {
+    explicit Desktop(GLFWwindow* window) : window_(window), host_(window), graphics_(platform::create_window_device(window)), app_(*graphics_.device, host_) {
+        if (!graphics_.warning.empty()) app_.warn(graphics_.warning);
         glfwSetWindowUserPointer(window, this);
         glfwSetCursorPosCallback(window, [](GLFWwindow* w, double x, double y) { of(w).push(platform::PointerMove{static_cast<float>(x) * of(w).to_logical_, static_cast<float>(y) * of(w).to_logical_}); });
         glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int button, int action, int) {
@@ -208,7 +209,7 @@ private:
     }
 
     void next_target() {
-        if (!target_) target_ = device_->acquire_backbuffer(pixels_of(window_));
+        if (!target_) target_ = graphics_.device->acquire_backbuffer(pixels_of(window_));
     }
 
     void draw() {
@@ -227,7 +228,7 @@ private:
             const Vec3i size = target->desc().size;
             const bool more = app_.frame(target, {static_cast<float>(size.x) / scale, static_cast<float>(size.y) / scale, scale, now - last_frame_, gpu_time_});
             frames_due_ = more || size != pixels ? 1 : std::max(0, frames_due_ - 1);
-            device_->present();
+            graphics_.device->present();
         } else if (pixels.x == 0 || pixels.y == 0) {
             frames_due_ = 0;
         }
@@ -246,7 +247,7 @@ private:
 
     GLFWwindow* window_;
     DesktopHost host_;
-    std::unique_ptr<gpu::Device> device_;
+    platform::WindowDevice graphics_;
     App app_;
     gpu::TexturePtr target_;  // waits for the next frame
     std::vector<platform::Event> events_;
@@ -278,6 +279,19 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     int result = 1;
+#ifdef _WIN32
+    if (argc == 2 && argv[1] == platform::kTryVulkan) {
+        try {
+            platform::try_vulkan();
+            result = 0;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s", e.what());
+        }
+        glfwTerminate();
+        return result;
+    }
+    platform::report_crashes();
+#endif
     if (GLFWwindow* window = glfwCreateWindow(1440, 900, "Voxeler", nullptr, nullptr)) {
         try {
 #ifdef __linux__
@@ -289,6 +303,9 @@ int main(int argc, char** argv) {
             result = 0;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Voxeler: %s\n", e.what());
+#ifdef _WIN32
+            platform::show_failure(e.what());
+#endif
         }
         glfwDestroyWindow(window);
     }
