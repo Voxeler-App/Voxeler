@@ -7,8 +7,10 @@ How to build: see the [front page](README.md#build-from-source). Contributions a
 
 ## Where things are
 
-`src/core` knows voxels, `src/gpu` knows Metal and Vulkan, `src/render` draws, `src/app` is the interface, `src/platform` the window, `src/mcp` the server
-for assistants. A test makes sure that each only uses the layers below it.
+`src/format` knows scenes and `.vxlr` files, `src/core` what can be done with voxels, `src/gpu` Metal and Vulkan. `src/render` draws, `src/app` is the interface,
+`src/platform` the window, `src/mcp` the server for assistants, `src/plugin` what plugins for game engines use. A test makes sure that each only uses the layers below it.
+
+The web page has [a repository of its own](https://github.com/Voxeler-App/voxeler-app.github.io).
 
 ## Tests
 
@@ -22,9 +24,15 @@ Sanitizers: configure with `-DCMAKE_BUILD_TYPE=Debug -DVOXELER_SANITIZE=ON`.
 
 After editing one: `cmake -P tools/compile_shaders.cmake`. It needs glslang and spirv-cross.
 
+## Icon
+
+The logo is a scene, `packaging/icon/voxeler.vxlr`: open it in Voxeler. The other files in that folder are made from one picture of it,
+for the Mac app, the Windows program, the window on Linux, and everything else. Up to 32 pixels, the cube fills more of the icon.
+
 ## Releases
 
-A tag such as `v0.1.0` makes GitHub build all three systems and prepare a draft. By hand, all from a Mac with Docker and mingw-w64:
+GitHub builds and tests every change on all three systems, on Windows without the tests that draw. A tag such as `v0.1.0` also prepares a draft with the files, which is then published by hand.
+The web page finds the newest release by itself, as long as its files keep their names. To make them by hand, all from a Mac with Docker and mingw-w64:
 
     cmake --build build --target release             # macOS
     tools/release_linux.sh <file.tar.gz>
