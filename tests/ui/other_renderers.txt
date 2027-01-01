@@ -33,7 +33,6 @@ exists renderers/cycles/files.txt
 # Show the picture, change the film, then save what is shown.
 frames 2
 press Render now
-expect exporting yes
 finish_export
 expect error no
 move 50% 20%
@@ -58,9 +57,15 @@ different first.png darker.png
 press Projection
 press Isometric
 frames 2
+python @/helpers/endless_renderer.sh
 dialog again.png
 press Save image...
 expect exporting yes
+press Cancel
+missing again.png
+python @/helpers/renderer.sh
+dialog again.png
+press Save image...
 finish_export
 expect error no
 exists again.png
