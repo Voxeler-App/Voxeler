@@ -1,6 +1,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <span>
@@ -42,16 +43,25 @@ const std::map<int, Key>& key_map() {
     return keys;
 }
 
-// Letters follow the printed key, so shortcuts work on AZERTY and other layouts.
+std::optional<Key> printed_letter(int key, int scancode) {
+    const char* name = glfwGetKeyName(key, scancode);
+    if (!name || name[0] < 'a' || name[0] > 'z' || name[1] != '\0') return std::nullopt;
+    return static_cast<Key>(static_cast<int>(Key::kA) + (name[0] - 'a'));
+}
+
+bool is_printed(Key letter) {
+    for (int key = GLFW_KEY_A; key <= GLFW_KEY_Z; ++key)
+        if (printed_letter(key, 0) == letter) return true;
+    return std::ranges::any_of(key_map(), [&](const auto& entry) { return printed_letter(entry.first, 0) == letter; });
+}
+
+// Letters follow the printed key, so shortcuts work on AZERTY and other layouts. One that no key prints, as on a Greek keyboard, stays in its usual place.
 std::optional<Key> translated_key(int key, int scancode) {
+    if (const auto letter = printed_letter(key, scancode)) return letter;
     if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
-        const char* name = glfwGetKeyName(key, scancode);
-        const char letter = name && name[1] == '\0' ? name[0] : '\0';
-        const int index = letter >= 'a' && letter <= 'z' ? letter - 'a' : key - GLFW_KEY_A;
-        return static_cast<Key>(static_cast<int>(Key::kA) + index);
+        const Key usual = static_cast<Key>(static_cast<int>(Key::kA) + key - GLFW_KEY_A);
+        return is_printed(usual) ? std::nullopt : std::optional(usual);
     }
-    if (const char* name = glfwGetKeyName(key, scancode); name && name[1] == '\0' && name[0] >= 'a' && name[0] <= 'z')
-        return static_cast<Key>(static_cast<int>(Key::kA) + (name[0] - 'a'));
     const auto it = key_map().find(key);
     return it == key_map().end() ? std::nullopt : std::optional(it->second);
 }
