@@ -22,8 +22,8 @@
   <a href="https://github.com/voxeler-app/Voxeler/releases/latest"><img src="https://img.shields.io/badge/Linux-64_bit-2fae6b?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
 </p>
 
-Voxeler is a free voxel editor. You stack cubes, paint them, choose what they are made of, and light them like a film set,
-all in one window.
+Voxeler is a free, open source voxel editor for macOS, Windows and Linux. You stack cubes, paint them, choose what they are made of,
+and light them like a film set, all in one window.
 
 <p align="center">
   <img src="docs/media/astra.webp" alt="A glowing jellyfish of voxels, slowly turning" width="480">
@@ -91,7 +91,7 @@ All of these were built that way, and every picture was rendered in Voxeler.
 |---|---|---|
 | **macOS** | [Voxeler-macos-arm64.dmg](https://github.com/voxeler-app/Voxeler/releases/latest) | macOS 12 or later, a Mac with Apple silicon |
 | **Windows** | [Voxeler-windows-x64.zip](https://github.com/voxeler-app/Voxeler/releases/latest) | Windows 10 or later, a graphics driver with Vulkan |
-| **Linux** | [Voxeler-linux-x64.tar.gz](https://github.com/voxeler-app/Voxeler/releases/latest) | A system from 2023 or later, a graphics driver with Vulkan, `zenity` for file dialogs |
+| **Linux** | [Voxeler-linux-x64.tar.gz](https://github.com/voxeler-app/Voxeler/releases/latest) | Ubuntu 24.04, Debian 12 or later, or another system with glibc 2.36, a graphics driver with Vulkan, `zenity` for file dialogs |
 
 **The first start.** Voxeler is not signed with a paid certificate yet, so your system will ask about it once.
 On a Mac, try to open it, then go to System Settings > Privacy & Security and choose Open Anyway. On Windows, choose More info > Run anyway.
