@@ -1,6 +1,7 @@
 #include "folders.hpp"
 
 #include <algorithm>
+#include <array>
 
 #include "core/errors.hpp"
 #include "core/paths.hpp"
@@ -57,6 +58,14 @@ std::filesystem::path Folders::place_of(const std::string& name) const {
     return target;
 }
 
+std::filesystem::path Folders::folder_of(const std::string& name) const {
+    if (name.find('\0') != std::string::npos) throw FileError("a folder name must not contain a zero byte");
+    std::error_code error;
+    const std::filesystem::path place = std::filesystem::canonical(folders_.front() / from_utf8(name), error);
+    if (error || !holds(place) || !std::filesystem::is_directory(place, error)) throw FileError(name + " is not a folder that is there and may be used. Those are, with what is in them: " + list());
+    return place;
+}
+
 void check_readable(const std::filesystem::path& place) {
     std::error_code error;
     // Reading a pipe or a device might never end.
@@ -74,6 +83,17 @@ void check_writable(std::span<const std::filesystem::path> places, bool overwrit
             if (file != own && std::filesystem::exists(file, error)) there += (there.empty() ? "" : ", ") + to_utf8(file);
         }
     if (!there.empty() && !overwrite) throw FileError("already there: " + there + ". Choose another name, or set \"overwrite\" when it may be replaced");
+}
+
+void check_still_writable(const Folders& folders, const std::filesystem::path& place, bool overwrite) {
+    if (folders.place_of(to_utf8(place)) != place) throw FileError(to_utf8(place) + " leads to another place by now");
+    check_writable(std::array{place}, overwrite);
+}
+
+void make_folder(const std::filesystem::path& place) {
+    std::error_code error;
+    std::filesystem::create_directory(place, error);
+    if (!std::filesystem::is_directory(place, error)) throw FileError("cannot make the folder " + to_utf8(place));
 }
 
 }  // namespace vxl::mcp

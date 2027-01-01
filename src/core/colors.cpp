@@ -151,6 +151,24 @@ Image palette_image(const Palette& palette) {
     return out;
 }
 
+Image shrunk(const Image& from, int by) {
+    Image out{std::max(from.width / by, 1), std::max(from.height / by, 1), {}};
+    out.pixels.reserve(static_cast<size_t>(out.width) * static_cast<size_t>(out.height));
+    const int64_t count = int64_t{by} * by;
+    for (int y = 0; y < out.height; ++y)
+        for (int x = 0; x < out.width; ++x) {
+            std::array<int64_t, 4> sum{};
+            for (int dy = 0; dy < by; ++dy)
+                for (int dx = 0; dx < by; ++dx) {
+                    const Rgba c = from.at(std::min(by * x + dx, from.width - 1), std::min(by * y + dy, from.height - 1));
+                    sum[0] += c.r * c.a, sum[1] += c.g * c.a, sum[2] += c.b * c.a, sum[3] += c.a;
+                }
+            const auto mean = [&](size_t i) { return static_cast<uint8_t>(sum[3] == 0 ? 0 : (sum[i] + sum[3] / 2) / sum[3]); };
+            out.pixels.push_back({mean(0), mean(1), mean(2), static_cast<uint8_t>((sum[3] + count / 2) / count)});
+        }
+    return out;
+}
+
 Palette with_ramp(const Palette& palette, uint8_t from, uint8_t to) {
     if (from == 0 || to == 0) throw InvalidArgument("color 0 is empty space");
     const int low = std::min(from, to), high = std::max(from, to);

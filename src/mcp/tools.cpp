@@ -11,10 +11,12 @@
 #include "core/vox_io.hpp"
 #include "exports.hpp"
 #include "materials.hpp"
+#include "picture_export.hpp"
 #include "platform/video.hpp"
 #include "scene_facts.hpp"
 #include "scene_file.hpp"
 #include "schema.hpp"
+#include "turntable.hpp"
 
 namespace vxl::mcp {
 namespace {
@@ -494,32 +496,51 @@ Document pictured_part(const Editor& e, const Json& a) {
     return exported_part(e, a);
 }
 
-Shot shot_in(const Editor& e, const Json& a) {
+// Of all that is visible at frame 0.
+Shot shot_in(const Json& a) {
     constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
-    const Json* object = a.find("object");
-    return {e.frame(), object ? std::optional(node_in(e.document(), *object)) : std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, number_in(a, "zoom"), a.at("width").whole(), a.at("height").whole(), a.at("samples").whole()};
+    const Json* style = a.find("style");
+    return {0, std::nullopt, number_in(a, "yaw") * kDegree, number_in(a, "pitch") * kDegree, number_in(a, "zoom"), a.at("width").whole(), a.at("height").whole(), style && style->text() == "plain" ? 0 : a.at("samples").whole()};
+}
+Shot shot_in(const Editor& e, const Json& a) {
+    Shot out = shot_in(a);
+    out.frame = e.frame();
+    if (const Json* object = a.find("object")) out.object = node_in(e.document(), *object);
+    return out;
 }
 
 Answer take_picture(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
-    const bool lit = a.at("style").text() == "rendered";
+    const bool show = a.at("show").flag();
+    if (!show && !a.find("path")) throw InvalidArgument("without \"show\" it needs a \"path\"");
     const std::optional<std::filesystem::path> place = a.find("path") ? std::optional(export_place(workshop, a)) : std::nullopt;
     if (place && extension_of(*place) != ".png") throw unknown_ending(*place, ".png");
-    Shot shot = shot_in(e, a);
-    if (!lit) shot.samples = 0;
+    const Shot shot = shot_in(e, a);
     Photo photo = workshop.photographer.take(pictured_part(e, a), shot);
     Json facts = Json::Members{{"width", shot.width}, {"height", shot.height}};
-    if (lit) facts.set("samples", photo.samples);
+    if (shot.samples > 0) facts.set("samples", photo.samples);
     if (place) facts.set("files", written({{*place, photo.png}}, a.at("overwrite").flag()));
-    return {std::move(facts), std::move(photo.png)};
+    return {std::move(facts), show ? std::move(photo.png) : std::vector<std::byte>{}};
 }
 
 // So long that an order that fails at once does so in its own answer.
 constexpr std::chrono::seconds kFirstLook{1};
 
-Turntable& turntable_in(const Workshop& workshop) {
-    if (!workshop.turntable) throw InvalidArgument("no turntable was started. Use export_turntable");
-    return *workshop.turntable;
+// One export at a time. Forgets the last one.
+void make_way(Workshop& workshop) {
+    if (workshop.background && !workshop.background->wait(std::chrono::seconds(0))) throw InvalidArgument("pictures are being made already. Wait for them with export_progress, or end it with stop_export");
+    workshop.background.reset();
+}
+
+Answer begun(Workshop& workshop, std::unique_ptr<Background> background) {
+    workshop.background = std::move(background);
+    workshop.background->wait(kFirstLook);
+    return workshop.background->answer();
+}
+
+Background& background_in(const Workshop& workshop) {
+    if (!workshop.background) throw InvalidArgument("no export was started. Use export_pictures or export_turntable");
+    return *workshop.background;
 }
 
 std::vector<int> turntable_frames(const Document& doc, int frame, const Json& a) {
@@ -536,25 +557,30 @@ std::vector<int> turntable_frames(const Document& doc, int frame, const Json& a)
 
 Answer export_turntable(Workshop& workshop, const Json& a) {
     const Editor& e = scene_in(workshop, a).editor;
-    if (workshop.turntable && !workshop.turntable->wait(std::chrono::seconds(0))) throw InvalidArgument("a turntable is being made already. Wait for it with turntable_progress, or end it with stop_turntable");
-    workshop.turntable.reset();
+    make_way(workshop);
     Document doc = pictured_part(e, a);
-    const TurntableOrder order{workshop.folders.place_of(a.at("path").text()), shot_in(e, a), turntable_frames(doc, e.frame(), a), a.at("overwrite").flag()};
-    workshop.turntable = std::make_unique<Turntable>(workshop.folders, std::move(doc), order);
-    workshop.turntable->wait(kFirstLook);
-    return {workshop.turntable->facts()};
+    TurntableOrder order{workshop.folders.place_of(a.at("path").text()), shot_in(e, a), turntable_frames(doc, e.frame(), a), a.at("overwrite").flag()};
+    return begun(workshop, start_turntable(workshop.folders, std::move(doc), std::move(order)));
 }
 
-Answer turntable_progress(Workshop& workshop, const Json& a) {
-    const Turntable& turntable = turntable_in(workshop);
-    turntable.wait(std::chrono::seconds(a.at("wait").whole()));
-    return {turntable.facts()};
+Answer export_pictures(Workshop& workshop, const Json& a) {
+    make_way(workshop);
+    PicturesOrder order{{}, workshop.folders.place_of(a.at("to").text()), std::nullopt, shot_in(a), a.at("overwrite").flag()};
+    for (const Json& folder : a.at("from").list()) order.from.push_back(workshop.folders.folder_of(folder.text()));
+    if (const Json* look = a.find("look")) order.look = chosen(kLooks, *look);
+    return begun(workshop, start_pictures(workshop.folders, std::move(order)));
 }
 
-Answer stop_turntable(Workshop& workshop, const Json&) {
-    Turntable& turntable = turntable_in(workshop);
-    turntable.stop();
-    return {turntable.facts()};
+Answer export_progress(Workshop& workshop, const Json& a) {
+    const Background& background = background_in(workshop);
+    background.wait(std::chrono::seconds(a.at("wait").whole()));
+    return background.answer();
+}
+
+Answer stop_export(Workshop& workshop, const Json&) {
+    Background& background = background_in(workshop);
+    background.stop();
+    return background.answer();
 }
 
 Answer export_vox(Workshop& workshop, const Json& a) {
@@ -579,34 +605,54 @@ Answer export_game(Workshop& workshop, const Json& a) {
     return {Json::Members{{"files", written(made.files, a.at("overwrite").flag())}, {"triangles", Json::List(made.triangles.begin(), made.triangles.end())}, {"frames", made.frames}, {"texture", Json::List{made.texture_width, made.texture_height}}}};
 }
 
-// What clients read
+// What clients read. Every conversation of an assistant carries all of it, so it says only what the names do not.
 
-Json cell_schema(const std::string& about) { return list_schema(whole_schema(-kMaxPosition, kMaxPosition), 3, 3, about + ", as [x, y, z]"); }
+Json cell_schema(const std::string& about = "") { return list_schema(whole_schema(-kMaxPosition, kMaxPosition), 3, 3, "[x, y, z]" + (about.empty() ? "" : ". " + about)); }
+Json size_schema() { return list_schema(whole_schema(1, kMaxModelSize), 3, 3, "Room in cells, [x, y, z]"); }
 Json id_schema(const std::string& about = "") { return whole_schema(0, std::numeric_limits<int>::max(), about); }
-Json ids_schema() { return list_schema(id_schema(), 1, kMaxObjects, "Which objects or groups, by id. A group stands for all that is in it"); }
+Json ids_schema() { return list_schema(id_schema(), 1, kMaxObjects, "Ids of objects or groups"); }
 Json name_schema(const std::string& about = "") { return text_schema(kLongestName, about); }
-Json path_schema(const std::string& about) { return text_schema(kLongestPath, about + ". Absolute, or from the first folder the server was given"); }
-Json overwrite_schema() { return with_default(flag_schema("Replace files that are already there"), false); }
+Json path_schema(const std::string& about = "") { return text_schema(kLongestPath, about); }
+Json overwrite_schema() { return with_default(flag_schema(), false); }
 Json color_schema(const std::string& about) { return whole_schema(1, 255, about); }
-
-Json zoom_schema() { return with_default(number_schema(0.5, 10.0, "1 is as close as everything fits. 2 shows the middle twice as large, 0.5 shows more around it"), 1); }
-Json part_schema(const std::string& otherwise) { return id_schema("Only this object or group, also when it is hidden. Without it, " + otherwise); }
+Json look_schema(const std::string& about) { return choice_schema(names_of(kLooks), about); }
+Json part_schema() { return id_schema("Only this object or group, even when hidden"); }
 
 // For a tool that works on an open scene.
 Json scene_schema(Json::Members more, std::vector<std::string> required) {
-    more.emplace("scene", text_schema(40, "Name of the open scene, from new_scene or open_scene"));
+    more.emplace("scene", text_schema(40));
     required.push_back("scene");
     return object_schema(std::move(more), required);
 }
 // The same, at one frame of its animation.
 Json frame_schema(Json::Members more, std::vector<std::string> required) {
-    more.emplace("frame", with_default(whole_schema(0, kMaxFrame, "Frame of the animation, up to last_frame of the scene. An edit changes the key that counts there, and so all frames that share it"), 0));
+    more.emplace("frame", with_default(whole_schema(0, kMaxFrame), 0));
     return scene_schema(std::move(more), std::move(required));
 }
 
-Json new_key_schema(const std::string& what) { return with_default(flag_schema("First makes a key at this frame, so that " + what + " at the frames before stay. It can be past last_frame, up to " + std::to_string(kLastKey)), false); }
+// From where a picture is taken, and how. With `more`.
+Json::Members view_schema(int width, int height, Json::Members more) {
+    more.merge(Json::Members{{"zoom", with_default(number_schema(0.5, 10.0, "1 fits everything, 2 shows the middle twice as large"), 1)},
+                             {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera stands, in degrees: 0 at the end of X, 90 at the end of Y, -90 in front, with X to the right"), -50)},
+                             {"pitch", with_default(number_schema(-90.0, 90.0, "0 is level, 90 looks straight down"), 25)},
+                             {"width", with_default(whole_schema(64, 2048), width)},
+                             {"height", with_default(whole_schema(64, 2048), height)},
+                             {"samples", with_default(whole_schema(1, 1024, "Quality when rendered"), 64)},
+                             {"overwrite", overwrite_schema()}});
+    return more;
+}
+// What a picture of an open scene shows.
+Json::Members subject_schema(Json::Members more) {
+    more.merge(Json::Members{{"object", id_schema("Aims at this object or group")}, {"only", with_default(flag_schema("Leaves out all but the object, and shows it even when hidden"), false)}});
+    return more;
+}
+Json style_schema(const char* usual) {
+    return with_default(choice_schema({"plain", "rendered"}, "plain is quick, and shows the edges of voxels and a ground with X in red and Y in green. rendered has light, shadows and materials"), usual);
+}
+
+Json new_key_schema() { return with_default(flag_schema("First makes a key at this frame, which can be past last_frame. Without it, all frames that share the key change"), false); }
 Json turn_schema() {
-    return object_schema({{"axis", choice_schema({"x", "y", "z"}, "Around which axis")}, {"quarters", whole_schema(1, 3, "Quarter turns, counterclockwise when the axis points at you")}, {"around", cell_schema("Voxel to turn around, such as a hinge. Without it, the middle of the first object")}}, {"axis", "quarters"});
+    return object_schema({{"axis", choice_schema({"x", "y", "z"})}, {"quarters", whole_schema(1, 3, "Counterclockwise when the axis points at you")}, {"around", cell_schema("Voxel to turn around, such as a hinge. Without it, the middle of the first object")}}, {"axis", "quarters"});
 }
 
 std::vector<std::string> shape_names() {
@@ -616,129 +662,112 @@ std::vector<std::string> shape_names() {
 }
 
 Json step_schema() {
-    return object_schema({{"shape", choice_schema(shape_names(), "box needs from and to. ball needs center and diameter. line needs from, to and diameter. voxels needs cells")},
-                          {"action", choice_schema({"place", "paint", "erase"}, "place fills cells and replaces what is there. paint only colors voxels that are there. erase removes them")},
-                          {"color", color_schema("Palette color, for place and paint")},
-                          {"from", cell_schema("One corner or end, included")},
-                          {"to", cell_schema("The other corner or end, included")},
-                          {"center", cell_schema("Middle of a ball. With an even diameter it reaches one cell further down than up")},
-                          {"diameter", whole_schema(1, kMaxBrushSize, "Of a ball, or how thick a line is. 1 is a thin line")},
-                          {"cells", list_schema(cell_schema("A voxel"), 1, kMaxSingles, "Single voxels")}},
+    return object_schema({{"shape", choice_schema(shape_names(), "box needs from, to. ball: center, diameter. line: from, to, diameter. voxels: cells")},
+                          {"action", choice_schema({"place", "paint", "erase"}, "place also replaces voxels, paint only colors those that are there")},
+                          {"color", color_schema("For place and paint")},
+                          {"from", cell_schema()},
+                          {"to", cell_schema()},
+                          {"center", cell_schema("An even diameter reaches one cell further down than up")},
+                          {"diameter", whole_schema(1, kMaxBrushSize)},
+                          {"cells", list_schema(cell_schema(), 1, kMaxSingles)}},
                          {"shape", "action"});
 }
 
 const std::string kScriptHelp =
-    "Computes every cell of an object with one formula, in one undo step. The object keeps its size, so give it enough room first. "
-    "The last line gives the palette color of the cell. 0 leaves it empty. Lines before it can name values, as in \"top = sz / 3 + noise(x / 28, y / 28) * 12\", then \"z < top ? color : old\". "
-    "Known values: x y z (the cell, counted from the low corner of the object), sx sy sz (its size), color, old (what is in the cell now), frame, pi. "
+    "Computes every cell of an object with one formula, as one undo step. The object keeps its size, so give it enough room first. "
+    "The last line gives the palette color of the cell, 0 for empty. Lines before it can name values: \"top = sz / 3 + noise(x / 28, y / 28) * 12\", then \"z < top ? color : old\". "
+    "Values: x y z (the cell, counted from the low corner of the object), sx sy sz (its size), color, old (what is there now), frame, pi. "
     "Operators: + - * / % < <= > >= == != && || ! and a ? b : c. # starts a comment. There are no loops. "
-    "voxel(x, y, z) reads another cell, noise and fbm give -1 to 1, random 0 to 1, cells the distance to scattered points. All functions: ";
+    "voxel(x, y, z) reads another cell, noise and fbm give -1 to 1, random 0 to 1, cells the distance to scattered points. Functions: ";
 
 }  // namespace
 
 const std::vector<Tool>& tools() {
     static const std::vector<Tool> all{
-        {"new_scene", "New scene", "Opens an empty scene and returns its name, which all other tools need. It stays open until close_scene, or until the server stops, and is only kept when saved. " + std::to_string(kMaxScenes) + " scenes can be open.",
+        {"new_scene", "New scene", "Opens an empty scene and returns its name, which other tools need. " + std::to_string(kMaxScenes) + " can be open. They are gone when the server stops, unless saved.",
          object_schema({}, {}), false, false, new_scene},
-        {"open_scene", "Open scene", "Opens a .vxlr file, or imports a .vox file, and returns the name of the scene, which all other tools need. It stays open until close_scene, or until the server stops. Changes are only kept when saved.",
-         object_schema({{"path", path_schema("The file")}}, {"path"}), false, false, open_scene},
-        {"save_scene", "Save scene", "Saves a scene as a .vxlr file. Without a path it goes to the one it was opened from or last saved to.",
-         scene_schema({{"path", path_schema("Where to, ending in .vxlr")}, {"overwrite", overwrite_schema()}}, {}), false, true, save_scene},
+        {"open_scene", "Open scene", "Opens a .vxlr file, or imports a .vox file, and returns the name of the scene, which other tools need.",
+         object_schema({{"path", path_schema()}}, {"path"}), false, false, open_scene},
+        {"save_scene", "Save scene", "Saves as .vxlr. Without a path, to the file it was opened from or last saved to.",
+         scene_schema({{"path", path_schema()}, {"overwrite", overwrite_schema()}}, {}), false, true, save_scene},
         {"close_scene", "Close scene", "Closes a scene. The file stays as it was last saved.",
-         scene_schema({{"discard_changes", with_default(flag_schema("Close it although changes are not saved"), false)}}, {}), false, true, close_scene},
-        {"read_scene", "Read scene", "Lists objects and groups with id, name, low corner, size, number of voxels, tags, group and the frames of its keys, up to " + std::to_string(kObjectsAtOnce) + " at a time. size is the room an object has. When its voxels take less, filled_low and filled_size say where they are. Linked objects share their voxels, so editing one changes all.",
+         scene_schema({{"discard_changes", with_default(flag_schema("Needed when changes are not saved"), false)}}, {}), false, true, close_scene},
+        {"read_scene", "Read scene", "Lists objects and groups, up to " + std::to_string(kObjectsAtOnce) + " at a time, with their boxes, voxels, tags and the frames of their keys. size is the room an object has. When its voxels take less, filled_low and filled_size say where they are. Linked objects share their voxels, so editing one changes all.",
          frame_schema({{"first", with_default(whole_schema(0, std::numeric_limits<int>::max(), "How many to skip"), 0)}}, {}), true, false, read_objects},
         {"read_palette", "Read palette", "The 255 colors, starting with color 1, which of them are in use, and the materials that are not matte.",
          scene_schema({}, {}), true, false, read_palette},
-        {"read_voxels", "Read voxels", "Shows the cells of a box, up to " + std::to_string(kMaxCellsRead) + ". Each layer has one row of text for each y, starting with the lowest, and one sign for each x. A dot is empty, colors says which palette color the other signs are. Empty layers are left out.",
-         frame_schema({{"object", id_schema("Only this object, also when it is hidden. Without it, all that is visible")}, {"from", cell_schema("One corner, included")}, {"to", cell_schema("The other corner, included")}}, {"from", "to"}), true, false, read_voxels},
-        {"edit_voxels", "Edit voxels", "Places, paints or erases voxels of one object, step by step, as one undo step. Placing outside of the object makes it larger. Positions are whole numbers in the scene, with z up, also for objects that were moved or turned.",
-         frame_schema({{"object", id_schema("The object to edit")}, {"steps", list_schema(step_schema(), 1, kMaxSteps, "What to do, in this order")}, {"new_key", new_key_schema("the voxels")}}, {"object", "steps"}), false, false, edit_voxels},
+        {"read_voxels", "Read voxels", "Shows a box of up to " + std::to_string(kMaxCellsRead) + " cells as text. Each layer has a row for each y, lowest first, and a sign for each x. A dot is empty, colors explains the other signs. Empty layers are left out.",
+         frame_schema({{"object", part_schema()}, {"from", cell_schema()}, {"to", cell_schema()}}, {"from", "to"}), true, false, read_voxels},
+        {"edit_voxels", "Edit voxels", "Places, paints or erases voxels of one object in steps, as one undo step. Placing outside of the object makes it larger. Positions are those in the scene, also for objects that were moved or turned.",
+         frame_schema({{"object", id_schema()}, {"steps", list_schema(step_schema(), 1, kMaxSteps)}, {"new_key", new_key_schema()}}, {"object", "steps"}), false, false, edit_voxels},
         {"run_script", "Run script", kScriptHelp + script_functions() + ".",
-         frame_schema({{"object", id_schema("The object to fill")},
-                       {"script", lines_schema(kLongestScript, "The formula, with the lines before it")},
+         frame_schema({{"object", id_schema()},
+                       {"script", lines_schema(kLongestScript)},
                        {"color", with_default(color_schema("What color means in the script"), 1)},
-                       {"from", cell_schema("One corner of the part to compute. Without it, all of the object")},
-                       {"to", cell_schema("The other corner, included")},
-                       {"new_key", new_key_schema("the voxels")},
-                       {"frames", whole_schema(1, kMaxScriptFrames, "Animates the object: computes the script once for each of so many frames, with frame counting from 0, always from the voxels it has now. This replaces all voxels it had over time. 1 makes it still")}},
+                       {"from", cell_schema("Computes only the part from here, in the scene")},
+                       {"to", cell_schema()},
+                       {"new_key", new_key_schema()},
+                       {"frames", whole_schema(1, kMaxScriptFrames, "Animates: computes it once for each of so many frames, with frame counting from 0, always from the voxels there are now. Replaces all voxels over time. 1 makes it still")}},
                       {"object", "script"}),
          false, false, run_script_on},
-        {"add_object", "Add object", "Adds an object without voxels. Edit it with edit_voxels or run_script. It grows when voxels are placed outside of it.",
-         frame_schema({{"name", name_schema("What it is called")}, {"low", cell_schema("Its lowest corner")}, {"size", list_schema(whole_schema(1, kMaxModelSize), 3, 3, "Room in cells, as [x, y, z]")}}, {"name", "low", "size"}), false, false, add_object},
-        {"change_objects", "Change objects", "Moves, turns, names, hides or shows, or tags objects and groups, as one undo step. Turns come before moves.",
+        {"add_object", "Add object", "Adds an object without voxels, for edit_voxels or run_script.",
+         frame_schema({{"name", name_schema()}, {"low", cell_schema("Its lowest corner")}, {"size", size_schema()}}, {"name", "low", "size"}), false, false, add_object},
+        {"change_objects", "Change objects", "Moves, turns, names, hides, shows or tags objects and groups, as one undo step. Turns come before moves.",
          frame_schema({{"objects", ids_schema()},
                        {"move", cell_schema("By how much")},
                        {"turn", turn_schema()},
-                       {"new_key", new_key_schema("their places")},
-                       {"name", name_schema("New name, for one object")},
-                       {"visible", flag_schema("Whether they are shown. Hidden ones are not in pictures and exports")},
-                       {"tags", list_schema(name_schema(), 0, 32, "All tags they have from now on")}},
+                       {"new_key", new_key_schema()},
+                       {"name", name_schema("For one object")},
+                       {"visible", flag_schema("Hidden ones are not in pictures and exports")},
+                       {"tags", list_schema(name_schema(), 0, 32, "All they have from now on")}},
                       {"objects"}),
          false, false, change_objects},
-        {"animate_objects", "Animate objects", "Moves and turns objects or groups over time. Each key says how they stand from its frame until the next one, counted from where they stand at frame 0. Nothing is filled in between, so a smooth move needs a key for each frame. All position keys they had are replaced, and without keys they stand still. To animate voxels, use run_script with frames.",
+        {"animate_objects", "Animate objects", "Moves and turns objects or groups over time. Each key says how they stand from its frame until the next one, counted from where they stand at frame 0. Nothing is filled in between, so a smooth move needs a key for each frame. Replaces all position keys they had, and without keys they stand still. To animate voxels, use run_script with frames.",
          scene_schema({{"objects", ids_schema()},
-                       {"keys", list_schema(object_schema({{"frame", whole_schema(1, kLastKey)}, {"move", cell_schema("By how much from frame 0")}, {"turn", turn_schema()}}, {"frame"}), 0, kMaxKeys, "In any order. Turns come before moves")}},
+                       {"keys", list_schema(object_schema({{"frame", whole_schema(1, kLastKey)}, {"move", cell_schema("From frame 0")}, {"turn", turn_schema()}}, {"frame"}), 0, kMaxKeys, "Turns come before moves")}},
                       {"objects", "keys"}),
          false, false, animate_objects},
         {"delete_keys", "Delete keys", "Removes the position and voxel keys that objects have at one frame. The key before lasts longer then.", frame_schema({{"objects", ids_schema()}}, {"objects", "frame"}), false, false, delete_keys},
-        {"set_frame_rate", "Set frame rate", "Says how fast the animation plays, from frame 0 to last_frame and over again.", scene_schema({{"frames_per_second", whole_schema(1, kHighestRate)}}, {"frames_per_second"}), false, false, set_frame_rate},
+        {"set_frame_rate", "Set frame rate", "How fast the animation plays, from frame 0 to last_frame and over again.", scene_schema({{"frames_per_second", whole_schema(1, kHighestRate)}}, {"frames_per_second"}), false, false, set_frame_rate},
         {"duplicate_objects", "Duplicate objects", "Copies objects or groups, and returns the copies.",
-         frame_schema({{"objects", ids_schema()}, {"move", cell_schema("From the original to its copy")}, {"linked", with_default(flag_schema("Copies share their voxels with the original, so that editing one changes all"), false)}}, {"objects", "move"}), false, false, duplicate_objects},
-        {"delete_objects", "Delete objects", "Removes objects, or groups with all that is in them. undo brings them back.", scene_schema({{"objects", ids_schema()}}, {"objects"}), false, false, delete_objects},
+         frame_schema({{"objects", ids_schema()}, {"move", cell_schema("From the original to its copy")}, {"linked", with_default(flag_schema("Copies share their voxels with the original, so editing one changes all"), false)}}, {"objects", "move"}), false, false, duplicate_objects},
+        {"delete_objects", "Delete objects", "Removes objects, or groups with all that is in them.", scene_schema({{"objects", ids_schema()}}, {"objects"}), false, false, delete_objects},
         {"group_objects", "Group objects", "Puts objects or groups into a new group. They must be in the same group, or in none.",
-         scene_schema({{"objects", ids_schema()}, {"name", name_schema("What the group is called")}}, {"objects", "name"}), false, false, group_objects},
-        {"set_colors", "Set colors", "Changes palette colors and their materials, for all voxels that use them.", scene_schema({{"colors", list_schema(color_change_schema(), 1, 255, "What to change")}}, {"colors"}), false, false, set_colors},
-        {"set_look", "Set look", "Changes light, ground and background of rendered pictures. It is saved with the scene.",
-         scene_schema({{"look", choice_schema(names_of(kLooks), "studio, which new scenes have, suits nearly everything: soft light and a slate background without a horizon. daylight has a blue sky, sunset a low warm sun, and night is dark, so that lights stand out")}}, {"look"}), false, false, set_look},
-        {"undo", "Undo", "Takes back the last edit of a scene.", scene_schema({}, {}), false, false, undo},
+         scene_schema({{"objects", ids_schema()}, {"name", name_schema()}}, {"objects", "name"}), false, false, group_objects},
+        {"set_colors", "Set colors", "Changes palette colors and their materials, for all voxels that use them.", scene_schema({{"colors", list_schema(color_change_schema(), 1, 255)}}, {"colors"}), false, false, set_colors},
+        {"set_look", "Set look", "Changes the light, ground and background of rendered pictures, which are saved with the scene.",
+         scene_schema({{"look", look_schema("studio, which new scenes have, suits nearly everything: soft light and a slate background. daylight has a blue sky, sunset a low warm sun, and night is dark, so that lights stand out")}}, {"look"}), false, false, set_look},
+        {"undo", "Undo", "Takes back the last edit.", scene_schema({}, {}), false, false, undo},
         {"redo", "Redo", "Does again what was undone last.", scene_schema({}, {}), false, false, redo},
-        {"take_picture", "Take picture", "Shows the scene as a picture, from as close as all voxels fit. plain is quick, and shows the edges of the voxels and the ground with X in red and Y in green. rendered shows light, shadows and materials, and takes longer. With a path it is also written to a file.",
-         frame_schema({{"object", id_schema("Aims at this object or group instead of all that is visible")},
-                       {"only", with_default(flag_schema("Leaves out everything but the object, which is shown even when it is hidden"), false)},
-                       {"zoom", zoom_schema()},
-                       {"style", with_default(choice_schema({"plain", "rendered"}, "How it is drawn"), "plain")},
-                       {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera stands around the scene, in degrees: 0 is at the end of X, 90 at the end of Y, -90 in front, with X to the right"), -50)},
-                       {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, in degrees: 0 is level, 90 looks straight down"), 25)},
-                       {"width", with_default(whole_schema(64, 2048, "Pixels"), 800)},
-                       {"height", with_default(whole_schema(64, 2048, "Pixels"), 600)},
-                       {"samples", with_default(whole_schema(1, 1024, "Quality of a rendered picture. It stops earlier when it takes too long"), 64)},
-                       {"path", path_schema("Also write it here, as .png")},
-                       {"overwrite", overwrite_schema()}},
-                      {}),
+        {"take_picture", "Take picture", "Shows the scene, from as close as all voxels fit.",
+         frame_schema(view_schema(800, 600, subject_schema({{"style", style_schema("plain")}, {"path", path_schema("Also writes it to this .png file")}, {"show", with_default(flag_schema("false only writes the file, which keeps the picture out of the conversation"), true)}})), {}),
          false, true, take_picture},
-        {"export_turntable", "Export turntable", "Films the scene from all around, once, as a video or as numbered pictures. It works in the background, so other tools can be used meanwhile, on the scene as it is now. Ask turntable_progress until it is finished. One at a time, and it ends with the server. Take a picture first to check the view and the look.",
-         frame_schema({{"path", path_schema("A .gif file, an .mp4 file, or a folder without an ending for .png files. The folder is made when it is missing")},
-                       {"object", id_schema("Aims at this object or group instead of all that is visible")},
-                       {"only", with_default(flag_schema("Leaves out everything but the object, which is shown even when it is hidden"), false)},
-                       {"zoom", zoom_schema()},
-                       {"pictures", with_default(whole_schema(2, 1000, "How many for the whole turn. A video or .gif shows " + std::to_string(platform::kVideoRate) + " in a second"), 4 * platform::kVideoRate)},
-                       {"animated", with_default(flag_schema("Plays the animation meanwhile, over and over, instead of showing one frame. There are as many pictures then as make it end where it began, the number next to pictures"), false)},
-                       {"yaw", with_default(number_schema(-360.0, 360.0, "Where the camera starts, as in take_picture"), -50)},
-                       {"pitch", with_default(number_schema(-90.0, 90.0, "How high it stands, as in take_picture"), 25)},
-                       {"width", with_default(whole_schema(64, 2048, "Pixels. Even for an .mp4 file. A large .gif makes a large file"), 720)},
-                       {"height", with_default(whole_schema(64, 2048, "Pixels. Even for an .mp4 file"), 720)},
-                       {"samples", with_default(whole_schema(1, 1024, "Quality of each picture"), 64)},
-                       {"overwrite", overwrite_schema()}},
+        {"export_pictures", "Export pictures", "Takes a picture of every .vxlr and .vox file in a folder and the folders in it, without opening them as scenes. With more folders, such as before and after, files with the same path go side by side into one picture, all seen from the same place. Writes .png files, and _all.png with all of them, which export_progress shows at the end. Works in the background like export_turntable.",
+         object_schema(view_schema(640, 640, {{"from", list_schema(path_schema(), 1, 4, "Folders, left to right")}, {"to", path_schema("Folder, made when missing")}, {"look", look_schema("Same light and background for all, as in set_look. Without it, each file has its own")}, {"style", style_schema("rendered")}}), {"from", "to"}),
+         false, true, export_pictures},
+        {"export_turntable", "Export turntable", "Films the scene from all around, once. Works in the background, on the scene as it is now, so other tools can be used meanwhile. Ask export_progress until it is finished. One export at a time, and it ends with the server. Take a picture first to check the view.",
+         frame_schema(view_schema(720, 720, subject_schema({{"path", path_schema("A .gif or .mp4 file, or a folder for .png files, made when missing")},
+                                                            {"pictures", with_default(whole_schema(2, 1000, "For the whole turn. A video shows " + std::to_string(platform::kVideoRate) + " in a second"), 4 * platform::kVideoRate)},
+                                                            {"animated", with_default(flag_schema("Plays the animation meanwhile. Takes as many pictures as make it end where it began"), false)}})),
                       {"path"}),
          false, true, export_turntable},
-        {"turntable_progress", "Turntable progress", "Says whether the turntable is working, finished or stopped, how many pictures are done and about how many seconds are left.",
-         object_schema({{"wait", with_default(whole_schema(0, 30, "Seconds to wait for the end before answering"), 20)}}, {}), true, false, turntable_progress},
-        {"stop_turntable", "Stop turntable", "Ends the work on the turntable. Finished pictures stay in the folder. A video is only written when it is finished.",
-         object_schema({}, {}), false, true, stop_turntable},
-        {"export_vox", "Export VOX", "Writes the scene, with all frames and hidden objects, as a .vox file for MagicaVoxel and other programs. This does not save it: use save_scene for that.",
-         scene_schema({{"path", path_schema("The file")}, {"object", part_schema("the whole scene")}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_vox},
-        {"export_mesh", "Export mesh", "Writes all visible voxels as a mesh of flat sides. The ending decides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
-         frame_schema({{"path", path_schema("The file")}, {"object", part_schema("all that is visible")}, {"rounded", with_default(flag_schema("Only .obj: round off the steps between the voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
-        {"export_game", "Export for games", "Writes all visible voxels as a closed mesh with few triangles, levels of detail and textures, in meters and with Y up. The ending decides: .glb has all in one file, .obj has .mtl and .png files beside it.",
-         frame_schema({{"path", path_schema("The file")},
-                       {"object", part_schema("all that is visible")},
-                       {"detail", with_default(number_schema(0.01, 1.0, "Share of the triangles to keep. 1 is the exact shape"), 1)},
-                       {"levels", with_default(whole_schema(1, 5, "Levels of detail, each with half the triangles of the one before"), 1)},
-                       {"pixels_per_voxel", with_default(whole_schema(1, 8, "Of the texture"), 1)},
-                       {"separate_objects", with_default(flag_schema("Keep the objects of the scene apart, instead of one mesh"), false)},
-                       {"animated", with_default(flag_schema("All frames instead of one, as an animation. Only .glb. With separate_objects, those that only move need one mesh, and not one for each frame"), false)},
-                       {"pivot", with_default(choice_schema(names_of(kPivots), "Where the mesh has its origin: middle of the underside, middle, or origin of the scene"), "feet")},
+        {"export_progress", "Export progress", "Says whether export_pictures or export_turntable is working, finished or stopped, and about how many seconds are left.",
+         object_schema({{"wait", with_default(whole_schema(0, 30, "Seconds to wait for the end"), 20)}}, {}), true, false, export_progress},
+        {"stop_export", "Stop export", "Ends the work in the background. Finished pictures stay, an unfinished video is not written.",
+         object_schema({}, {}), false, true, stop_export},
+        {"export_vox", "Export VOX", "Writes all frames and hidden objects as a .vox file for MagicaVoxel and other programs. This does not save the scene.",
+         scene_schema({{"path", path_schema()}, {"object", part_schema()}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_vox},
+        {"export_mesh", "Export mesh", "Writes the visible voxels as a mesh of flat sides: .obj (with .mtl and a palette picture beside it), .ply or .glb.",
+         frame_schema({{"path", path_schema()}, {"object", part_schema()}, {"rounded", with_default(flag_schema("Only .obj: rounds off the steps between voxels"), false)}, {"overwrite", overwrite_schema()}}, {"path"}), false, true, export_mesh},
+        {"export_game", "Export for games", "Writes the visible voxels as a closed mesh with few triangles and textures, with Y up: .glb, or .obj with .mtl and .png files beside it.",
+         frame_schema({{"path", path_schema()},
+                       {"object", part_schema()},
+                       {"detail", with_default(number_schema(0.01, 1.0, "Share of the triangles to keep"), 1)},
+                       {"levels", with_default(whole_schema(1, 5, "Of detail, each with half the triangles of the one before"), 1)},
+                       {"pixels_per_voxel", with_default(whole_schema(1, 8), 1)},
+                       {"separate_objects", with_default(flag_schema("Instead of one mesh"), false)},
+                       {"animated", with_default(flag_schema("All frames, only as .glb. With separate_objects, those that only move need one mesh, and not one for each frame"), false)},
+                       {"pivot", with_default(choice_schema(names_of(kPivots), "Where the mesh has its origin. feet is the middle of the underside"), "feet")},
                        {"voxel_size", with_default(number_schema(0.001, 100.0, "Meters"), Json(0.1f))},
                        {"overwrite", overwrite_schema()}},
                       {"path"}),

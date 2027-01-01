@@ -83,27 +83,11 @@ void add_face(ColoredMesh& mesh, std::vector<Corner> face, int surface) {
     add(face[0], face[1], face[2]);
 }
 
-Image halved(const Image& from) {
-    Image half{std::max(from.width / 2, 1), std::max(from.height / 2, 1), {}};
-    half.pixels.reserve(static_cast<size_t>(half.width) * static_cast<size_t>(half.height));
-    for (int y = 0; y < half.height; ++y)
-        for (int x = 0; x < half.width; ++x) {
-            std::array<int, 4> sum{};
-            for (const auto& [dx, dy] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
-                const Rgba c = from.at(std::min(2 * x + dx, from.width - 1), std::min(2 * y + dy, from.height - 1));
-                sum[0] += c.r * c.a, sum[1] += c.g * c.a, sum[2] += c.b * c.a, sum[3] += c.a;
-            }
-            const auto mean = [&](size_t i) { return static_cast<uint8_t>(sum[3] == 0 ? 0 : (sum[i] + sum[3] / 2) / sum[3]); };
-            half.pixels.push_back({mean(0), mean(1), mean(2), static_cast<uint8_t>((sum[3] + 2) / 4)});
-        }
-    return half;
-}
-
 // The picture, and the same at half the size, down to one pixel.
 std::vector<Image> shrunk_copies(Image picture) {
     std::vector<Image> out;
     out.push_back(std::move(picture));
-    while (out.back().width > 1 || out.back().height > 1) out.push_back(halved(out.back()));
+    while (out.back().width > 1 || out.back().height > 1) out.push_back(shrunk(out.back(), 2));
     return out;
 }
 
@@ -340,7 +324,7 @@ std::optional<std::filesystem::path> file_beside(const std::filesystem::path& fi
 }
 
 Image at_most(Image picture, size_t pixels) {
-    while (picture.pixels.size() > std::max(pixels, size_t{1})) picture = halved(picture);
+    while (picture.pixels.size() > std::max(pixels, size_t{1})) picture = shrunk(picture, 2);
     return picture;
 }
 

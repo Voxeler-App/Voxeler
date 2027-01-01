@@ -42,18 +42,54 @@ private:
     WorkCost cost_{50e-9};
 };
 
-Camera camera_on(const Document& doc, const Subject& subject, const Shot& shot, int views) {
-    Camera camera;
-    camera.yaw = shot.yaw;
-    camera.pitch = shot.pitch;
-    return close_to(doc, subject, camera, static_cast<float>(shot.width) / static_cast<float>(shot.height), views);
-}
-
 // Shows a smaller part of the same picture.
 Camera zoomed(const Camera& camera, float zoom) {
     constexpr float kHalfDegree = std::numbers::pi_v<float> / 360.0f;
     Camera out = camera;
     out.field_of_view = std::atan(std::tan(camera.field_of_view * kHalfDegree) / zoom) / kHalfDegree;
+    return out;
+}
+
+Camera camera_on(std::span<const Subject> subjects, const Shot& shot, int views) {
+    Camera camera;
+    camera.yaw = shot.yaw;
+    camera.pitch = shot.pitch;
+    return zoomed(close_to(subjects, camera, static_cast<float>(shot.width) / static_cast<float>(shot.height), views), shot.zoom);
+}
+
+struct Exposure {
+    std::vector<std::byte> rgba;
+    int samples = 0;
+};
+
+// The first sample is always taken whole. `go_on` is asked before each further part.
+Exposure expose(gpu::Device& device, Renderer& renderer, const Document& doc, const Box& box, const Camera& camera, const Shot& shot, const std::function<bool()>& go_on) {
+    const BrickMap map = brickmap_of_instances(doc, flatten(doc, shot.frame));
+    const auto target = device.create_texture({{shot.width, shot.height, 1}, gpu::Format::RGBA8, false, true});
+    renderer.set_palette(doc.palette);
+    int samples = 0;
+    if (shot.samples == 0) {
+        renderer.set_surroundings(map);
+        EditViewOptions options;
+        options.show_walls = false;
+        renderer.draw_edit_view(target, camera, {box, {}}, options);
+    } else {
+        const RenderSettings settings = render_settings_from(doc.render_objects);
+        renderer.set_scene(map, *doc.materials);
+        const Sampling sampling{.most = shot.samples};
+        Picture picture = renderer.create_picture(shot.width, shot.height, sampling);
+        renderer.aim(picture, camera, settings);
+        Tracer tracer(device, renderer);
+        while (picture.samples() < shot.samples && (picture.samples() == 0 || go_on())) tracer.trace_part(picture, settings, sampling);
+        samples = picture.samples();
+        renderer.draw_picture(target, picture, settings, true, Transparency::Keep);
+    }
+    return {device.read_back(target), samples};
+}
+
+Image image_of(const Shot& shot, std::span<const std::byte> rgba) {
+    Image out{shot.width, shot.height, std::vector<Rgba>(rgba.size() / sizeof(Rgba))};
+    std::ranges::copy(rgba, std::as_writable_bytes(std::span(out.pixels)).begin());
     return out;
 }
 
@@ -76,32 +112,30 @@ auto Photographer::in_studio(const Work& work) {
 }
 
 Photo Photographer::take(const Document& doc, const Shot& shot) {
-    const std::vector<Instance> instances = flatten(doc, shot.frame);
-    const Subject subject = subject_of(doc, instances, shot.object);
-    const Camera camera = zoomed(camera_on(doc, subject, shot, 1), shot.zoom);
-    const BrickMap map = brickmap_of_instances(doc, instances);
-    const RenderSettings settings = render_settings_from(doc.render_objects);
+    const Subject subject = subject_of(doc, flatten(doc, shot.frame), shot.object);
+    const Camera camera = camera_on({&subject, 1}, shot, 1);
     return in_studio([&](gpu::Device& device, Renderer& renderer) -> Photo {
-        const auto target = device.create_texture({{shot.width, shot.height, 1}, gpu::Format::RGBA8, false, true});
-        renderer.set_palette(doc.palette);
-        int samples = 0;
-        if (shot.samples == 0) {
-            renderer.set_surroundings(map);
-            EditViewOptions options;
-            options.show_walls = false;
-            renderer.draw_edit_view(target, camera, {subject.box, {}}, options);
-        } else {
-            renderer.set_scene(map, *doc.materials);
-            const Sampling sampling{.most = shot.samples};
-            Picture picture = renderer.create_picture(shot.width, shot.height, sampling);
-            renderer.aim(picture, camera, settings);
-            Tracer tracer(device, renderer);
-            const auto end = Clock::now() + kLongest;
-            while (picture.samples() < shot.samples && (picture.samples() == 0 || Clock::now() < end)) tracer.trace_part(picture, settings, sampling);
-            samples = picture.samples();
-            renderer.draw_picture(target, picture, settings, true, Transparency::Keep);
+        const auto end = Clock::now() + kLongest;
+        const Exposure made = expose(device, renderer, doc, subject.box, camera, shot, [&] { return Clock::now() < end; });
+        return {png_bytes(shot.width, shot.height, made.rgba), made.samples};
+    });
+}
+
+std::vector<Image> Photographer::take_alike(const std::vector<Document>& docs, const Shot& shot, const StopFlag& stop) {
+    std::vector<Subject> subjects;
+    for (const Document& doc : docs) subjects.push_back(subject_of(doc, flatten(doc, shot.frame), shot.object));
+    const Camera camera = camera_on(subjects, shot, 1);
+    return in_studio([&](gpu::Device& device, Renderer& renderer) {
+        std::vector<Image> out;
+        for (const Subject& subject : subjects) {
+            go_on_unless(stop);
+            const Exposure made = expose(device, renderer, *subject.doc, subject.box, camera, shot, [&] {
+                go_on_unless(stop);
+                return true;
+            });
+            out.push_back(image_of(shot, made.rgba));
         }
-        return {png_bytes(shot.width, shot.height, device.read_back(target)), samples};
+        return out;
     });
 }
 
@@ -111,7 +145,7 @@ void Photographer::go_around(const Document& doc, const Turn& turn, const StopFl
     std::vector<Instance> all;
     for (const int frame : std::set(turn.frames.begin(), turn.frames.end())) std::ranges::copy(flatten(doc, frame), std::back_inserter(all));
     const Subject subject = subject_of(doc, all, shot.object);
-    const Camera first = zoomed(camera_on(doc, subject, shot, static_cast<int>(pictures)), shot.zoom);
+    const Camera first = camera_on({&subject, 1}, shot, static_cast<int>(pictures));
     const Vec3f middle = (to_float(subject.box.lo) + to_float(subject.box.hi)) * 0.5f;
     const RenderSettings settings = render_settings_from(doc.render_objects);
     in_studio([&](gpu::Device& device, Renderer& renderer) {

@@ -193,6 +193,14 @@ TEST_CASE("arguments are checked with the schema") {
     }
 }
 
+TEST_CASE("clients read a shorter schema, without limits that do not matter to them") {
+    const Json schema = object_schema({{"at", list_schema(whole_schema(-(1 << 24), 1 << 24), 3, 3, "[x, y, z]")}, {"steps", list_schema(object_schema({{"name", text_schema(4)}}, {}), 1, 9)}, {"share", with_default(number_schema(0.0, 1.0, "How much"), 1)}}, {"at"});
+    CHECK(to_text(told(schema)) == to_text(parse_json(R"({"type":"object","required":["at"],"properties":{
+        "at":{"type":"array","description":"[x, y, z]","items":{"type":"integer"}},
+        "steps":{"type":"array","maxItems":9,"items":{"type":"object","properties":{"name":{"type":"string"}}}},
+        "share":{"type":"number","description":"How much","minimum":0,"maximum":1,"default":1}}})")));
+}
+
 TEST_CASE("files are only found inside of the folders") {
     TempFolder t;
     const fs::path in = t.path / "in", other = t.path / "other", out = t.path / "out", twin = t.path / "in side";
@@ -340,6 +348,14 @@ TEST_CASE("tools describe themselves") {
             if (const Json* usual = property.find("default")) CHECK_NOTHROW(checked(*usual, property, name));
     }
     for (const char* name : {"read_scene", "read_palette", "read_voxels"}) CHECK(std::find_if(tools().begin(), tools().end(), [&](const mcp::Tool& t) { return t.name == name; })->only_reads);
+}
+
+TEST_CASE("the tools take little room in a conversation") {
+    Server server{Folders(std::array{fs::temp_directory_path()})};
+    const Json answer = asked(server, modern("tools/list"));
+    size_t bytes = 0;
+    for (const Json& tool : answer.at("result").at("tools").list()) bytes += tool.at("name").text().size() + tool.at("description").text().size() + to_text(tool.at("inputSchema")).size();
+    CHECK(bytes < 20000);
 }
 
 TEST_CASE("a scene is made, saved, closed and opened again") {
@@ -720,14 +736,14 @@ TEST_CASE("the camera is as close as all voxels fit") {
                 camera.yaw = yaw;
                 camera.pitch = pitch;
                 INFO(aspect, " ", yaw, " ", pitch);
-                const std::array<float, 4> r = reach(close_to(doc, subject, camera, aspect), aspect);
+                const std::array<float, 4> r = reach(close_to({&subject, 1}, camera, aspect), aspect);
                 CHECK(most(r) == Approx(0.9).epsilon(0.001));
                 // It touches both sides where it is tight.
                 CHECK(std::max(std::min(r[0], r[1]), std::min(r[2], r[3])) == Approx(0.9).epsilon(0.001));
 
                 const Vec3f middle = (to_float(subject.box.lo) + to_float(subject.box.hi)) * 0.5f;
                 for (const int views : {5, 100}) {
-                    const Camera first = close_to(doc, subject, camera, aspect, views);
+                    const Camera first = close_to({&subject, 1}, camera, aspect, views);
                     float widest = 0.0f;
                     for (int v = 0; v < views; ++v) widest = std::max(widest, most(reach(turned_to(first, middle, first.yaw + 6.2831853f * static_cast<float>(v) / static_cast<float>(views), pitch), aspect)));
                     CHECK(widest == Approx(0.9).epsilon(0.01));
@@ -796,12 +812,146 @@ TEST_CASE("a picture is written to a file as well") {
     again["overwrite"] = true;
     d.call("take_picture", std::move(again));
     CHECK(read_file(d.folder.path / "a.png") != shown);
+
+    Object quiet = small;
+    quiet["show"] = false;
+    CHECK(d.failure("take_picture", quiet).find("already there") != std::string::npos);
+    quiet["path"] = "b.png";
+    CHECK(d.result("take_picture", quiet).at("content").list().size() == 1);
+    CHECK(read_file(d.folder.path / "b.png") == shown);
+    quiet.erase("path");
+    CHECK(d.failure("take_picture", quiet) == "without \"show\" it needs a \"path\"");
+}
+
+TEST_CASE("pictures are taken of all files in a folder, and of versions side by side") {
+    Desk d;
+    for (const char* name : {"before", "before/deep", "before/.hidden", "after", "after/deep"}) fs::create_directory(d.folder.path / name);
+    // A red block, and above it a green one that only some have.
+    const auto save = [&](const std::string& path, bool taller, const char* look = "studio") {
+        d.begin();
+        d.on("set_colors", {{"colors", List{Object{{"color", 1}, {"rgb", "#ff0000"}}, Object{{"color", 2}, {"rgb", "#00ff00"}}}}});
+        d.on("run_script", {{"object", d.add("A", at_cell(0, 0, 0), List{4, 4, 12})}, {"script", taller ? "z < 4 ? 1 : 2" : "z < 4 ? 1 : 0"}});
+        d.on("set_look", {{"look", look}});
+        d.on(path.ends_with(".vox") ? "export_vox" : "save_scene", {{"path", path}});
+        d.call("close_scene", {{"scene", d.scene}, {"discard_changes", true}});
+    };
+    save("before/a.vox", false);
+    save("before/deep/b.vxlr", false, "night");
+    save("before/.hidden/c.vox", false);
+    const auto with = [](Object more) {
+        more.insert({{"to", "out"}, {"width", 96}, {"height", 64}, {"samples", 4}, {"style", "plain"}});
+        return more;
+    };
+    const auto ended = [&] {
+        Json result = d.result("export_progress", {});
+        while (parse_json(result.at("content").list().front().at("text").text()).find("seconds_left")) result = d.result("export_progress", {});
+        return result;
+    };
+    const auto facts_of = [](const Json& result) { return parse_json(result.at("content").list().front().at("text").text()); };
+    const auto picture = [&](const char* name) { return read_image(d.folder.path / "out" / name); };
+    // Left, right, top and bottom of what has this color, in a part of the picture.
+    const auto reach = [](const Image& image, int from, int to, const auto& wanted) {
+        std::array<int, 4> out{to, -1, image.height, -1};
+        for (int y = 0; y < image.height; ++y)
+            for (int x = from; x < to; ++x)
+                if (wanted(image.at(x, y))) out = {std::min(out[0], x - from), std::max(out[1], x - from), std::min(out[2], y), std::max(out[3], y)};
+        return out;
+    };
+    const auto red = [](Rgba c) { return c.r > 100 && c.g < c.r / 2 && c.b < c.r / 2; };
+    const auto green = [](Rgba c) { return c.g > 100 && c.r < c.g / 2 && c.b < c.g / 2; };
+
+    SUBCASE("one folder") {
+        d.call("export_pictures", with({{"from", List{"before"}}}));
+        const Json result = ended(), facts = facts_of(result);
+        CHECK(facts.at("state").text() == "finished");
+        CHECK(facts.at("pictures").whole() == 2);
+        CHECK(facts.at("done").whole() == 2);
+        CHECK(facts.at("files") == Json(List{"a.png", "deep/b.png"}));
+        CHECK(picture("a.png").width == 96);
+        CHECK(picture("deep/b.png").height == 64);
+        CHECK_FALSE(fs::exists(d.folder.path / "out/.hidden"));
+        // Small enough to be shown as it is.
+        CHECK(from_base64(result.at("content").list().at(1).at("data").text()) == read_file(d.folder.path / "out/_all.png"));
+        const int columns = facts.at("sheet_columns").whole();
+        CHECK(picture("_all.png").width == 8 + columns * (96 + 8));
+        CHECK(d.failure("export_pictures", with({{"from", List{"before"}}})).find("already there") != std::string::npos);
+        d.call("export_pictures", with({{"from", List{"before"}}, {"overwrite", true}}));
+        CHECK(facts_of(ended()).at("state").text() == "finished");
+    }
+    SUBCASE("versions side by side, from the same place") {
+        save("after/a.vox", true);
+        CHECK(d.failure("export_pictures", with({{"from", List{"before", "after"}}})).find("deep/b.vxlr") != std::string::npos);
+        CHECK_FALSE(fs::exists(d.folder.path / "out"));
+        save("after/deep/b.vxlr", true);
+        d.call("export_pictures", with({{"from", List{"before", "after"}}}));
+        CHECK(facts_of(ended()).at("pictures").whole() == 4);
+        const Image both = picture("a.png");
+        REQUIRE(both.width == 192);
+        CHECK(reach(both, 0, 96, green)[1] == -1);
+        CHECK(reach(both, 96, 192, green)[1] > 0);
+        const std::array<int, 4> left = reach(both, 0, 96, red), right = reach(both, 96, 192, red);
+        CHECK(left[1] > left[0]);
+        // Nothing covers the lower edge and the sides.
+        for (const size_t side : {size_t{0}, size_t{1}, size_t{3}}) CHECK(std::abs(left[side] - right[side]) <= 1);
+    }
+    SUBCASE("in the light of each file, or in the same") {
+        const auto corners = [&](Object more) {
+            more.insert({{"from", List{"before"}}, {"style", "rendered"}, {"overwrite", true}});
+            d.call("export_pictures", with(std::move(more)));
+            ended();
+            return std::pair(picture("a.png").at(0, 0), picture("deep/b.png").at(0, 0));
+        };
+        const auto [own_a, own_b] = corners({});
+        CHECK(own_a != own_b);
+        const auto [same_a, same_b] = corners({{"look", "daylight"}});
+        CHECK(std::abs(same_a.b - same_b.b) <= 2);
+        CHECK(same_a != own_a);
+    }
+    SUBCASE("two files of one name") {
+        save("before/a.vxlr", true);
+        d.call("export_pictures", with({{"from", List{"before"}}}));
+        CHECK(facts_of(ended()).at("files") == Json(List{"a.vox.png", "a.vxlr.png", "deep/b.png"}));
+    }
+    SUBCASE("a file that cannot be read is named, and what was made before stays") {
+        put(d.folder.path / "before/b.vox", "nothing");
+        d.result("export_pictures", with({{"from", List{"before"}}}));
+        CHECK(d.failure("export_progress").find("b.vox") != std::string::npos);
+        CHECK(fs::exists(d.folder.path / "out/a.png"));
+        CHECK_FALSE(fs::exists(d.folder.path / "out/_all.png"));
+    }
+    SUBCASE("stopped before the end, with one at a time") {
+        Object slow = with({{"from", List{"before"}}, {"style", "rendered"}});
+        slow["samples"] = 1024;
+        slow["width"] = slow["height"] = 2048;
+        d.call("export_pictures", slow);
+        CHECK(d.failure("export_pictures", slow).find("being made already") != std::string::npos);
+        const Json result = d.result("stop_export", {});
+        CHECK(facts_of(result).at("state").text() == "stopped");
+        CHECK(result.at("content").list().size() == 1);
+        CHECK_FALSE(fs::exists(d.folder.path / "out/_all.png"));
+    }
+    SUBCASE("what cannot be made is refused at once") {
+        CHECK(d.failure("export_pictures", with({{"from", List{"missing"}}})).find("not a folder") != std::string::npos);
+        CHECK(d.failure("export_pictures", with({{"from", List{".."}}})).find("not a folder") != std::string::npos);
+        CHECK(d.failure("export_pictures", with({{"from", List{"before/a.vox"}}})).find("not a folder") != std::string::npos);
+        CHECK(d.failure("export_pictures", with({{"from", List{"after"}}})).find("no .vxlr or .vox files") != std::string::npos);
+        CHECK(d.failure("export_pictures", with({{"from", List{}}})).find("1 to 4 entries") != std::string::npos);
+        // The folder itself can be named, and a link in the way of the pictures is not followed.
+        TempFolder other;
+        fs::create_directory(d.folder.path / "out");
+        fs::create_directory_symlink(other.path, d.folder.path / "out/before");
+        CHECK(d.failure("export_pictures", with({{"from", List{"."}}})).find("may be used") != std::string::npos);
+        fs::remove(d.folder.path / "out/before");
+        put(d.folder.path / "out/before", "x");
+        CHECK(d.failure("export_pictures", with({{"from", List{d.folder.path.string()}}})).find("is a file") != std::string::npos);
+        CHECK(fs::is_empty(other.path));
+    }
 }
 
 TEST_CASE("a turntable shows the scene from all around, while other tools go on") {
     Desk d;
     d.begin();
-    CHECK(d.failure("turntable_progress").find("no turntable was started") != std::string::npos);
+    CHECK(d.failure("export_progress").find("no export was started") != std::string::npos);
     const int node = d.add_block("A", at_cell(0, 0, 0));
     const Object small{{"scene", d.scene}, {"width", 64}, {"height", 64}, {"samples", 4}, {"yaw", 10}};
     const auto with = [&](Object more) {
@@ -809,8 +959,8 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         return more;
     };
     const auto ended = [&] {
-        Json facts = d.call("turntable_progress");
-        while (facts.at("state").text() == "working") facts = d.call("turntable_progress");
+        Json facts = d.call("export_progress");
+        while (facts.at("state").text() == "working") facts = d.call("export_progress");
         return facts;
     };
 
@@ -862,13 +1012,13 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         CHECK(d.failure("export_turntable", with({{"path", "other"}})).find("being made already") != std::string::npos);
         CHECK_FALSE(fs::exists(d.folder.path / "other"));
         d.on("delete_objects", {{"objects", List{node}}});
-        CHECK(d.call("turntable_progress", {{"wait", 0}}).at("state").text() == "working");
-        const Json facts = d.call("stop_turntable");
+        CHECK(d.call("export_progress", {{"wait", 0}}).at("state").text() == "working");
+        const Json facts = d.call("stop_export");
         CHECK(facts.at("state").text() == "stopped");
         const int done = facts.at("done").whole();
         CHECK(done < 1000);
         CHECK(std::distance(fs::directory_iterator(d.folder.path / "turn"), {}) == done);
-        CHECK(d.call("turntable_progress").at("state").text() == "stopped");
+        CHECK(d.call("export_progress").at("state").text() == "stopped");
     }
     SUBCASE("the server ends before the work does") { d.call("export_turntable", with({{"path", "turn"}, {"pictures", 1000}})); }
     SUBCASE("as a video") {
@@ -877,7 +1027,7 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         CHECK(content(d.folder.path / "turn.mp4").substr(4, 4) == "ftyp");
         CHECK(d.failure("export_turntable", with({{"path", "turn.mp4"}})).find("already there") != std::string::npos);
         d.call("export_turntable", with({{"path", "half.mp4"}, {"pictures", 1000}}));
-        d.call("stop_turntable");
+        d.call("stop_export");
         CHECK(std::distance(fs::directory_iterator(d.folder.path), {}) == 1);
     }
     SUBCASE("as a GIF") {
@@ -889,7 +1039,7 @@ TEST_CASE("a turntable shows the scene from all around, while other tools go on"
         CHECK(gif.delays == std::vector{3, 4, 3, 3, 4, 3});
         CHECK(gif.pictures[0] != gif.pictures[1]);
         d.call("export_turntable", with({{"path", "half.gif"}, {"pictures", 1000}}));
-        d.call("stop_turntable");
+        d.call("stop_export");
         CHECK(std::distance(fs::directory_iterator(d.folder.path), {}) == 1);
     }
     SUBCASE("what cannot be made is refused at once") {
@@ -1193,7 +1343,7 @@ TEST_CASE("all open scenes together have a limit, and what is refused changes no
     const Document before = first.editor.document();
     // The same voxels count once.
     const std::string copy = workshop.add(before, std::nullopt);
-    CHECK_THROWS_WITH_AS(workshop.add(document_of(noise(3)), std::nullopt), "the open scenes would take more than 1 MB of voxels", InvalidArgument);
+    CHECK_THROWS_WITH_AS(workshop.add(document_of(noise(3)), std::nullopt), "the scenes together would take more than 1 MB of voxels", InvalidArgument);
     CHECK_THROWS_AS(workshop.apply(first, document_of(noise(3))), InvalidArgument);
     CHECK(same_content(first.editor.document(), before));
     CHECK_FALSE(first.editor.can_undo());

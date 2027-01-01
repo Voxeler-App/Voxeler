@@ -26,11 +26,11 @@ struct Quality {
     const char* about;
 };
 constexpr std::array<Quality, 7> kQualities{{
-    {"roughness", &Material::roughness, 0.0, 1.0, any_of(MaterialKind::Metal, MaterialKind::Glass, MaterialKind::Plastic, MaterialKind::Wax), "All but matte and light: 0 is a mirror"},
-    {"metalness", &Material::metalness, 0.0, 1.0, any_of(MaterialKind::Metal), "Metal: share of metallic reflection"},
-    {"transparency", &Material::transparency, 0.0, 1.0, any_of(MaterialKind::Glass), "Glass: share of light that passes"},
+    {"roughness", &Material::roughness, 0.0, 1.0, any_of(MaterialKind::Metal, MaterialKind::Glass, MaterialKind::Plastic, MaterialKind::Wax), "0 is a mirror. Not for matte and light"},
+    {"metalness", &Material::metalness, 0.0, 1.0, any_of(MaterialKind::Metal), "Metal"},
+    {"transparency", &Material::transparency, 0.0, 1.0, any_of(MaterialKind::Glass), "Glass"},
     {"density", &Material::density, 0.0, 1.0, any_of(MaterialKind::Glass, MaterialKind::Wax), "Glass: how much it tints. Wax: how soon light turns inside"},
-    {"refraction", &Material::refraction, 1.0, 3.0, any_of(MaterialKind::Glass, MaterialKind::Plastic, MaterialKind::Wax), "Glass, plastic and wax: index of refraction"},
+    {"refraction", &Material::refraction, 1.0, 3.0, any_of(MaterialKind::Glass, MaterialKind::Plastic, MaterialKind::Wax), "Glass, plastic and wax: index"},
     {"emission", &Material::emission, 0.0, 1.0, any_of(MaterialKind::Emissive), "Light: how strong"},
     {"power", &Material::power, 0.0, 4.0, any_of(MaterialKind::Emissive), "Light: each step is four times as bright"},
 }};
@@ -91,9 +91,9 @@ Json palette_facts(const Document& doc) {
 Json color_change_schema() {
     std::vector<std::string> names;
     for (const ReadyMaterial& r : kReadyMaterials) names.push_back(name_of(r));
-    Json::Members out{{"color", whole_schema(1, 255, "Which palette color")},
-                      {"rgb", text_schema(7, "Like #c08040")},
-                      {"material", choice_schema(names, "Starts from the usual values of this material. Without it, the numbers below change the one it has")}};
+    Json::Members out{{"color", whole_schema(1, 255)},
+                      {"rgb", text_schema(7, "#c08040")},
+                      {"material", choice_schema(names, "Starts from its usual values. Without it, the numbers change the material there is")}};
     for (const Quality& q : kQualities) out.emplace(q.name, number_schema(q.low, q.high, q.about));
     return object_schema(std::move(out), {"color"});
 }

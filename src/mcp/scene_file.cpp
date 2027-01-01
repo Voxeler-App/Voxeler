@@ -11,8 +11,10 @@
 
 namespace vxl::mcp {
 
+bool is_scene(const std::filesystem::path& path) { return is_save_file(path) || extension_of(path) == ".vox"; }
+
 Document read_scene(const std::filesystem::path& path) {
-    if (const std::string ending = extension_of(path); ending != ".vxlr" && ending != ".vox") throw FileError(to_utf8(path.filename()) + " is not a scene. Its name must end in .vxlr or .vox");
+    if (!is_scene(path)) throw FileError(to_utf8(path.filename()) + " is not a scene. Its name must end in .vxlr or .vox");
     Document doc = with_sky_found(vxl::read_scene(read_file(path)), path);
     // Unreadable values fail here, not in the middle of an edit later.
     render_settings_from(doc.render_objects);

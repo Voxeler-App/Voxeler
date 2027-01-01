@@ -8,11 +8,6 @@
 
 namespace vxl::mcp {
 
-struct Answer {
-    Json facts;
-    std::vector<std::byte> png = {};  // empty without a picture
-};
-
 struct Tool {
     std::string name, title, about;
     Json input;  // schema

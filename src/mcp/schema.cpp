@@ -128,4 +128,24 @@ Json checked(const Json& value, const Json& schema, const std::string& place) {
     return value;
 }
 
+Json told(const Json& schema) {
+    constexpr double kFar = 1 << 20;
+    const auto& all = schema.members();
+    const auto matters = [&](const std::string& name) {
+        if (name == "minimum" || name == "maximum") return all.at("maximum").number() < kFar;
+        if (name == "maxItems") return all.at("minItems") != all.at("maxItems");
+        if (name == "required") return !all.at("required").list().empty();
+        return name != "minItems" && name != "minLength" && name != "maxLength" && name != "pattern" && name != "additionalProperties";
+    };
+    Json::Members out;
+    for (const auto& [name, value] : all)
+        if (matters(name)) out.emplace(name, name == "items" ? told(value) : value);
+    if (const Json* properties = schema.find("properties")) {
+        Json::Members inner;
+        for (const auto& [name, property] : properties->members()) inner.emplace(name, told(property));
+        out["properties"] = std::move(inner);
+    }
+    return out;
+}
+
 }  // namespace vxl::mcp

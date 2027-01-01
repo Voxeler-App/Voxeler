@@ -59,12 +59,16 @@ void Workshop::apply(OpenScene& scene, Document next) {
     scene.editor.apply(std::move(next));
 }
 
+void check_room(const std::vector<const Document*>& docs, size_t max_bytes) {
+    for (const Document* doc : docs) check_nodes(*doc);
+    if (bytes_of(docs) > max_bytes) throw InvalidArgument("the scenes together would take more than " + std::to_string(max_bytes >> 20) + " MB of voxels");
+}
+
 void Workshop::check_room(const OpenScene* replaced, const Document& next) const {
-    check_nodes(next);
     std::vector<const Document*> docs{&next};
     for (const auto& [name, scene] : scenes_)
         if (&scene != replaced) docs.push_back(&scene.editor.document());
-    if (bytes_of(docs) > max_bytes_) throw InvalidArgument("the open scenes would take more than " + std::to_string(max_bytes_ >> 20) + " MB of voxels");
+    mcp::check_room(docs, max_bytes_);
 }
 
 }  // namespace vxl::mcp

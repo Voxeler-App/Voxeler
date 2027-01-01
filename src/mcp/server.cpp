@@ -60,7 +60,7 @@ Json tool_facts(const Tool& tool) {
     return Json::Members{{"name", tool.name},
                          {"title", tool.title},
                          {"description", tool.about},
-                         {"inputSchema", tool.input},
+                         {"inputSchema", told(tool.input)},
                          {"annotations", Json::Members{{"readOnlyHint", tool.only_reads}, {"destructiveHint", tool.may_destroy}, {"openWorldHint", false}}}};
 }
 
@@ -104,8 +104,10 @@ ProtocolError unknown_method(const std::string& method) { return ProtocolError(C
 
 std::string Server::instructions() const {
     return "Voxeler edits voxel scenes: objects made of colored cells, without a window. Start with new_scene or open_scene, and name the scene in every other call. "
-           "Coordinates are whole numbers with z up. Look at the result with take_picture, and keep it with save_scene. The user can open the saved file in the Voxeler app. "
-           "Files can only be read and written in these folders and what is in them: " + workshop_.folders.list();
+           "Positions are whole numbers [x, y, z] in the scene, with z up, and both corners of a box are part of it. Look at the result with take_picture, and keep it with save_scene. "
+           "The user can open the saved file in the Voxeler app. For pictures of many files, or of several versions side by side, use export_pictures. "
+           "When a tool is missing, say so instead of replacing Voxeler with a program of your own. "
+           "Paths are absolute, or start from the first of these folders. Files can only be read and written in them and what is in them: " + workshop_.folders.list();
 }
 
 Json Server::call(const Json& params) {

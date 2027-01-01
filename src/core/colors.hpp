@@ -30,6 +30,9 @@ Palette palette_from_text(const Palette& old, const std::string& text);  // GIMP
 std::string gpl_text(const Palette& palette);
 Image palette_image(const Palette& palette);  // 256x1
 
+// So many times smaller. What is transparent does not color the rest.
+Image shrunk(const Image& from, int by);
+
 // Blends between two entries, over the ones in between.
 Palette with_ramp(const Palette& palette, uint8_t from, uint8_t to);
 // Exchanges two entries everywhere, so the scene looks the same.

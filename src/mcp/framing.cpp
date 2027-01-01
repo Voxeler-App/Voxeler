@@ -22,12 +22,13 @@ struct Cells {
     PlacedBlock block;
 };
 
-std::vector<Cells> cells_of(const Document& doc, const Subject& subject) {
+std::vector<Cells> cells_of(std::span<const Subject> subjects) {
     std::vector<Cells> out;
-    for (const Instance& i : subject.instances) {
-        const VoxelModel& m = model_at(doc, i.model);
-        for (const PlacedBlock& b : blocks_of(m)) out.push_back({&i, m.size(), b});
-    }
+    for (const Subject& s : subjects)
+        for (const Instance& i : s.instances) {
+            const VoxelModel& m = model_at(*s.doc, i.model);
+            for (const PlacedBlock& b : blocks_of(m)) out.push_back({&i, m.size(), b});
+        }
     return out;
 }
 
@@ -68,7 +69,7 @@ float start_of(std::span<const Cells> all, Vec3f pivot, Vec3f direction) {
 
 Subject subject_of(const Document& doc, std::span<const Instance> instances, std::optional<int> object) {
     const std::vector<int> wanted = object ? leaf_nodes(doc, *object) : std::vector<int>{};
-    Subject out;
+    Subject out{&doc, {}, {}};
     std::set<std::tuple<int, uint8_t, int, int, int>> known;
     for (const Instance& i : instances) {
         if (!i.visible || (object && std::find(wanted.begin(), wanted.end(), i.node) == wanted.end())) continue;
@@ -86,13 +87,21 @@ Subject subject_of(const Document& doc, std::span<const Instance> instances, std
     return out;
 }
 
+Box box_around(std::span<const Subject> subjects) {
+    std::optional<Box> out;
+    for (const Subject& s : subjects)
+        if (!s.instances.empty()) out = out ? joined(*out, s.box) : s.box;
+    return out.value_or(subjects.front().box);
+}
+
 // Each edge of the picture is a plane through the eye, and the first voxel along its normal must not be behind it.
-Camera close_to(const Document& doc, const Subject& subject, const Camera& camera, float aspect, int views) {
-    if (subject.instances.empty()) return framed(camera, to_float(subject.box.lo), to_float(subject.box.hi));
+Camera close_to(std::span<const Subject> subjects, const Camera& camera, float aspect, int views) {
+    const std::vector<Cells> cells = cells_of(subjects);
+    const Box box = box_around(subjects);
+    if (cells.empty()) return framed(camera, to_float(box.lo), to_float(box.hi));
     constexpr int kEnough = 36;  // Between them a voxel comes closer to the edge by less than half a percent.
     const int sides = std::min(views, kEnough);
-    const std::vector<Cells> cells = cells_of(doc, subject);
-    const Vec3f middle = (to_float(subject.box.lo) + to_float(subject.box.hi)) * 0.5f;
+    const Vec3f middle = (to_float(box.lo) + to_float(box.hi)) * 0.5f;
     const float high = std::tan(camera.field_of_view * std::numbers::pi_v<float> / 360.0f) * kFilled, wide = high * aspect;
     constexpr float kFar = std::numeric_limits<float>::infinity();
     float left = kFar, right = kFar, bottom = kFar, top = kFar;

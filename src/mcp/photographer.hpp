@@ -6,6 +6,7 @@
 #include <span>
 #include <vector>
 
+#include "core/colors.hpp"
 #include "core/stop.hpp"
 #include "format/document.hpp"
 #include "render/renderer.hpp"
@@ -29,6 +30,9 @@ struct Photo {
 class Photographer {
 public:
     Photo take(const Document& doc, const Shot& shot);
+
+    // One picture of each scene, all from the same place, which is as close as all voxels of each of them fit. Takes as long as it needs. Throws Stopped.
+    std::vector<Image> take_alike(const std::vector<Document>& docs, const Shot& shot, const StopFlag& stop);
 
     // Rendered pictures from all around, starting with `first`, however long they take. Throws Stopped.
     struct Turn {
