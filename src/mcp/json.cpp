@@ -234,6 +234,8 @@ struct Writer {
 
 }  // namespace
 
+bool operator==(const Json& a, const Json& b) { return a.value_ == b.value_; }
+
 Json::Json(float v) : value_(std::strtod(number_text(v).c_str(), nullptr)) {}
 
 bool Json::is_whole() const { return is_number() && std::trunc(number()) == number() && std::abs(number()) <= static_cast<double>(kMaxExact); }

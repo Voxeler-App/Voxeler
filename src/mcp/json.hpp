@@ -62,7 +62,8 @@ public:
         std::visit(f, value_);
     }
 
-    friend bool operator==(const Json&, const Json&) = default;
+    // Not defaulted here: that looks into Members while this type is incomplete, and libc++ 19 then moves it in memory byte by byte, which breaks a map.
+    friend bool operator==(const Json& a, const Json& b);
 
 private:
     template <typename T>
