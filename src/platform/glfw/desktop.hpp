@@ -56,5 +56,7 @@ std::filesystem::path settings_folder();
 std::filesystem::path program_folder();
 // Where a release that includes the other renderers has them.
 std::filesystem::path bundled_renderers();
+// Windows only: what assistants start, which is not in the folder above when Voxeler is from the Microsoft Store.
+std::filesystem::path assistant_server();
 
 }  // namespace vxl::platform

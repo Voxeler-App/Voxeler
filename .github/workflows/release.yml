@@ -21,6 +21,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           path: files
+          pattern: "{macos,linux,windows}"
           merge-multiple: true
       - run: cd files && sha256sum Voxeler-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - run: gh release create "$TAG" files/* --draft --verify-tag --generate-notes --title "Voxeler $TAG"

@@ -187,6 +187,9 @@ target_compile_definitions(voxeler_mcp_server PRIVATE VOXELER_VERSION="${PROJECT
 target_link_libraries(voxeler_mcp_server PUBLIC voxeler_editor PRIVATE voxeler_video voxeler_options)
 add_executable(voxeler_mcp src/mcp/main.cpp)
 target_link_libraries(voxeler_mcp PRIVATE voxeler_mcp_server voxeler_options)
+if(MINGW)
+  target_link_options(voxeler_mcp PRIVATE -municode)
+endif()
 if(VOXELER_DESKTOP AND APPLE)
   # Goes along with the app, which tells assistants where it is.
   add_custom_command(TARGET voxeler_mcp POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_CONTENT_DIR:voxeler>/MacOS

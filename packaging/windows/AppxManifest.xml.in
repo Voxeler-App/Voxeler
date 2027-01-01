@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the Microsoft Store. The names in Identity and PublisherDisplayName are from Partner Center, under Product identity. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 rescap">
+  <Identity Name="OdysseusU.Voxeler" Publisher="CN=E3D899D2-F357-432D-AD67-41AE34DFE2EF" Version="@VERSION@" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Voxeler</DisplayName>
+    <PublisherDisplayName>OdysseusU</PublisherDisplayName>
+    <Logo>images\Store.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="Voxeler" Executable="voxeler.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Voxeler" Description="Voxel editor" BackgroundColor="transparent" Square150x150Logo="images\Tile.png" Square44x44Logo="images\Icon.png" />
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="scene" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Voxeler scene</uap:DisplayName>
+            <uap:Logo>images\Icon.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.vxlr</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap3:FileTypeAssociation>
+        </uap:Extension>
+        <!-- Assistants start the server by this name, as the folder of the package changes with every version. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="voxeler_mcp.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="voxeler_mcp.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include <windows.h>
+#include <appmodel.h>
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -67,6 +68,21 @@ std::optional<std::filesystem::path> run(const CLSID& kind, const FileType& type
     return answer_of(dialog);
 }
 
+std::filesystem::path known_folder(const KNOWNFOLDERID& id) {
+    PWSTR text = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(id, 0, nullptr, &text);
+    const std::filesystem::path folder = SUCCEEDED(result) ? std::filesystem::path(text) : std::filesystem::path();
+    CoTaskMemFree(text);
+    if (folder.empty()) throw FileError("cannot find the settings folder");
+    return folder;
+}
+
+// Its folder changes with every version then, and only Windows may start programs in it.
+bool from_store() {
+    UINT32 length = 0;
+    return GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
+}
+
 constexpr wchar_t kAdvice[] = L"\n\nUpdating the graphics driver often helps. It is on the website of NVIDIA, AMD or Intel, or of the maker of your computer.";
 
 void show_problem(const wchar_t* text) { MessageBoxW(nullptr, text, L"Voxeler", MB_OK | MB_ICONERROR | MB_SETFOREGROUND); }
@@ -121,14 +137,7 @@ std::vector<std::string> command_line() {
 
 void report_crashes() { SetUnhandledExceptionFilter(tell_of_crash); }
 
-std::filesystem::path settings_folder() {
-    PWSTR text = nullptr;
-    const HRESULT result = SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &text);
-    const std::filesystem::path folder = SUCCEEDED(result) ? std::filesystem::path(text) : std::filesystem::path();
-    CoTaskMemFree(text);
-    if (folder.empty()) throw FileError("cannot find the settings folder");
-    return folder;
-}
+std::filesystem::path settings_folder() { return known_folder(FOLDERID_RoamingAppData); }
 
 std::filesystem::path program_folder() {
     std::wstring file(32768, L'\0');
@@ -136,5 +145,14 @@ std::filesystem::path program_folder() {
     return std::filesystem::path(file).parent_path();
 }
 std::filesystem::path bundled_renderers() { return program_folder() / "renderers"; }
+
+std::filesystem::path assistant_server() {
+    const std::filesystem::path name = "voxeler_mcp.exe";
+    const bool store = from_store();
+    const std::filesystem::path server = (store ? known_folder(FOLDERID_LocalAppData) / "Microsoft" / "WindowsApps" : program_folder()) / name;
+    // Other ways to look fail on the names that Windows gives to programs from the Store.
+    if (GetFileAttributesW(server.c_str()) != INVALID_FILE_ATTRIBUTES) return server;
+    throw FileError(store ? "assistants cannot start Voxeler. Turn on voxeler_mcp in the settings of Windows, under \"App execution aliases\"" : "the server for assistants is missing: " + to_utf8(server));
+}
 
 }  // namespace vxl::platform

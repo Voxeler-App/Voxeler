@@ -2,7 +2,6 @@
 
 #include <imgui.h>
 
-#include "core/errors.hpp"
 #include "core/gltf.hpp"
 #include "core/paths.hpp"
 
@@ -29,9 +28,7 @@ std::string settings_text(const std::filesystem::path& server, const std::filesy
 }  // namespace
 
 void AssistantDialog::open(platform::Host& host) {
-    const std::filesystem::path server = host.assistant_server();
-    if (!std::filesystem::is_regular_file(server)) throw FileError("the server for assistants is missing: " + to_utf8(server));
-    server_ = server;
+    server_ = host.assistant_server();
     folder_ = from_utf8(host.load_setting("assistant_folder"));
     if (std::error_code gone; !std::filesystem::is_directory(folder_, gone)) folder_.clear();
     note_.clear();

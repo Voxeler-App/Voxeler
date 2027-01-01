@@ -63,7 +63,10 @@ public:
     void save_setting(const std::string& name, const std::string& text) override { settings[name] = text; }
     std::filesystem::path own_folder() override { return "own"; }
     std::vector<std::filesystem::path> renderer_folders() override { return {own_renderers, bundled_renderers}; }
-    std::filesystem::path assistant_server() override { return "voxeler_mcp"; }
+    std::filesystem::path assistant_server() override {
+        if (!std::filesystem::is_regular_file("voxeler_mcp")) throw FileError("the server for assistants is missing");
+        return "voxeler_mcp";
+    }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override {
         std::vector<std::string> real = arguments;
         // Scripts must not depend on the network.

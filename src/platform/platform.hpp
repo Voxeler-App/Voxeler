@@ -129,7 +129,7 @@ public:
     virtual std::filesystem::path own_folder() = 0;
     // Folders that may have the other renderers. The first is the user's own, for downloads.
     virtual std::vector<std::filesystem::path> renderer_folders() = 0;
-    // The program voxeler_mcp, which assistants start.
+    // The program voxeler_mcp, which assistants start. Throws when it is missing.
     virtual std::filesystem::path assistant_server() = 0;
     // See start_program. A new frame follows whenever the program has news.
     virtual std::unique_ptr<Program> start(const std::vector<std::string>& arguments) = 0;

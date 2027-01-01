@@ -33,7 +33,12 @@ std::optional<vxl::mcp::Server> server_for(const std::vector<std::filesystem::pa
 
 }  // namespace
 
+#ifdef _WIN32
+// Or folders with accents in their names would arrive broken.
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     auto server = server_for({argv + 1, argv + argc});
     if (!server) return 2;
     try {

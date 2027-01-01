@@ -45,6 +45,9 @@ The web page finds the newest release by itself, as long as its files keep their
     tools/release_linux.sh <file.tar.gz>
     tools/release_windows.sh <build dir> <setup.exe> <file.zip>
 
+For the Microsoft Store, GitHub's build also makes `Voxeler-store.msix`, in its artifact `store`. It is uploaded in Partner Center by hand, and signed by the Store.
+`tools/windows_package.sh` makes it, and says how to try it on Windows.
+
 The disk image that GitHub makes is not signed. The one for a release is made on a Mac with the certificate, whose SHA-1 is shown by `security find-identity -v -p codesigning`:
 
     VOXELER_CERTIFICATE=<SHA-1> cmake --build build --target release

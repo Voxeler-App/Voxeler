@@ -75,10 +75,17 @@ jobs:
       # The machines have no graphics driver, so what draws is not tested here.
       - run: ctest --test-dir build -j4 --output-on-failure -R "^(format|core|import|game|editor|program|plugin|video|layering|vox_|vxlr_)"
       - run: tools/release_folder.sh build Voxeler && zip -qr Voxeler-windows-x64.zip Voxeler && tools/windows_installer.sh Voxeler Voxeler-windows-x64-setup.exe
+      - run: tools/windows_package.sh Voxeler Voxeler-store Voxeler-store.msix
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows
           path: |
             Voxeler-windows-x64-setup.exe
             Voxeler-windows-x64.zip
+          if-no-files-found: error
+      # Not for the release, as Windows only takes it once the Store has signed it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: store
+          path: Voxeler-store.msix
           if-no-files-found: error

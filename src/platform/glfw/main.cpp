@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "app/app.hpp"
+#include "core/errors.hpp"
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
 #include "desktop.hpp"
@@ -121,9 +122,11 @@ public:
     std::vector<std::filesystem::path> renderer_folders() override { return {own_folder() / "renderers", platform::bundled_renderers()}; }
     std::filesystem::path assistant_server() override {
 #ifdef _WIN32
-        return platform::program_folder() / "voxeler_mcp.exe";
+        return platform::assistant_server();
 #else
-        return platform::program_folder() / "voxeler_mcp";
+        const std::filesystem::path server = platform::program_folder() / "voxeler_mcp";
+        if (!std::filesystem::is_regular_file(server)) throw FileError("the server for assistants is missing: " + to_utf8(server));
+        return server;
 #endif
     }
     std::unique_ptr<platform::Program> start(const std::vector<std::string>& arguments) override { return platform::start_program(arguments, glfwPostEmptyEvent); }
