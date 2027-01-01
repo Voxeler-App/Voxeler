@@ -9,7 +9,7 @@
   <a href="https://github.com/voxeler-app/Voxeler/releases"><img src="https://img.shields.io/github/downloads/voxeler-app/Voxeler/total?label=downloads&color=35d6ff" alt="Downloads"></a>
   <a href="https://github.com/voxeler-app/Voxeler/actions/workflows/build.yml"><img src="https://github.com/voxeler-app/Voxeler/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-8f62ff" alt="License: GPL 3.0"></a>
-  <a href="https://github.com/sponsors/OdysseusU"><img src="https://img.shields.io/badge/donate-GitHub_Sponsors-ff5fa2?logo=githubsponsors&logoColor=white" alt="Donate on GitHub Sponsors"></a>
+  <a href="https://github.com/sponsors/Voxeler-App"><img src="https://img.shields.io/badge/donate-GitHub_Sponsors-ff5fa2?logo=githubsponsors&logoColor=white" alt="Donate on GitHub Sponsors"></a>
 </p>
 
 <p align="center">
@@ -118,7 +118,7 @@ open build/Voxeler.app     # macOS
 
 ## Say thanks
 
-Voxeler is free, without accounts, ads or tracking. If it made you smile, you can [buy its maker some time](https://github.com/sponsors/OdysseusU),
+Voxeler is free, without accounts, ads or tracking. If it made you smile, you can [buy its maker some time](https://github.com/sponsors/Voxeler-App),
 star the repository, or show what you built. All three help.
 
 ## License
