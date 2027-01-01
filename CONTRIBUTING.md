@@ -38,16 +38,33 @@ The window of the macOS disk image is in `packaging/disk`: the folder and the ar
 
 ## Releases
 
-GitHub builds and tests every change on all three systems, on Windows without the tests that draw. A tag such as `v0.1.0` also prepares a draft with the files, which is then published by hand.
-The web page finds the newest release by itself, as long as its files keep their names. To make them by hand, all from a Mac with Docker, mingw-w64 and makensis:
+GitHub builds and tests every change on all three systems, on Windows without the tests that draw. For a release:
 
-    cmake --build build --target release             # macOS
+1. Set the version in `CMakeLists.txt`, push it to `main`, and wait until the build passes.
+2. Push a tag with that version. GitHub then prepares a draft with the files for all systems and their checksums, which only maintainers see:
+
+       git tag v0.1.1 && git push origin v0.1.1
+
+3. Replace the disk image in the draft, as the one from GitHub is not signed: the certificate for macOS stays on the maintainer's Mac. `security find-identity -v -p codesigning` shows its SHA-1.
+
+       VOXELER_CERTIFICATE=<SHA-1> cmake --build build --target release
+       gh release download v0.1.1 --dir draft
+       cp build/release/Voxeler.dmg draft/Voxeler-macos-arm64.dmg
+       (cd draft && shasum -a 256 Voxeler-* > SHA256SUMS.txt && gh release upload v0.1.1 Voxeler-macos-arm64.dmg SHA256SUMS.txt --clobber)
+
+4. Publish the draft on GitHub. The web page finds the newest release by itself, as long as its files keep their names.
+5. For the Microsoft Store, download the artifact `store` from the build of the tag, and upload its `Voxeler-store.msix` in Partner Center. Microsoft signs it, and updates it for those who have it.
+
+| | Signed by | By hand |
+|---|---|---|
+| macOS | the maintainer, and notarized by Apple | replaced in the draft |
+| Windows, installer and `.zip` | nobody yet | |
+| Microsoft Store | Microsoft | uploaded in Partner Center |
+| Linux | nobody | |
+
+The files can also be made without GitHub, from a Mac with Docker, mingw-w64 and makensis:
+
     tools/release_linux.sh <file.tar.gz>
     tools/release_windows.sh <build dir> <setup.exe> <file.zip>
 
-For the Microsoft Store, GitHub's build also makes `Voxeler-store.msix`, in its artifact `store`. It is uploaded in Partner Center by hand, and signed by the Store.
-`tools/windows_package.sh` makes it, and says how to try it on Windows.
-
-The disk image that GitHub makes is not signed. The one for a release is made on a Mac with the certificate, whose SHA-1 is shown by `security find-identity -v -p codesigning`:
-
-    VOXELER_CERTIFICATE=<SHA-1> cmake --build build --target release
+Only the package for the Store needs Windows. `tools/windows_package.sh` makes it, and says how to try it there.
