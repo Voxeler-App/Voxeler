@@ -90,18 +90,28 @@ save. The four looks set the light, "Move sun" lets you drag it in the view, and
 
 Six ready materials next to the palette: matte, plastic, metal, glass, wax, light. Each color has its own.
 
-The live view is Voxeler's own path tracer. Final images can also come from Cycles, LuxCore or Mitsuba, chosen in the
+The live view is Voxeler's own path tracer. Final images can also come from Cycles, LuxCore or, on a Mac, Mitsuba, chosen in the
 Render page. They are downloaded when first wanted, straight from their makers, and can be removed there again.
 
-| | Download | On disk | Needs |
+| | Runs on | Download: macOS, Windows, Linux | On disk |
 |---|---|---|---|
-| Cycles | 255 MB | 640 MB | macOS 13 |
-| LuxCore | 84 MB | 110 MB | macOS 14 |
-| Mitsuba | 60 MB | 180 MB | |
-| Python, once for all | 34 MB | 110 MB | |
+| Cycles | macOS 13, Windows, Linux | 255, 356, 428 MB | 640 to 850 MB |
+| LuxCore | macOS 14, Windows, Linux | 84, 83, 100 MB | 110 to 150 MB |
+| Mitsuba | macOS | 60 MB | 180 MB |
+| Python, once for all | | 34, 36, 48 MB | 100 to 150 MB |
 
-They go to `~/Library/Application Support/Voxeler/renderers`, for Apple silicon only so far. `packaging/renderers.txt` lists
-every file with its checksum, and `tools/fetch_renderers.sh` downloads them. Voxeler runs them as separate programs, each driven
+Cycles uses the graphics card if it can, else the processor. LuxCore always uses the processor. The Render page says what each of them leaves out.
+
+On a Mac they need Apple silicon. On Linux, LuxCore needs the library `libatomic.so.1`, in the package `libatomic1` of Debian and Ubuntu, and
+the download needs `curl`. They go here, and never touch a Python of your own:
+
+| | |
+|---|---|
+| macOS | `~/Library/Application Support/Voxeler/renderers` |
+| Windows | `%APPDATA%\Voxeler\renderers` |
+| Linux | `~/.config/Voxeler/renderers` |
+
+`packaging/renderers.txt`, `renderers_windows.txt` and `renderers_linux.txt` list every file with its checksum. Voxeler runs the renderers as separate programs, each driven
 by one script in `src/render/scripts`. Licences: `packaging/licenses`.
 
 ## Files

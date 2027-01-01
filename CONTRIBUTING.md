@@ -18,6 +18,10 @@ The web page has [a repository of its own](https://github.com/Voxeler-App/voxele
     tools/test_linux.sh <build dir> <image dir>    # Vulkan with validation layers, in Docker
 
 `tests/ui/*.txt` replay mouse and keyboard input through the real interface, offscreen. Commands: `src/platform/headless/replay.cpp`.
+After a change to the other renderers, this also downloads them on GitHub's Linux and Windows, and compares a picture of each with one from a Mac:
+
+    gh workflow run build.yml --ref <branch> -f renderers=true
+
 Sanitizers: configure with `-DCMAKE_BUILD_TYPE=Debug -DVOXELER_SANITIZE=ON`.
 
 ## Shaders

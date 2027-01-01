@@ -81,6 +81,7 @@ All of these were built that way, and every picture was rendered in Voxeler.
 
 - **Sculpt:** brushes, boxes, lines, stamps, mirrors, selections, and one-line scripts that grow landscapes. Objects up to 16,384 voxels long
 - **Light:** a path tracer on your graphics card, six materials, four ready looks, fog, bloom and depth of field. A Full HD image takes about three seconds on an M1
+- **Other renderers:** final images can also come from Cycles and LuxCore, and on a Mac from Mitsuba. Voxeler downloads them when you want them
 - **Animate:** keys for objects and for voxels. Turntables as MP4, GIF or images, and sprite sheets
 - **Export:** `.glb` with textures, levels of detail and animation, OBJ, `.vox`, and a plugin for Godot
 - **Import:** `.vox`, Qubicle, OBJ meshes, point clouds, pictures and height maps
@@ -98,7 +99,7 @@ All of these were built that way, and every picture was rendered in Voxeler.
 On Windows it is not signed yet, so the system asks about it once: choose More info > Run anyway.
 
 **How ready is it?** It is young. macOS is where it grew up and where it is tested most. Windows and Linux are brand new:
-if something breaks there, [tell us](https://github.com/voxeler-app/Voxeler/issues). The extra renderers (Cycles, LuxCore, Mitsuba) are for Macs only so far.
+if something breaks there, [tell us](https://github.com/voxeler-app/Voxeler/issues).
 
 ## Build from source
 
