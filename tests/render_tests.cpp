@@ -6,6 +6,7 @@
 #include <limits>
 #include <numbers>
 #include <random>
+#include <sstream>
 
 #include "core/edit_ops.hpp"
 #include "core/errors.hpp"
@@ -1126,6 +1127,29 @@ TEST_CASE("other renderers never get a number without a value") {
     settings.sky = SkyKind::Uniform;
     CHECK_THROWS_AS(scene_of(settings), InvalidArgument);
     std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("every kind of computer gets the same versions of the other renderers") {
+    // The name and version at the start of a file name, as in numpy-2.6.0-cp313-cp313-win_amd64.whl.
+    const auto versions_in = [](std::string_view list) {
+        std::vector<std::string> out;
+        for (const RendererPart& part : parts_in(list)) {
+            std::istringstream lines(part.files);
+            for (std::string name, bytes, checksum, address; lines >> name >> bytes >> checksum >> address;) {
+                CAPTURE(address);
+                CHECK(std::stoull(bytes) > 0);
+                CHECK(checksum.size() == 64);
+                CHECK(checksum.find_first_not_of("0123456789abcdef") == std::string::npos);
+                CHECK(address.starts_with("https://"));
+                const std::string file = address.substr(address.rfind('/') + 1);
+                out.push_back(name + " " + file.substr(0, file.find('-', file.find('-') + 1)));
+            }
+        }
+        return out;
+    };
+    const std::vector<std::string> wanted = versions_in(renderer_lists().front());
+    CHECK(wanted.size() == 7);
+    for (const std::string_view list : renderer_lists()) CHECK(versions_in(list) == wanted);
 }
 
 TEST_CASE("parts of the other renderers are told apart by their exact files") {

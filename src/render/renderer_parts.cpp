@@ -6,7 +6,9 @@
 #include "core/errors.hpp"
 #include "core/vox_io.hpp"
 #include "generated/fetch_renderers_sh.hpp"
+#include "generated/renderers_linux_txt.hpp"
 #include "generated/renderers_txt.hpp"
+#include "generated/renderers_windows_txt.hpp"
 
 namespace vxl {
 
@@ -34,6 +36,8 @@ std::string_view renderer_list() {
     return {};
 #endif
 }
+
+std::array<std::string_view, 3> renderer_lists() { return {renderers_txt, renderers_linux_txt, renderers_windows_txt}; }
 
 const std::vector<RendererPart>& renderer_parts() {
     static const std::vector<RendererPart> parts = parts_in(renderer_list());

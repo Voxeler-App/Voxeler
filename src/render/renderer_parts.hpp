@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -21,6 +22,8 @@ inline constexpr const char* kPythonPart = "python";  // needed by all others
 std::vector<RendererPart> parts_in(std::string_view list);
 // Those made for this kind of computer.
 std::string_view renderer_list();
+// Of every kind of computer.
+std::array<std::string_view, 3> renderer_lists();
 const std::vector<RendererPart>& renderer_parts();
 const RendererPart* renderer_part(std::string_view name);
 std::string_view fetch_script();

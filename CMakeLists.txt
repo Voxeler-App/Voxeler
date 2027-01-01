@@ -74,7 +74,7 @@ else()
 endif()
 
 foreach(file src/render/scripts/cycles.py src/render/scripts/luxcore.py src/render/scripts/mitsuba.py src/render/scripts/voxeler_scene.py tools/fetch_renderers.sh
-    packaging/renderers.txt)
+    packaging/renderers.txt packaging/renderers_linux.txt packaging/renderers_windows.txt)
   get_filename_component(name ${file} NAME)
   string(REPLACE "." "_" identifier ${name})
   set(header ${CMAKE_BINARY_DIR}/embedded/generated/${identifier}.hpp)
