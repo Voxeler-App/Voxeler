@@ -163,4 +163,4 @@ star the repository, or show what you built. All three help.
 
 ---
 
-<p align="center"><sub>Made with the help of <a href="https://claude.com/claude-code">Claude Code</a>.</sub></p>
+<p align="center"><sub>Built with the help of <a href="https://claude.com/claude-code">Claude Code</a>.</sub></p>
