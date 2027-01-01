@@ -9,7 +9,10 @@ import time
 sys.path.insert(0, sys.argv[1])
 import pyluxcore
 
-from voxeler_scene import BRIGHTEST, GLASS_BOUNCES, SCENE, SMOOTH, WAX_TURNS, absorption, ground_ply, kept_per_turn, parts, place, say
+from voxeler_scene import BRIGHTEST, FOLDER, GLASS_BOUNCES, SCENE, SMOOTH, WAX_TURNS, absorption, ground_ply, kept_per_turn, parts, place, say
+
+# On Windows, LuxCore cannot open a path with letters that are not in the code page of the system. So it only gets names.
+os.chdir(FOLDER)
 
 VIEW = SCENE["camera"]
 PASSES = SCENE["samples"]
@@ -70,7 +73,7 @@ def add_part(put, name, part, mesh):
         put(inside + "ior", 1.0)
         put(material + "type", "null")
         put(material + "volume.interior", name + "inside")
-    put(f"scene.objects.{name}.ply", mesh)
+    put(f"scene.objects.{name}.ply", os.path.basename(mesh))
     put(f"scene.objects.{name}.material", name)
 
 
@@ -101,7 +104,7 @@ def scene_properties():
 
     if "image" in SCENE["sky"]:
         put("scene.lights.sky.type", "infinite")
-        put("scene.lights.sky.file", place(SCENE["sky"]["image"]))
+        put("scene.lights.sky.file", SCENE["sky"]["image"])
         put("scene.lights.sky.gamma", 1.0)
         put("scene.lights.sky.transformation", [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])
     else:
@@ -143,13 +146,13 @@ def config_properties():
         "batch.haltspp": PASSES,
         "film.imagepipelines.0.0.type": "INTEL_OIDN" if SCENE["denoise"] else "NOP",
         "film.outputs.0.type": "RGB_IMAGEPIPELINE",
-        "film.outputs.0.filename": place("picture.exr"),
+        "film.outputs.0.filename": "picture.exr",
         "film.outputs.1.type": "ALPHA",
-        "film.outputs.1.filename": place("alpha.exr"),
+        "film.outputs.1.filename": "alpha.exr",
         "film.outputs.2.type": "ALBEDO",
-        "film.outputs.2.filename": place("albedo.exr"),
+        "film.outputs.2.filename": "albedo.exr",
         "film.outputs.3.type": "AVG_SHADING_NORMAL",
-        "film.outputs.3.filename": place("normal.exr"),
+        "film.outputs.3.filename": "normal.exr",
     }
     for name, value in settings.items():
         properties.Set(pyluxcore.Property(name, value))

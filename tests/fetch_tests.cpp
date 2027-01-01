@@ -254,10 +254,10 @@ TEST_CASE("the real files arrive and make the same picture everywhere" * doctest
     Document doc = with_model(new_document({8, 8, 8}), 0, solid({8, 8, 8}, 1));
     doc.palette[1] = {200, 40, 40, 255};
     RenderSettings settings;
-    settings.sky_color = {0.4f, 0.6f, 1.0f};
+    settings.sky = SkyKind::Atmosphere;  // comes as a file
     const OfflineScene scene = offline_scene(doc, 0, {framed(Camera{}, {-4.0f, -4.0f, 0.0f}, {4.0f, 4.0f, 8.0f}), 96, 64, 64, true}, settings, std::nullopt);
     // From Cycles on a Mac.
-    constexpr std::array kAll{0.1095, 0.0448, 0.0586}, kMiddle{0.1396, 0.00532, 0.00789};
+    constexpr std::array kAll{0.0689, 0.0262, 0.0275}, kMiddle{0.0667, 0.00226, 0.00261};
     for (const OfflineEngine& engine : offline_engines()) {
         CAPTURE(engine.name);
         const auto begin = Clock::now();
