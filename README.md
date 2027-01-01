@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="docs/media/logo.webp" alt="The logo of Voxeler: a dark cube with a glowing V across two of its sides" width="128">
+</p>
+
+<p align="center">
   <a href="https://voxeler-app.github.io/"><img src="docs/media/title.webp" alt="VOXELER, written with voxels of plastic, light, glass and wax" width="100%"></a>
 </p>
 
@@ -85,8 +89,8 @@ All of these were built that way, and every picture was rendered in Voxeler.
 
 | | | Needs |
 |---|---|---|
-| **macOS** | [Voxeler-macos-arm64.dmg](https://github.com/voxeler-app/Voxeler/releases/latest) | macOS 12, a Mac with Apple silicon |
-| **Windows** | [Voxeler-windows-x64.zip](https://github.com/voxeler-app/Voxeler/releases/latest) | Windows 10, a graphics driver with Vulkan |
+| **macOS** | [Voxeler-macos-arm64.dmg](https://github.com/voxeler-app/Voxeler/releases/latest) | macOS 12 or later, a Mac with Apple silicon |
+| **Windows** | [Voxeler-windows-x64.zip](https://github.com/voxeler-app/Voxeler/releases/latest) | Windows 10 or later, a graphics driver with Vulkan |
 | **Linux** | [Voxeler-linux-x64.tar.gz](https://github.com/voxeler-app/Voxeler/releases/latest) | A system from 2023 or later, a graphics driver with Vulkan, `zenity` for file dialogs |
 
 **The first start.** Voxeler is not signed with a paid certificate yet, so your system will ask about it once.

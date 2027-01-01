@@ -10,6 +10,9 @@
 #include "core/paths.hpp"
 #include "core/vox_io.hpp"
 #include "desktop.hpp"
+#ifdef __linux__
+#include "generated/window_icon.hpp"
+#endif
 #include "platform/program.hpp"
 #include "platform/video.hpp"
 
@@ -244,6 +247,18 @@ private:
     std::exception_ptr failure_;
 };
 
+#ifdef __linux__
+// The other systems find the icon in the program, and Wayland wants none from a window.
+void show_icon(GLFWwindow* window) {
+    if (glfwGetPlatform() != GLFW_PLATFORM_X11) return;
+    constexpr int kSide = 64;
+    static_assert(window_icon.size() == kSide * kSide * 4);
+    auto pixels = window_icon;
+    const GLFWimage image{kSide, kSide, pixels.data()};
+    glfwSetWindowIcon(window, 1, &image);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -254,6 +269,9 @@ int main(int argc, char** argv) {
     int result = 1;
     if (GLFWwindow* window = glfwCreateWindow(1440, 900, "Voxeler", nullptr, nullptr)) {
         try {
+#ifdef __linux__
+            show_icon(window);
+#endif
             Desktop desktop(window);
             if (argc > 1) desktop.open(argv[1]);
             desktop.run();

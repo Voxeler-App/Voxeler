@@ -1,0 +1,2 @@
+// GLFW gives windows the icon of this name.
+GLFW_ICON ICON "voxeler.ico"

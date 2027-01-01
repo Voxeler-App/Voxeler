@@ -5,6 +5,7 @@
   <key>CFBundleName</key><string>Voxeler</string>
   <key>CFBundleDisplayName</key><string>Voxeler</string>
   <key>CFBundleIdentifier</key><string>local.voxeler</string>
+  <key>CFBundleIconFile</key><string>Voxeler</string>
   <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>${PROJECT_VERSION}</string>
