@@ -6,7 +6,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 source=$root/packaging/windows
 version=$(sed -n 's/^project(Voxeler VERSION \([0-9.]*\).*/\1/p' "$root/CMakeLists.txt")
-cp -R "$1" "$2"
+mkdir "$2"
 cp -R "$source/images" "$2/images"
 # The same icon for light and dark, but Windows puts a plate behind it unless there are files for both.
 for icon in "$2"/images/*_altform-unplated.png; do
@@ -26,4 +26,6 @@ if command -v cygpath > /dev/null; then
   export MSYS2_ARG_CONV_EXCL='*'
 fi
 makepri new /pr "$folder" /cf "$settings" /mn "$folder/AppxManifest.xml" /of "$folder/resources.pri" /o
+# Only now, as the index is for the icons.
+cp -R "$1/." "$2/"
 makeappx pack /d "$folder" /p "$output" /o
