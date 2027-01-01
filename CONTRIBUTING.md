@@ -8,8 +8,7 @@ How to build: see the [front page](README.md#build-from-source). Contributions a
 ## Where things are
 
 `src/core` knows voxels, `src/gpu` knows Metal and Vulkan, `src/render` draws, `src/app` is the interface, `src/platform` the window, `src/mcp` the server
-for assistants. A test makes sure that each only uses the layers below it. The whole design is in [`docs/SPEC.md`](docs/SPEC.md),
-progress and known problems in [`docs/STATUS.md`](docs/STATUS.md).
+for assistants. A test makes sure that each only uses the layers below it.
 
 ## Tests
 
