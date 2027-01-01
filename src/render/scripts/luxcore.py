@@ -131,6 +131,7 @@ def config_properties():
     settings = {
         "renderengine.type": "PATHCPU",
         "sampler.type": "SOBOL",
+        "film.hw.enable": False,  # Finishing the picture with OpenCL fails on some Macs.
         "film.width": SCENE["width"],
         "film.height": SCENE["height"],
         "path.pathdepth.total": bounces + 32 + turns,
