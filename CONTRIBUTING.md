@@ -29,6 +29,8 @@ After editing one: `cmake -P tools/compile_shaders.cmake`. It needs glslang and 
 The logo is a scene, `packaging/icon/voxeler.vxlr`: open it in Voxeler. The other files in that folder are made from one picture of it,
 for the Mac app, the Windows program, the window on Linux, and everything else. Up to 32 pixels, the cube fills more of the icon.
 
+The window of the macOS disk image is in `packaging/disk`: the folder and the arrow are scenes too, and `DS_Store` has the places of the icons, written by `tools/disk_layout.py`.
+
 ## Releases
 
 GitHub builds and tests every change on all three systems, on Windows without the tests that draw. A tag such as `v0.1.0` also prepares a draft with the files, which is then published by hand.
@@ -37,3 +39,7 @@ The web page finds the newest release by itself, as long as its files keep their
     cmake --build build --target release             # macOS
     tools/release_linux.sh <file.tar.gz>
     tools/release_windows.sh <build dir> <file.zip>
+
+The disk image that GitHub makes is not signed. The one for a release is made on a Mac with the certificate, whose SHA-1 is shown by `security find-identity -v -p codesigning`:
+
+    VOXELER_CERTIFICATE=<SHA-1> cmake --build build --target release
