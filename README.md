@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://voxeler-app.github.io/Voxeler/"><img src="site/media/title.webp" alt="VOXELER, written with voxels of plastic, light, glass and wax" width="100%"></a>
+  <a href="https://voxeler-app.github.io/"><img src="docs/media/title.webp" alt="VOXELER, written with voxels of plastic, light, glass and wax" width="100%"></a>
 </p>
 
 <h3 align="center">Build small worlds, one cube at a time. Then light them for real.</h3>
@@ -22,19 +22,19 @@ Voxeler is a free voxel editor with a path tracer inside. You stack cubes, paint
 press Render, and watch the light bounce around in what you just made.
 
 <p align="center">
-  <img src="site/media/astra.webp" alt="A glowing jellyfish of voxels, turning while its tentacles move" width="480">
-  <br><sub>An animated turntable, straight out of Voxeler. <a href="https://voxeler-app.github.io/Voxeler/">See it in full on the website</a>.</sub>
+  <img src="docs/media/astra.webp" alt="A glowing jellyfish of voxels, turning while its tentacles move" width="480">
+  <br><sub>An animated turntable, straight out of Voxeler. <a href="https://voxeler-app.github.io/">See it in full on the website</a>.</sub>
 </p>
 
 ## What you can do with it
 
 **Sculpt.** Brushes, boxes, lines, stamps, mirrors, and one-line scripts that grow whole landscapes. Objects can be up to 16,384 voxels long.
 
-![The Sculpt page, with a castle made of towers and walls](site/media/app-sculpt.webp)
+![The Sculpt page, with a castle made of towers and walls](docs/media/app-sculpt.webp)
 
 **Light.** Six materials, four ready looks, and a sun you drag around. The picture sharpens while you watch. A Full HD image takes about three seconds on an M1.
 
-![The Render page at night, with a flying saucer that lights the meadow below it](site/media/app-render-night.webp)
+![The Render page at night, with a flying saucer that lights the meadow below it](docs/media/app-render-night.webp)
 
 **Animate.** Move objects, change voxels from frame to frame, and save turntables as video or GIF, or sprite sheets for your game.
 
@@ -42,7 +42,7 @@ press Render, and watch the light bounce around in what you just made.
 
 **Invite a robot.** Voxeler comes with an MCP server, so an AI assistant can build next to you. Everything below was made and photographed that way:
 
-![Eighteen models: castle, flying saucer, floating island, volcano, jellyfish, mushroom house, potions, steam train, owl, fireworks, cake, pumpkin, windmill, city, wave, stained glass, penguins, galaxy](site/media/gallery.webp)
+![Eighteen models: castle, flying saucer, floating island, volcano, jellyfish, mushroom house, potions, steam train, owl, fireworks, cake, pumpkin, windmill, city, wave, stained glass, penguins, galaxy](docs/media/gallery.webp)
 
 ## Download
 
