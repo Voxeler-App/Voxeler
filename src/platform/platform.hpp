@@ -118,6 +118,8 @@ public:
     virtual void set_clipboard(const std::string& text) = 0;
     virtual std::string clipboard() = 0;
     virtual void set_cursor(Cursor cursor) = 0;
+    // Shows a web page in the user's browser.
+    virtual void open_page(const std::string& address) = 0;
     // What the user's keyboard has where this key is on an American one. Empty when unknown.
     virtual std::string sign_on(Key key) = 0;
     // Small texts kept between runs, such as where the user put the panels. Empty before the first save.

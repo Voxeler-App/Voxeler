@@ -97,6 +97,7 @@ public:
         if (!shape) shape = glfwCreateStandardCursor(standard_cursor(cursor));
         glfwSetCursor(window_, shape);
     }
+    void open_page(const std::string& address) override { platform::show_page(address); }
     std::string sign_on(platform::Key key) override {
         int position = GLFW_KEY_UNKNOWN;
         if (key >= Key::kA && key <= Key::kZ) position = GLFW_KEY_A + static_cast<int>(key) - static_cast<int>(Key::kA);

@@ -34,6 +34,8 @@ constexpr std::array kSelectors{ToolEntry{Icon::Area, "Area", "Drag on screen. S
                                 ToolEntry{Icon::SameColor, "Color", "Every voxel of one color", Tool::SelectColor, Command::SameColor},
                                 ToolEntry{Icon::Move, "Move", "Drag the selected voxels inside the object", Tool::Move, Command::Move},
                                 ToolEntry{Icon::Pick, "Pick", "Take a color, or hold Alt", Tool::PickColor, Command::Pick}};
+constexpr const char* kDonations = "https://www.patreon.com/odysseus_ulysse/membership";
+
 struct ActionEntry {
     Icon icon;
     const char* label;
@@ -165,6 +167,10 @@ void App::menu_bar() {
     for (const auto& [label, mode] : {std::pair{"Sculpt", Mode::Sculpt}, std::pair{"Render", Mode::Render}}) {
         if (choice(label, editor_.mode == mode)) set_mode(mode);
     }
+    const float free = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Donate").x - 2.0f * ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(free, 0.0f));
+    if (ImGui::MenuItem("Donate")) guarded([&] { host_.open_page(kDonations); });
+    ImGui::SetItemTooltip("Voxeler is free. Support its maker on Patreon, in your browser");
     ImGui::EndMainMenuBar();
 }
 

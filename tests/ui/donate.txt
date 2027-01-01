@@ -1,0 +1,14 @@
+# The button at the end of the menu bar leads to the donations, also in a narrow window.
+size 1280 800
+expect page
+press Donate
+expect page https://www.patreon.com/odysseus_ulysse/membership
+frames 2
+shot wide.png
+size 700 600
+restart
+press Donate
+expect page https://www.patreon.com/odysseus_ulysse/membership
+expect error no
+frames 2
+shot narrow.png

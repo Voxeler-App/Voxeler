@@ -45,6 +45,10 @@ std::optional<std::filesystem::path> show_folder_dialog() {
     return run(panel);
 }
 
+void show_page(const std::string& address) {
+    if (![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@(address.c_str())]]) throw FileError("cannot open " + address);
+}
+
 std::filesystem::path settings_folder() {
     NSURL* folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     if (!folder) throw FileError("cannot find the settings folder");

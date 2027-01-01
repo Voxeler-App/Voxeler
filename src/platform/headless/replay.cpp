@@ -54,6 +54,7 @@ public:
     void set_clipboard(const std::string& text) override { clipboard_text = text; }
     std::string clipboard() override { return clipboard_text; }
     void set_cursor(platform::Cursor) override {}
+    void open_page(const std::string& address) override { page = address; }
     std::string sign_on(platform::Key key) override {
         const auto it = signs.find(key);
         return it == signs.end() ? "" : it->second;
@@ -73,7 +74,7 @@ public:
 
     std::optional<std::filesystem::path> next_path, fetch_script;
     std::filesystem::path own_renderers = "renderers", bundled_renderers = "bundled";
-    std::string title, clipboard_text;
+    std::string title, clipboard_text, page;
     std::map<std::string, std::string> settings;
     std::map<platform::Key, std::string> signs;
 };
@@ -437,6 +438,7 @@ private:
         if (what == "undo") return e.can_undo() ? "yes" : "no";
         if (what == "tool") return e.brush.tool == Tool::Object ? "object" : (is_brush(e.brush.tool) ? "brush" : "selector");
         if (what == "clipboard") return host_.clipboard_text;
+        if (what == "page") return host_.page;
         if (what == "holding") {
             constexpr std::array kNames{"voxel", "box", "line", "face", "region", "stamp", "area", "linked", "same_color", "move", "pick", "object"};
             return kNames.at(static_cast<size_t>(e.brush.tool));

@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shobjidl.h>
+#include <shellapi.h>
 #include <shlobj.h>
 
 #include "core/errors.hpp"
@@ -74,6 +75,11 @@ std::optional<std::filesystem::path> show_folder_dialog() {
     create(dialog, CLSID_FileOpenDialog);
     dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
     return answer_of(dialog);
+}
+
+void show_page(const std::string& address) {
+    // Above 32 means that it worked.
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", from_utf8(address).wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) throw FileError("cannot open " + address);
 }
 
 std::filesystem::path settings_folder() {

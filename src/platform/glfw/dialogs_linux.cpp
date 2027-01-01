@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <thread>
 
 #include "core/errors.hpp"
 #include "desktop.hpp"
@@ -59,6 +60,15 @@ std::optional<std::filesystem::path> show_save_dialog(const FileType& type, cons
     auto path = run_zenity({"zenity", "--file-selection", "--save", "--confirm-overwrite", "--filename=" + suggested_name, filter(type, {&type.extension, 1})});
     if (path && !path->has_extension()) path->replace_extension(type.extension);
     return path;
+}
+
+void show_page(const std::string& address) {
+    std::string program = "xdg-open", page = address;
+    std::array<char*, 3> argv{program.data(), page.data(), nullptr};
+    pid_t child = 0;
+    if (posix_spawnp(&child, "xdg-open", nullptr, nullptr, argv.data(), environ) != 0) throw FileError("cannot open " + address);
+    // It may run for as long as the browser does.
+    std::thread([child] { waitpid(child, nullptr, 0); }).detach();
 }
 
 std::filesystem::path settings_folder() {

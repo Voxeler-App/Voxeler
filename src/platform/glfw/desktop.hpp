@@ -21,6 +21,7 @@ inline std::vector<std::string> extensions_of(const FileType& type) {
 std::optional<std::filesystem::path> show_open_dialog(const FileType& type);
 std::optional<std::filesystem::path> show_save_dialog(const FileType& type, const std::string& suggested_name);
 std::optional<std::filesystem::path> show_folder_dialog();
+void show_page(const std::string& address);
 
 // Listens to what GLFW leaves out, for as long as the program runs. `pinched` gets how much two fingers moved apart.
 void watch_trackpad(std::function<void(float)> pinched);

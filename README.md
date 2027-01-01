@@ -13,6 +13,7 @@
   <a href="https://github.com/voxeler-app/Voxeler/releases"><img src="https://img.shields.io/github/downloads/voxeler-app/Voxeler/total?label=downloads&color=35d6ff" alt="Downloads"></a>
   <a href="https://github.com/voxeler-app/Voxeler/actions/workflows/build.yml"><img src="https://github.com/voxeler-app/Voxeler/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-8f62ff" alt="License: GPL 3.0"></a>
+  <a href="https://www.patreon.com/odysseus_ulysse/membership"><img src="https://img.shields.io/badge/donate-Patreon-ff424d?logo=patreon&logoColor=white" alt="Donate on Patreon"></a>
   <a href="https://github.com/sponsors/Voxeler-App"><img src="https://img.shields.io/badge/donate-GitHub_Sponsors-ff5fa2?logo=githubsponsors&logoColor=white" alt="Donate on GitHub Sponsors"></a>
 </p>
 
@@ -93,8 +94,8 @@ All of these were built that way, and every picture was rendered in Voxeler.
 | **Windows** | [Voxeler-windows-x64.zip](https://github.com/voxeler-app/Voxeler/releases/latest) | Windows 10 or later, a graphics driver with Vulkan |
 | **Linux** | [Voxeler-linux-x64.tar.gz](https://github.com/voxeler-app/Voxeler/releases/latest) | Ubuntu 24.04, Debian 12 or later, or another system with glibc 2.36, a graphics driver with Vulkan, `zenity` for file dialogs |
 
-**The first start.** Voxeler is not signed with a paid certificate yet, so your system will ask about it once.
-On a Mac, try to open it, then go to System Settings > Privacy & Security and choose Open Anyway. On Windows, choose More info > Run anyway.
+**The first start.** On a Mac, Voxeler is signed and checked by Apple, so it opens like any other app.
+On Windows it is not signed yet, so the system asks about it once: choose More info > Run anyway.
 
 **How ready is it?** It is young. macOS is where it grew up and where it is tested most. Windows and Linux are brand new:
 if something breaks there, [tell us](https://github.com/voxeler-app/Voxeler/issues). The extra renderers (Cycles, LuxCore, Mitsuba) are for Macs only so far.
@@ -158,8 +159,9 @@ open build/Voxeler.app     # macOS
 
 ## Say thanks
 
-Voxeler is free, without accounts, ads or tracking. If it made you smile, you can [buy its maker some time](https://github.com/sponsors/Voxeler-App),
-star the repository, or show what you built. All three help.
+Voxeler is free, without accounts, ads or tracking. If it made you smile, you can buy its maker some time
+on [Patreon](https://www.patreon.com/odysseus_ulysse/membership) or [GitHub Sponsors](https://github.com/sponsors/Voxeler-App),
+star the repository, or show what you built. All of it helps.
 
 ## License
 
