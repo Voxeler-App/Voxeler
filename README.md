@@ -18,31 +18,52 @@
   <a href="https://github.com/voxeler-app/Voxeler/releases/latest/download/Voxeler-linux-x64.tar.gz"><img src="https://img.shields.io/badge/Linux-64_bit-2fae6b?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
 </p>
 
-Voxeler is a free voxel editor with a path tracer inside. You stack cubes, paint them, turn some into glass, gold or neon,
-press Render, and watch the light bounce around in what you just made.
+Voxeler is a free app for making voxel art. You stack cubes, give them color, press Render,
+and something that looked like a toy a minute ago suddenly has sunlight on it.
 
 <p align="center">
   <img src="docs/media/astra.webp" alt="A glowing jellyfish of voxels, turning while its tentacles move" width="480">
-  <br><sub>An animated turntable, straight out of Voxeler. <a href="https://voxeler-app.github.io/">See it in full on the website</a>.</sub>
+  <br><sub>This is Astra. She is made of cubes, and she has never been told. <a href="https://voxeler-app.github.io/">Watch her in full size</a>.</sub>
 </p>
 
 ## What you can do with it
 
-**Sculpt.** Brushes, boxes, lines, stamps, mirrors, and one-line scripts that grow whole landscapes. Objects can be up to 16,384 voxels long.
+### Build the castle you drew when you were eight
 
-![The Sculpt page, with a castle made of towers and walls](docs/media/app-sculpt.webp)
+Pull up a wall. Carve a gate. Dig a moat, because of course there is a moat. Finish one tower, make three copies,
+then give one of them a blue roof and watch all four change their hats together.
 
-**Light.** Six materials, four ready looks, and a sun you drag around. The picture sharpens while you watch. A Full HD image takes about three seconds on an M1.
+![The Sculpt page, with a castle of blue-roofed towers, red flags and a moat](docs/media/app-sculpt.webp)
 
-![The Render page at night, with a flying saucer that lights the meadow below it](docs/media/app-render-night.webp)
+### Steal a cow
 
-**Animate.** Move objects, change voxels from frame to frame, and save turntables as video or GIF, or sprite sheets for your game.
+Any cube can be a lamp. Here a flying saucer lights up the whole meadow: green spills over the grass, glints on the hull,
+and catches one very surprised cow on her way up. Switch off the sun and see what your own lights do.
 
-**Take it with you.** Export meshes with textures, levels of detail and animation as `.glb` or OBJ, open and write `.vox` files, or drop scenes straight into Godot.
+![The Render page at night, with a flying saucer whose green beam lifts a cow from a meadow](docs/media/app-render-night.webp)
 
-**Invite a robot.** Voxeler comes with an MCP server, so an AI assistant can build next to you. Everything below was made and photographed that way:
+### Change the light, change the story
+
+The same pumpkin, twice. On the left, it is a nice vegetable. On the right, it knows your name. Nothing was rebuilt in between, only the
+light went out. Drag the sun lower, try dusk, try midnight, and stop when it gives you goosebumps.
+
+![The same carved pumpkin in a bright studio, and glowing from the inside at night](docs/media/pumpkin.webp)
+
+### Fill a shelf with little worlds
+
+A slice of cake. A volcano with a temper. An owl that judges you. A whole galaxy, small enough to hold.
+These were built by an AI assistant that Voxeler lets in as a helper. Yours can build beside you too, or you can keep the cubes all to yourself.
 
 ![Eighteen models: castle, flying saucer, floating island, volcano, jellyfish, mushroom house, potions, steam train, owl, fireworks, cake, pumpkin, windmill, city, wave, stained glass, penguins, galaxy](docs/media/gallery.webp)
+
+### And for those who read the back of the box
+
+- **Sculpt:** brushes, boxes, lines, stamps, mirrors, selections, and one-line scripts that grow landscapes. Objects up to 16,384 voxels long
+- **Light:** a path tracer on your graphics card, six materials (matte, plastic, metal, glass, wax, light), four ready looks, fog, bloom and depth of field. A Full HD image takes about three seconds on an M1
+- **Animate:** keys for objects and for voxels. Turntables as MP4, GIF or images, and sprite sheets
+- **Export:** `.glb` with textures, levels of detail and animation, OBJ, `.vox`, and a plugin for Godot
+- **Import:** `.vox`, Qubicle, OBJ meshes, point clouds, pictures and height maps
+- **Assistants:** an MCP server that only sees the folders you choose
 
 ## Download
 
