@@ -1129,7 +1129,7 @@ TEST_CASE("other renderers never get a number without a value") {
     std::filesystem::remove_all(folder);
 }
 
-TEST_CASE("every kind of computer gets the same versions of the other renderers") {
+TEST_CASE("every kind of computer gets the same versions of Cycles and LuxCore") {
     // The name and version at the start of a file name, as in numpy-2.6.0-cp313-cp313-win_amd64.whl.
     const auto versions_in = [](std::string_view list) {
         std::vector<std::string> out;
@@ -1147,9 +1147,14 @@ TEST_CASE("every kind of computer gets the same versions of the other renderers"
         }
         return out;
     };
-    const std::vector<std::string> wanted = versions_in(renderer_lists().front());
+    const auto [mac, linux_list, windows_list] = renderer_lists();
+    std::vector<std::string> wanted = versions_in(mac);
     CHECK(wanted.size() == 7);
-    for (const std::string_view list : renderer_lists()) CHECK(versions_in(list) == wanted);
+    // Mitsuba is for the Mac only.
+    std::erase_if(wanted, [](const std::string& file) { return file.starts_with("mitsuba "); });
+    CHECK(wanted.size() == 4);
+    CHECK(versions_in(linux_list) == wanted);
+    CHECK(versions_in(windows_list) == wanted);
 }
 
 TEST_CASE("parts of the other renderers are told apart by their exact files") {

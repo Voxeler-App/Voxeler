@@ -22,9 +22,9 @@ namespace vxl {
 namespace {
 
 #ifdef __APPLE__
-constexpr const char *kCycles = "Part of Blender, under the GPL. Needs macOS 13.", *kLuxCore = "Under the Apache licence. Needs macOS 14.", *kMitsuba = "Under the BSD licence.";
+constexpr const char *kCycles = "Part of Blender, under the GPL. Needs macOS 13.", *kLuxCore = "Under the Apache licence. Needs macOS 14.";
 #else
-constexpr const char *kCycles = "Part of Blender, under the GPL.", *kLuxCore = "Under the Apache licence.", *kMitsuba = "Under the BSD licence. Needs an NVIDIA graphics card or the LLVM library.";
+constexpr const char *kCycles = "Part of Blender, under the GPL.", *kLuxCore = "Under the Apache licence.";
 #endif
 
 constexpr float kGap = 1e-3f;  // between bodies that touch
@@ -197,7 +197,10 @@ std::span<const OfflineEngine> offline_engines() {
     static constexpr OfflineEngine kEngines[] = {
         {"Cycles", "cycles", kCycles, "Lines and the sun's disk are left out.", cycles_py},
         {"LuxCore", "luxcore", kLuxCore, "Fog, lines, the sun's disk, the shape of the lens and the shine of wax are left out.", luxcore_py},
-        {"Mitsuba", "mitsuba", kMitsuba, "Fog, lines, the sun's disk and the shape of the lens are left out. No panoramas.", mitsuba_py},
+#ifdef __APPLE__
+        // Elsewhere it needs an NVIDIA graphics card or LLVM.
+        {"Mitsuba", "mitsuba", "Under the BSD licence.", "Fog, lines, the sun's disk and the shape of the lens are left out. No panoramas.", mitsuba_py},
+#endif
     };
     return kEngines;
 }
