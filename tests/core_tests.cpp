@@ -1324,8 +1324,10 @@ TEST_CASE("a scene finds its sky image from its own folder") {
     CHECK_FALSE(found("../skies"));
     CHECK_FALSE(found(""));
     CHECK(found(to_utf8(top / "elsewhere/near.hdr")) == top / "project/scenes/near.hdr");
+#ifndef _WIN32
     fs::create_symlink(top / "elsewhere/secret.txt", top / "project/scenes/link.hdr");
     CHECK_FALSE(found("link.hdr"));
+#endif
     const Document missing = with_sky_found(with("../skies/dawn.hdr"), scene);
     CHECK(name_in(missing) == "../skies/dawn.hdr");
     CHECK(name_in(with_sky_beside(missing, scene)) == "../skies/dawn.hdr");
