@@ -309,8 +309,8 @@ foreach(seed RANGE 1 4)
 endforeach()
 
 file(GLOB ui_scripts CONFIGURE_DEPENDS tests/ui/*.txt)
-if(NOT APPLE)
-  # The other renderers are packaged for macOS only.
+if(NOT APPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+  # There are no other renderers for it yet.
   list(FILTER ui_scripts EXCLUDE REGEX "other_renderers")
 endif()
 foreach(script ${ui_scripts})

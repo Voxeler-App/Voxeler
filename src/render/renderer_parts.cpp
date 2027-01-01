@@ -32,6 +32,8 @@ std::vector<RendererPart> parts_in(std::string_view list) {
 std::string_view renderer_list() {
 #if defined(__APPLE__) && defined(__aarch64__)
     return renderers_txt;
+#elif defined(__linux__) && defined(__x86_64__)
+    return renderers_linux_txt;
 #else
     return {};
 #endif

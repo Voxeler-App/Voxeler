@@ -5,10 +5,15 @@ import math
 import sys
 
 sys.path.insert(0, sys.argv[1])
+if sys.platform == "linux":
+    ctypes.CDLL("libatomic.so.1")  # Without it Mitsuba fails too, but does not say why.
 import drjit as dr
 import mitsuba as mi
 
 mi.set_variant("metal_ad_rgb", "cuda_ad_rgb", "llvm_ad_rgb", "scalar_rgb")
+if mi.variant() == "scalar_rgb":
+    # One path after the other, in Python, would take days.
+    sys.exit("Mitsuba needs an NVIDIA graphics card, or the LLVM library on this computer. Cycles and LuxCore work without.")
 
 from voxeler_scene import BRIGHTEST, GLASS_BOUNCES, SCENE, SMOOTH, WAX_TURNS, absorption, ground_ply, kept_per_turn, parts, place, say
 

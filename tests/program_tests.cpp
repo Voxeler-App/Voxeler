@@ -80,7 +80,6 @@ TEST_CASE("dropping a program stops it and what it started") {
     CHECK(Clock::now() - start < std::chrono::seconds(5));
 }
 
-#ifdef __APPLE__
 TEST_CASE("a download that goes wrong leaves nothing behind") {
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / "voxeler_fetch_test";
     std::filesystem::remove_all(folder);
@@ -88,8 +87,8 @@ TEST_CASE("a download that goes wrong leaves nothing behind") {
     // Nobody listens there. The second address is not encrypted, so it is not even asked.
     write_text(folder / "list.txt", "python 10 aa https://127.0.0.1:1/p.tar.gz\ncycles 10 aa http://127.0.0.1:1/c.whl\n");
     // Tools of another kind come first in the path.
-    write_text(folder / "stat", "#!/bin/sh\necho File: nonsense\n");
-    std::filesystem::permissions(folder / "stat", std::filesystem::perms::owner_all);
+    write_text(folder / "wc", "#!/bin/sh\necho File: nonsense\n");
+    std::filesystem::permissions(folder / "wc", std::filesystem::perms::owner_all);
     const std::string path = "PATH=" + folder.string() + ":/usr/bin:/bin";
     for (const auto& [part, reason] : {std::pair("python", "The download from 127.0.0.1:1 failed. Check the connection"), std::pair("cycles", "The download from 127.0.0.1:1 failed. Check the connection"), std::pair("unknown", "There is no part called unknown.")}) {
         CAPTURE(part);
@@ -101,4 +100,3 @@ TEST_CASE("a download that goes wrong leaves nothing behind") {
     }
     std::filesystem::remove_all(folder);
 }
-#endif
